@@ -311,7 +311,7 @@ fn test_kitty_partial_placement_structure() {
 }
 
 #[test]
-fn test_kitty_moving_damage_cumulative_bbox_and_adaptive_rebase() {
+fn test_kitty_moving_damage_overlays_and_adaptive_rebase() {
     use termway::display::DamageRect;
     use termway::protocol::KittyStreamEncoder;
 
@@ -360,7 +360,7 @@ fn test_kitty_moving_damage_cumulative_bbox_and_adaptive_rebase() {
         &mut output,
     );
 
-    // Moving damage within bounds uses cumulative bounding box partial placement without ghosting
+    // Moving damage within bounds grows the overlay it touches, without ghosting
     assert!(is_partial, "Nearby moving damage should use partial placement");
     assert!(output.contains("i=2"), "Subimage i=2 must be used for partial placement");
 
@@ -371,7 +371,7 @@ fn test_kitty_moving_damage_cumulative_bbox_and_adaptive_rebase() {
         width: 10,
         height: 10,
     }];
-    let is_partial_far = KittyStreamEncoderExt::encode_frame_into(&mut encoder, 
+    let is_partial_far = KittyStreamEncoderExt::encode_frame_into(&mut encoder,
         &rgba,
         width,
         height,
@@ -383,8 +383,21 @@ fn test_kitty_moving_damage_cumulative_bbox_and_adaptive_rebase() {
         false,
         &mut output,
     );
+    // Disjoint damage gets its own overlay; the untouched i=2 overlay is not re-sent
+    assert!(is_partial_far, "Far damage must get its own overlay");
+    assert!(output.starts_with("\x1b[9;15H\x1b_Ga=T,q=2,i=3,p=1,C=1,f=32,o=z,z=-2147483647"));
+    assert!(!output.contains("i=2"), "Untouched overlay i=2 must not be re-sent");
+
+    // Frame 4: L-shaped damage attached to overlay i=2 inflates it far beyond the damage area
+    let damage_l = [
+        DamageRect { x: 30, y: 40, width: 10, height: 60 },
+        DamageRect { x: 40, y: 90, width: 90, height: 10 },
+    ];
+    let is_partial_l = KittyStreamEncoderExt::encode_frame_into(&mut encoder,
+        &rgba, width, height, 16, 10, 10, 10, Some(&damage_l), false, &mut output,
+    );
     // Sparse inflation triggers adaptive rebase (full frame i=1)
-    assert!(!is_partial_far, "Sparse inflated damage must trigger adaptive full frame rebase");
+    assert!(!is_partial_l, "Sparse inflated damage must trigger adaptive full frame rebase");
     assert!(output.contains("\x1b[H\x1b_Ga=T,q=2,i=1,p=1,C=1,f=32,o=z,z=-2147483648"));
 }
 
@@ -417,20 +430,30 @@ fn test_kitty_subimage_neutralized_by_transparent_dummy_not_delete() {
     );
     assert!(is_partial, "Must be partial frame");
 
-    // Frame 2: Damage jumps far away causing sparse inflation -> triggers fallback rebase
+    // Frame 2: Damage far away gets a second overlay (i=3)
     let damage_far = [DamageRect {
         x: 140,
         y: 80,
         width: 10,
         height: 10,
     }];
-    let is_partial_2 = KittyStreamEncoderExt::encode_frame_into(&mut encoder, 
+    let is_partial_2 = KittyStreamEncoderExt::encode_frame_into(&mut encoder,
         &rgba, width, height, 16, 10, 10, 10, Some(&damage_far), false, &mut output,
     );
-    assert!(!is_partial_2, "Must fall back to full frame");
+    assert!(is_partial_2, "Must be partial frame");
 
-    // Must neutralize active subimage with 1x1 transparent dummy pixel, NEVER a=d
-    assert!(output.contains(";AAAAAA==\x1b\\"), "Must emit 1x1 transparent dummy pixel");
+    // Frame 3: Damage over most of the screen -> triggers fallback rebase
+    let damage_large = [DamageRect { x: 0, y: 0, width: 150, height: 90 }];
+    let is_partial_3 = KittyStreamEncoderExt::encode_frame_into(&mut encoder,
+        &rgba, width, height, 16, 10, 10, 10, Some(&damage_large), false, &mut output,
+    );
+    assert!(!is_partial_3, "Must fall back to full frame");
+
+    // Must neutralize every active overlay with a 1x1 transparent dummy pixel, NEVER a=d
+    for id in [2, 3] {
+        let dummy = format!("\x1b[1;1H\x1b_Ga=T,q=2,i={id},p=1,C=1,f=32,s=1,v=1,c=1,r=1;AAAAAA==\x1b\\");
+        assert!(output.contains(&dummy), "Must emit 1x1 transparent dummy pixel for i={id}");
+    }
     assert!(!output.contains("\x1b_Ga=d"), "Must NEVER emit a=d");
     assert!(output.contains("\x1b[H\x1b_Ga=T,q=2,i=1,p=1,C=1,f=32,o=z,z=-2147483648"));
 }
@@ -858,7 +881,7 @@ fn test_kitty_pixel_level_zero_ghosting_simulation() {
         cell_w: u32,
         cell_h: u32,
         base_canvas: Vec<u8>,
-        overlay_img: Option<(u32, u32, u32, u32, Vec<u8>)>,
+        overlays: std::collections::BTreeMap<u32, (u32, u32, u32, u32, Vec<u8>)>,
     }
 
     impl SimKittyTerminal {
@@ -869,7 +892,7 @@ fn test_kitty_pixel_level_zero_ghosting_simulation() {
                 cell_w,
                 cell_h,
                 base_canvas: vec![0u8; (width * height * 4) as usize],
-                overlay_img: None,
+                overlays: std::collections::BTreeMap::new(),
             }
         }
 
@@ -903,15 +926,21 @@ fn test_kitty_pixel_level_zero_ghosting_simulation() {
                     }
                 }
 
+                let image_id: u32 = header
+                    .split(',')
+                    .find_map(|p| p.strip_prefix("i="))
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(0);
+
                 // Handle dummy 1x1 neutralization
                 if chunk_payload == "AAAAAA==" {
-                    self.overlay_img = None;
+                    self.overlays.remove(&image_id);
                     cur = end + 2;
                     continue;
                 }
 
-                let is_base = header.contains("i=1");
-                let is_sub = header.contains("i=2");
+                let is_base = image_id == 1;
+                let is_sub = image_id >= 2;
 
                 // If chunked m=1, gather all chunks of this image
                 let mut payload = chunk_payload.to_string();
@@ -951,14 +980,14 @@ fn test_kitty_pixel_level_zero_ghosting_simulation() {
                     let px_x = (col - 1) * self.cell_w;
                     let px_y = (row - 1) * self.cell_h;
                     assert_eq!(decomp.len(), (sub_w * sub_h * 4) as usize);
-                    self.overlay_img = Some((px_x, px_y, sub_w, sub_h, decomp));
+                    self.overlays.insert(image_id, (px_x, px_y, sub_w, sub_h, decomp));
                 }
             }
         }
 
         fn composite(&self) -> Vec<u8> {
             let mut result = self.base_canvas.clone();
-            if let Some((ox, oy, ow, oh, ref odata)) = self.overlay_img {
+            for &(ox, oy, ow, oh, ref odata) in self.overlays.values() {
                 let stride = (self.width * 4) as usize;
                 let o_stride = (ow * 4) as usize;
                 for y in 0..oh {
@@ -1077,7 +1106,7 @@ fn test_kitty_pixel_level_zero_ghosting_simulation() {
         "Frame 3 zero-ghosting: cumulative subimage must cleanly cover both past pupil footprints"
     );
 
-    // Frame 4: Distant cursor appears at (140, 80). Sparse inflation triggers adaptive rebase.
+    // Frame 4: Distant cursor appears at (140, 80). It gets its own overlay.
     for y in 80..85 {
         for x in 140..145 {
             let idx = ((y * width + x) * 4) as usize;
@@ -1085,15 +1114,29 @@ fn test_kitty_pixel_level_zero_ghosting_simulation() {
         }
     }
     let dmg4 = [DamageRect { x: 140, y: 80, width: 5, height: 5 }];
-    let is_p4 = KittyStreamEncoderExt::encode_frame_into(&mut encoder, 
+    let is_p4 = KittyStreamEncoderExt::encode_frame_into(&mut encoder,
         &frame, width, height, term_cols, term_rows, cell_w as u16, cell_h as u16, Some(&dmg4), false, &mut output,
     );
-    assert!(!is_p4, "Frame 4 must trigger adaptive rebase to full frame");
+    assert!(is_p4, "Frame 4 must be partial");
     sim.apply_kitty_seq(&output);
     assert_eq!(
         sim.composite(),
         quantize_rgb565(&frame),
-        "Frame 4 zero-ghosting: adaptive rebase must cleanly display full frame"
+        "Frame 4 zero-ghosting: the distant overlay must not disturb the first one"
+    );
+
+    // Frame 5: Damage over most of the screen triggers adaptive rebase.
+    let dmg5 = [DamageRect { x: 0, y: 0, width: 150, height: 90 }];
+    let is_p5 = KittyStreamEncoderExt::encode_frame_into(&mut encoder,
+        &frame, width, height, term_cols, term_rows, cell_w as u16, cell_h as u16, Some(&dmg5), false, &mut output,
+    );
+    assert!(!is_p5, "Frame 5 must trigger adaptive rebase to full frame");
+    sim.apply_kitty_seq(&output);
+    assert!(sim.overlays.is_empty(), "Rebase must neutralize every overlay");
+    assert_eq!(
+        sim.composite(),
+        quantize_rgb565(&frame),
+        "Frame 5 zero-ghosting: adaptive rebase must cleanly display full frame"
     );
 }
 

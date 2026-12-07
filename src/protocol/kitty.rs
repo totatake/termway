@@ -19,6 +19,61 @@ use crate::protocol::jpeg::JpegEncoder;
 
 pub const IMAGE_ID_CANVAS: u32 = 1;
 pub const IMAGE_ID_SUBIMAGE: u32 = 2;
+/// Partial-update overlays are disjoint images with ids
+/// `IMAGE_ID_SUBIMAGE..IMAGE_ID_SUBIMAGE + MAX_OVERLAYS`.
+const MAX_OVERLAYS: usize = 8;
+const _: () = assert!(MAX_OVERLAYS <= 8, "overlay slots are tracked in u8 bitmasks");
+
+/// Overlay area in terminal cells: columns `c0..c1`, rows `r0..r1` (0-based, exclusive ends).
+#[derive(Clone, Copy)]
+struct CellRect {
+    c0: u16,
+    r0: u16,
+    c1: u16,
+    r1: u16,
+}
+
+impl CellRect {
+    /// Snaps a pixel rect outward to the cell grid, clamped to the terminal (at least one cell).
+    fn snap(r: &DamageRect, cw: u32, ch: u32, term_cols: u16, term_rows: u16) -> Self {
+        let c0 = (r.x / cw).min(term_cols.max(1) as u32 - 1) as u16;
+        let r0 = (r.y / ch).min(term_rows.max(1) as u32 - 1) as u16;
+        let c1 = (((r.x + r.width).div_ceil(cw)).min(term_cols as u32) as u16).max(c0 + 1);
+        let r1 = (((r.y + r.height).div_ceil(ch)).min(term_rows as u32) as u16).max(r0 + 1);
+        Self { c0, r0, c1, r1 }
+    }
+
+    /// Overlapping or sharing an edge; a shared corner alone does not count.
+    fn touches(&self, o: &Self) -> bool {
+        let x_touch = self.c0 <= o.c1 && o.c0 <= self.c1;
+        let y_touch = self.r0 <= o.r1 && o.r0 <= self.r1;
+        let x_overlap = self.c0 < o.c1 && o.c0 < self.c1;
+        let y_overlap = self.r0 < o.r1 && o.r0 < self.r1;
+        (x_touch && y_overlap) || (x_overlap && y_touch)
+    }
+
+    fn union(&self, o: &Self) -> Self {
+        Self {
+            c0: self.c0.min(o.c0),
+            r0: self.r0.min(o.r0),
+            c1: self.c1.max(o.c1),
+            r1: self.r1.max(o.r1),
+        }
+    }
+
+    fn cells(&self) -> u32 {
+        (self.c1 - self.c0) as u32 * (self.r1 - self.r0) as u32
+    }
+
+    /// Pixel rect `(x, y, w, h)` covered by the cells, clipped to the frame.
+    fn px(&self, cw: u32, ch: u32, width: u32, height: u32) -> (u32, u32, u32, u32) {
+        let x = (self.c0 as u32 * cw).min(width);
+        let y = (self.r0 as u32 * ch).min(height);
+        let w = ((self.c1 - self.c0) as u32 * cw).min(width - x);
+        let h = ((self.r1 - self.r0) as u32 * ch).min(height - y);
+        (x, y, w, h)
+    }
+}
 
 /// High-performance stateful Kitty protocol encoder reusing zlib compression state and buffers.
 pub struct KittyStreamEncoder {
@@ -31,9 +86,9 @@ pub struct KittyStreamEncoder {
     quantized_buf: Vec<u8>,
     partial_frames_count: u32,
     has_full_frame: bool,
-    subimage_active: bool,
     enable_partial: bool,
-    last_partial_bbox: Option<(u16, u16, u16, u16)>,
+    /// Overlays currently placed on the terminal; slot `k` is image id `IMAGE_ID_SUBIMAGE + k`.
+    overlays: [Option<CellRect>; MAX_OVERLAYS],
     last_width: u32,
     last_height: u32,
     use_jpeg: bool,
@@ -72,9 +127,8 @@ impl Default for KittyStreamEncoder {
             quantized_buf: Vec::with_capacity(1024 * 1024 * 4),
             partial_frames_count: 0,
             has_full_frame: false,
-            subimage_active: false,
             enable_partial,
-            last_partial_bbox: None,
+            overlays: [None; MAX_OVERLAYS],
             last_width: 0,
             last_height: 0,
             use_jpeg,
@@ -377,17 +431,17 @@ impl KittyStreamEncoder {
     }
 
     /// Reset stream state, forcing full-frame transmission on next frame.
+    /// The overlays are kept: they are still placed on the terminal and that full frame clears them.
     pub fn reset(&mut self) {
         self.partial_frames_count = 0;
         self.has_full_frame = false;
-        self.subimage_active = false;
-        self.last_partial_bbox = None;
         self.last_width = 0;
         self.last_height = 0;
     }
 
-    /// Encodes a frame into Kitty escape sequence using cumulative bounding box partial placement
-    /// if damage is small enough (<= 75% screen area) and un-inflated, or full-frame otherwise.
+    /// Encodes a frame into Kitty escape sequence using up to `MAX_OVERLAYS` disjoint partial
+    /// overlays if they cover little enough (<= 75% screen area) and the re-sent ones are
+    /// un-inflated, or full-frame otherwise.
     #[allow(clippy::too_many_arguments)]
     pub fn encode_frame_into(
         &mut self,
@@ -425,99 +479,125 @@ impl KittyStreamEncoder {
 
         if can_partial {
             let rects = damage.unwrap();
-            let mut step_min_x = u32::MAX;
-            let mut step_min_y = u32::MAX;
-            let mut step_max_x = 0;
-            let mut step_max_y = 0;
+            let cw = cell_width_px as u32;
+            let ch = cell_height_px as u32;
 
+            // Invariant for Zero Ghosting: the base image under any cell an overlay ever covered is
+            // stale, so every such cell stays covered by some overlay until the next rebase.
+            // Each damage rect absorbs (bbox of the union) every overlay it overlaps or borders,
+            // repeatedly, so the overlays stay pairwise disjoint and only the absorbing one is
+            // re-sent; untouched overlays are not re-sent.
+            // JPEG mode keeps a single cumulative overlay.
+            let max_overlays = if self.use_jpeg { 1 } else { MAX_OVERLAYS };
+            let had_overlays = self.overlays.iter().any(Option::is_some);
+            let mut overlays = self.overlays;
+            let mut dirty = 0u8;
+            let mut damage_area = 0u64;
             for r in rects {
-                step_min_x = step_min_x.min(r.x);
-                step_min_y = step_min_y.min(r.y);
-                step_max_x = step_max_x.max(r.x + r.width);
-                step_max_y = step_max_y.max(r.y + r.height);
+                damage_area += (r.width as u64) * (r.height as u64);
+                let mut u = CellRect::snap(r, cw, ch, term_cols, term_rows);
+                let mut slot = None;
+                loop {
+                    let mut grew = false;
+                    for (k, o) in overlays.iter_mut().enumerate() {
+                        if let Some(prev) = *o {
+                            if prev.touches(&u) {
+                                u = u.union(&prev);
+                                *o = None;
+                                dirty &= !(1 << k);
+                                slot.get_or_insert(k);
+                                grew = true;
+                            }
+                        }
+                    }
+                    if grew {
+                        continue;
+                    }
+                    if slot.is_none() {
+                        slot = overlays[..max_overlays].iter().position(Option::is_none);
+                    }
+                    if slot.is_some() {
+                        break;
+                    }
+                    // All slots taken: merge with the overlay whose union wastes the fewest cells.
+                    let (k, nearest) = overlays
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(k, o)| o.map(|o| (k, o)))
+                        .min_by_key(|(_, o)| o.union(&u).cells() - o.cells() - u.cells())
+                        .unwrap();
+                    u = u.union(&nearest);
+                    overlays[k] = None;
+                    slot = Some(k);
+                }
+                let k = slot.unwrap();
+                overlays[k] = Some(u);
+                dirty |= 1 << k;
             }
-            let step_w = step_max_x.saturating_sub(step_min_x);
-            let step_h = step_max_y.saturating_sub(step_min_y);
-            let step_area = (step_w as u64) * (step_h as u64);
 
-            // Invariant for Zero Ghosting:
-            // B_cand = B_prev ∪ D_step.
-            // Since B_cand contains all pixels previously covered by subimage i=2 (B_prev),
-            // no pixel of B_prev is ever uncovered, eliminating ghosting artifacts.
-            let mut cand_min_x = step_min_x;
-            let mut cand_min_y = step_min_y;
-            let mut cand_max_x = step_max_x;
-            let mut cand_max_y = step_max_y;
-
-            if let Some((prev_col, prev_row, prev_cols, prev_rows)) = self.last_partial_bbox {
-                if self.subimage_active {
-                    let prev_px_x = (prev_col.saturating_sub(1) as u32) * (cell_width_px as u32);
-                    let prev_px_y = (prev_row.saturating_sub(1) as u32) * (cell_height_px as u32);
-                    let prev_px_w = (prev_cols as u32) * (cell_width_px as u32);
-                    let prev_px_h = (prev_rows as u32) * (cell_height_px as u32);
-                    cand_min_x = cand_min_x.min(prev_px_x);
-                    cand_min_y = cand_min_y.min(prev_px_y);
-                    cand_max_x = cand_max_x.max(prev_px_x + prev_px_w);
-                    cand_max_y = cand_max_y.max(prev_px_y + prev_px_h);
+            let mut covered_area = 0u64;
+            let mut sent_area = 0u64;
+            for (k, o) in overlays.iter().enumerate() {
+                if let Some(o) = o {
+                    let (_, _, w, h) = o.px(cw, ch, width, height);
+                    let area = (w as u64) * (h as u64);
+                    covered_area += area;
+                    if dirty & (1 << k) != 0 {
+                        sent_area += area;
+                    }
                 }
             }
 
-            // Snap bounding box outward to character cell boundaries
-            let cw = cell_width_px as u32;
-            let ch = cell_height_px as u32;
-            let start_col = cand_min_x / cw;
-            let start_row = cand_min_y / ch;
-            let end_col = (cand_max_x + cw - 1) / cw;
-            let end_row = (cand_max_y + ch - 1) / ch;
-
-            let col = (start_col as u16 + 1).min(term_cols).max(1);
-            let row = (start_row as u16 + 1).min(term_rows).max(1);
-            let cols = (((end_col - start_col) as u16))
-                .min(term_cols.saturating_sub(col - 1))
-                .max(1);
-            let rows = (((end_row - start_row) as u16))
-                .min(term_rows.saturating_sub(row - 1))
-                .max(1);
-
-            let snapped_x = ((col - 1) as u32 * cw).min(width);
-            let snapped_y = ((row - 1) as u32 * ch).min(height);
-            let snapped_w = (cols as u32 * cw).min(width.saturating_sub(snapped_x));
-            let snapped_h = (rows as u32 * ch).min(height.saturating_sub(snapped_y));
-
-            let cand_area = (snapped_w as u64) * (snapped_h as u64);
-
-            let is_area_ok = cand_area > 0 && cand_area * 100 <= total_area * 75;
-            let is_sparse_inflated = self.subimage_active
-                && cand_area > step_area * 2
-                && (cand_area.saturating_sub(step_area) * 100) > (total_area * 12);
+            let is_area_ok = covered_area * 100 <= total_area * 75;
+            let is_sparse_inflated = had_overlays
+                && sent_area > damage_area * 2
+                && (sent_area.saturating_sub(damage_area) * 100) > (total_area * 12);
 
             if is_area_ok && !is_sparse_inflated {
-                self.last_partial_bbox = Some((col, row, cols, rows));
-                self.encode_subimage_into(
-                    rgba,
-                    width,
-                    snapped_x,
-                    snapped_y,
-                    snapped_w,
-                    snapped_h,
-                    col,
-                    row,
-                    cols,
-                    rows,
-                    output,
-                );
-                self.subimage_active = true;
+                output.clear();
+                for (k, o) in overlays.iter().enumerate() {
+                    if dirty & (1 << k) == 0 {
+                        continue;
+                    }
+                    let o = o.unwrap();
+                    let (x, y, w, h) = o.px(cw, ch, width, height);
+                    self.encode_subimage_into(
+                        rgba,
+                        width,
+                        x,
+                        y,
+                        w,
+                        h,
+                        o.c0 + 1,
+                        o.r0 + 1,
+                        o.c1 - o.c0,
+                        o.r1 - o.r0,
+                        IMAGE_ID_SUBIMAGE + k as u32,
+                        output,
+                    );
+                }
+                // Overlays absorbed by another one: the absorbing overlay contains them, so they
+                // can go after it has been placed.
+                for k in 0..MAX_OVERLAYS {
+                    if self.overlays[k].is_some() && overlays[k].is_none() {
+                        Self::write_transparent_overlay(IMAGE_ID_SUBIMAGE + k as u32, output);
+                    }
+                }
+                self.overlays = overlays;
                 self.partial_frames_count += 1;
                 return true;
             }
         }
 
-        // Full-frame rebase: clear subimage placement and update base canvas (i=1, p=1)
-        let delete_subimage = self.subimage_active;
+        // Full-frame rebase: clear every overlay placement and update base canvas (i=1, p=1)
+        let stale_overlays = self
+            .overlays
+            .iter()
+            .enumerate()
+            .fold(0u8, |mask, (k, o)| if o.is_some() { mask | (1 << k) } else { mask });
         self.partial_frames_count = 0;
         self.has_full_frame = true;
-        self.subimage_active = false;
-        self.last_partial_bbox = None;
+        self.overlays = [None; MAX_OVERLAYS];
         self.last_width = width;
         self.last_height = height;
         self.encode_fullscreen_frame_into_with_cleanup(
@@ -527,14 +607,26 @@ impl KittyStreamEncoder {
             term_cols,
             term_rows,
             IMAGE_ID_CANVAS,
-            delete_subimage,
+            stale_overlays,
             output,
         );
         false
     }
 
-    /// Compresses and encodes an RGBA sub-rectangle into Kitty protocol chunked escape sequences,
-    /// placed at character grid cell (col, row) without moving cursor.
+    /// Overwrites an overlay with an invisible 1x1 transparent dummy pixel.
+    /// Never issue a=d (image delete) because it triggers a Use-After-Free race condition
+    /// in Ghostty/Noctty's multi-threaded GPU renderer.
+    fn write_transparent_overlay(image_id: u32, output: &mut Vec<u8>) {
+        let _ = write!(
+            output,
+            "\x1b[1;1H\x1b_Ga=T,q=2,i={},p=1,C=1,f=32,s=1,v=1,c=1,r=1;AAAAAA==\x1b\\",
+            image_id
+        );
+    }
+
+    /// Compresses and encodes an RGBA sub-rectangle into Kitty protocol chunked escape sequences
+    /// appended to `output`, as image `image_id` placed at character grid cell (col, row) without
+    /// moving cursor.
     #[allow(clippy::too_many_arguments)]
     pub fn encode_subimage_into(
         &mut self,
@@ -548,6 +640,7 @@ impl KittyStreamEncoder {
         row: u16,
         cell_cols: u16,
         cell_rows: u16,
+        image_id: u32,
         output: &mut Vec<u8>,
     ) {
         if self.use_jpeg {
@@ -601,11 +694,8 @@ impl KittyStreamEncoder {
         let out_pos = self.compressed_buf.len();
 
         // 2. Direct streaming Base64 encoding into Kitty chunk packets
-        output.clear();
         let est_capacity = (out_pos * 4 / 3) + (out_pos / 3072 + 1) * 64 + 64;
-        if output.capacity() < est_capacity {
-            output.reserve(est_capacity - output.capacity());
-        }
+        output.reserve(est_capacity);
 
         let _ = write!(output, "\x1b[{};{}H", row, col);
 
@@ -625,13 +715,13 @@ impl KittyStreamEncoder {
                     let _ = write!(
                         output,
                         "\x1b_Ga=T,q=2,i={},p=1,C=1,f=101,z=-2147483647,s={},v={},c={},r={},m={};",
-                        IMAGE_ID_SUBIMAGE, rect_w, rect_h, cell_cols, cell_rows, m_flag
+                        image_id, rect_w, rect_h, cell_cols, cell_rows, m_flag
                     );
                 } else {
                     let _ = write!(
                         output,
                         "\x1b_Ga=T,q=2,i={},p=1,C=1,f=32,o=z,z=-2147483647,s={},v={},c={},r={},m={};",
-                        IMAGE_ID_SUBIMAGE, rect_w, rect_h, cell_cols, cell_rows, m_flag
+                        image_id, rect_w, rect_h, cell_cols, cell_rows, m_flag
                     );
                 }
                 first = false;
@@ -665,11 +755,12 @@ impl KittyStreamEncoder {
         output: &mut Vec<u8>,
     ) {
         self.encode_fullscreen_frame_into_with_cleanup(
-            rgba, width, height, term_cols, term_rows, image_id, false, output,
+            rgba, width, height, term_cols, term_rows, image_id, 0, output,
         );
     }
 
-    /// Fullscreen encoding optionally prepending placement cleanup sequence.
+    /// Fullscreen encoding prepending the cleanup of the overlays in `stale_overlays`
+    /// (bit `k` is image id `IMAGE_ID_SUBIMAGE + k`).
     #[allow(clippy::too_many_arguments)]
     pub fn encode_fullscreen_frame_into_with_cleanup(
         &mut self,
@@ -679,7 +770,7 @@ impl KittyStreamEncoder {
         term_cols: u16,
         term_rows: u16,
         image_id: u32,
-        clear_placements: bool,
+        stale_overlays: u8,
         output: &mut Vec<u8>,
     ) {
         if self.use_jpeg {
@@ -708,17 +799,16 @@ impl KittyStreamEncoder {
 
         // 3. Direct streaming Base64 encoding into Kitty chunk packets (no intermediate string)
         output.clear();
-        let extra = if clear_placements { 32 } else { 0 };
+        let extra = stale_overlays.count_ones() as usize * 80;
         let est_capacity = (out_pos * 4 / 3) + (out_pos / 3072 + 1) * 64 + 64 + extra;
         if output.capacity() < est_capacity {
             output.reserve(est_capacity - output.capacity());
         }
 
-        if clear_placements {
-            // Overwrite i=2 with an invisible 1x1 transparent dummy pixel.
-            // Never issue a=d (image delete) because it triggers a Use-After-Free race condition
-            // in Ghostty/Noctty's multi-threaded GPU renderer.
-            output.extend_from_slice(b"\x1b[1;1H\x1b_Ga=T,q=2,i=2,p=1,C=1,f=32,s=1,v=1,c=1,r=1;AAAAAA==\x1b\\");
+        for k in 0..MAX_OVERLAYS {
+            if stale_overlays & (1 << k) != 0 {
+                Self::write_transparent_overlay(IMAGE_ID_SUBIMAGE + k as u32, output);
+            }
         }
         output.extend_from_slice(b"\x1b[H");
 

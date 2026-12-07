@@ -1,0 +1,623 @@
+//! Partial-update overlays of the Kitty encoder: anti-ghosting reconstruction tests and an offline
+//! byte benchmark.
+//!
+//! `KittyScreen` is a minimal model of a Kitty-protocol terminal: it replays the escape stream
+//! produced by `KittyStreamEncoder::encode_frame_into` (a=T/t transmissions with i, cell placement
+//! c/r at the cursor, z, deletes d=i/d=a, zlib or raw RGBA/RGB payloads, m=1 chunking) and composes
+//! the visible picture, which after every frame must match the (RGB565-quantized) source pixels.
+//!
+//! Benchmark: `cargo test --release --test unit_kitty_partial_overlays -- --ignored --nocapture`
+
+use base64::engine::general_purpose::STANDARD as BASE64;
+use base64::Engine;
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+use termway::display::{DamageRect, DamageTracker};
+use termway::protocol::KittyStreamEncoder;
+
+// Real geometry of the user's terminal: 257x58 cells of 10x23 px.
+const W: u32 = 2570;
+const H: u32 = 1334;
+const COLS: u16 = 257;
+const ROWS: u16 = 58;
+const CW: u32 = 10;
+const CH: u32 = 23;
+
+// ---------------------------------------------------------------------------------------------
+// Mini Kitty decoder
+// ---------------------------------------------------------------------------------------------
+
+struct Image {
+    w: u32,
+    h: u32,
+    rgba: Vec<u8>,
+}
+
+struct Placement {
+    col: u32,
+    row: u32,
+    cols: u32,
+    rows: u32,
+    z: i64,
+}
+
+struct KittyScreen {
+    cols: u32,
+    rows: u32,
+    cw: u32,
+    ch: u32,
+    cur_row: u32,
+    cur_col: u32,
+    images: HashMap<u32, Image>,
+    placements: HashMap<u32, Placement>,
+    pending: Option<(HashMap<String, String>, Vec<u8>)>,
+}
+
+fn parse_keys(control: &str) -> HashMap<String, String> {
+    control
+        .split(',')
+        .filter(|kv| !kv.is_empty())
+        .map(|kv| {
+            let (k, v) = kv.split_once('=').unwrap_or_else(|| panic!("bad key {kv:?}"));
+            (k.to_string(), v.to_string())
+        })
+        .collect()
+}
+
+fn key_u32(keys: &HashMap<String, String>, k: &str) -> Option<u32> {
+    keys.get(k).map(|v| v.parse().unwrap_or_else(|_| panic!("bad {k}={v}")))
+}
+
+impl KittyScreen {
+    fn new(cols: u16, rows: u16, cw: u32, ch: u32) -> Self {
+        Self {
+            cols: cols as u32,
+            rows: rows as u32,
+            cw,
+            ch,
+            cur_row: 1,
+            cur_col: 1,
+            images: HashMap::new(),
+            placements: HashMap::new(),
+            pending: None,
+        }
+    }
+
+    fn feed(&mut self, out: &[u8]) {
+        let mut i = 0;
+        while i < out.len() {
+            assert_eq!(out[i], 0x1b, "unexpected non-escape byte at offset {i}");
+            match out[i + 1] {
+                b'[' => {
+                    let mut j = i + 2;
+                    while !(0x40..=0x7e).contains(&out[j]) {
+                        j += 1;
+                    }
+                    let params = std::str::from_utf8(&out[i + 2..j]).unwrap();
+                    if out[j] == b'H' {
+                        let mut it = params.split(';');
+                        let r = it.next().filter(|s| !s.is_empty()).map_or(1, |s| s.parse().unwrap());
+                        let c = it.next().filter(|s| !s.is_empty()).map_or(1, |s| s.parse().unwrap());
+                        self.cur_row = r;
+                        self.cur_col = c;
+                    }
+                    i = j + 1;
+                }
+                b'_' => {
+                    assert_eq!(out[i + 2], b'G', "only kitty APCs expected");
+                    let end = out[i + 3..]
+                        .windows(2)
+                        .position(|w| w == b"\x1b\\")
+                        .expect("unterminated APC")
+                        + i
+                        + 3;
+                    let body = std::str::from_utf8(&out[i + 3..end]).unwrap().to_string();
+                    self.apc(&body);
+                    i = end + 2;
+                }
+                other => panic!("unexpected escape introducer {other:#x} at offset {i}"),
+            }
+        }
+        assert!(self.pending.is_none(), "chunked transmission left open at end of frame");
+    }
+
+    fn apc(&mut self, body: &str) {
+        let (control, payload) = body.split_once(';').unwrap_or((body, ""));
+        let keys = parse_keys(control);
+        let data = BASE64.decode(payload).expect("valid base64 chunk");
+        let more = keys.get("m").is_some_and(|m| m == "1");
+
+        if let Some((_, buf)) = self.pending.as_mut() {
+            buf.extend_from_slice(&data);
+            if !more {
+                let (k, d) = self.pending.take().unwrap();
+                self.finish(k, d);
+            }
+            return;
+        }
+
+        if keys.contains_key("i") {
+            assert_eq!(keys.get("q").map(String::as_str), Some("2"), "command with image id needs q=2: {control}");
+        }
+        let action = keys.get("a").map_or("t", String::as_str);
+        if action == "d" {
+            match keys.get("d").map_or("a", String::as_str) {
+                "a" | "A" => self.placements.clear(),
+                "i" | "I" => {
+                    let id = key_u32(&keys, "i").expect("d=i needs i");
+                    self.placements.remove(&id);
+                    if keys["d"] == "I" {
+                        self.images.remove(&id);
+                    }
+                }
+                other => panic!("unsupported delete d={other}"),
+            }
+            return;
+        }
+        if more {
+            self.pending = Some((keys, data));
+        } else {
+            self.finish(keys, data);
+        }
+    }
+
+    fn finish(&mut self, keys: HashMap<String, String>, data: Vec<u8>) {
+        let action = keys.get("a").map_or("t", String::as_str).to_string();
+        assert!(action == "T" || action == "t", "unsupported action a={action}");
+        let raw = if keys.get("o").is_some_and(|o| o == "z") {
+            miniz_oxide::inflate::decompress_to_vec_zlib(&data).expect("valid zlib")
+        } else {
+            data
+        };
+        let w = key_u32(&keys, "s").expect("s");
+        let h = key_u32(&keys, "v").expect("v");
+        let rgba = match key_u32(&keys, "f").unwrap_or(32) {
+            32 => raw,
+            24 => raw.chunks_exact(3).flat_map(|p| [p[0], p[1], p[2], 255]).collect(),
+            f => panic!("unsupported format f={f}"),
+        };
+        assert_eq!(rgba.len(), (w * h * 4) as usize, "payload size mismatch");
+        let id = key_u32(&keys, "i").expect("transmission without image id");
+        self.images.insert(id, Image { w, h, rgba });
+        // Re-transmitting an id replaces the image and drops its old placements.
+        self.placements.remove(&id);
+        if action == "T" {
+            let cols = key_u32(&keys, "c").unwrap_or(w.div_ceil(self.cw));
+            let rows = key_u32(&keys, "r").unwrap_or(h.div_ceil(self.ch));
+            let z = keys.get("z").map_or(0, |z| z.parse().unwrap());
+            self.placements.insert(
+                id,
+                Placement { col: self.cur_col, row: self.cur_row, cols, rows, z },
+            );
+        }
+    }
+
+    /// Composes the visible image; placements with the same z must not overlap (the encoder keeps
+    /// its overlays disjoint, so their relative order never matters).
+    fn render(&self) -> Vec<u8> {
+        let cw = self.cols * self.cw;
+        let chh = self.rows * self.ch;
+        let mut canvas = vec![0u8; (cw * chh * 4) as usize];
+        let mut order: Vec<(&u32, &Placement)> = self
+            .placements
+            .iter()
+            .filter(|(id, _)| self.images[id].rgba.chunks_exact(4).any(|p| p[3] != 0))
+            .collect();
+        order.sort_by_key(|(id, p)| (p.z, **id));
+        for a in 0..order.len() {
+            for b in a + 1..order.len() {
+                let (ia, pa) = order[a];
+                let (ib, pb) = order[b];
+                if pa.z == pb.z {
+                    let overlap = pa.col < pb.col + pb.cols
+                        && pb.col < pa.col + pa.cols
+                        && pa.row < pb.row + pb.rows
+                        && pb.row < pa.row + pa.rows;
+                    assert!(!overlap, "placements {ia} and {ib} overlap at the same z");
+                }
+            }
+        }
+        for (id, p) in order {
+            let img = &self.images[id];
+            let x0 = (p.col - 1) * self.cw;
+            let y0 = (p.row - 1) * self.ch;
+            let dw = p.cols * self.cw;
+            let dh = p.rows * self.ch;
+            for dy in 0..dh {
+                let y = y0 + dy;
+                if y >= chh {
+                    break;
+                }
+                let sy = (dy as u64 * img.h as u64 / dh as u64) as u32;
+                for dx in 0..dw {
+                    let x = x0 + dx;
+                    if x >= cw {
+                        break;
+                    }
+                    let sx = (dx as u64 * img.w as u64 / dw as u64) as u32;
+                    let s = ((sy * img.w + sx) * 4) as usize;
+                    if img.rgba[s + 3] == 0 {
+                        continue;
+                    }
+                    let d = ((y * cw + x) * 4) as usize;
+                    canvas[d..d + 4].copy_from_slice(&img.rgba[s..s + 4]);
+                }
+            }
+        }
+        canvas
+    }
+
+    fn assert_matches(&self, src: &[u8], width: u32, height: u32, ctx: &str) {
+        let mut expected = vec![0u8; src.len()];
+        KittyStreamEncoder::quantize_rgb565(src, &mut expected);
+        let canvas = self.render();
+        let cw = self.cols * self.cw;
+        for y in 0..height {
+            let got = &canvas[((y * cw) * 4) as usize..((y * cw + width) * 4) as usize];
+            let want = &expected[((y * width) * 4) as usize..(((y + 1) * width) * 4) as usize];
+            if got != want {
+                let x = got.chunks_exact(4).zip(want.chunks_exact(4)).position(|(a, b)| a != b).unwrap();
+                panic!("{ctx}: visible pixel ({x},{y}) differs from source (ghosting or lost update)");
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Synthetic desktop and scenarios
+// ---------------------------------------------------------------------------------------------
+
+struct Lcg(u64);
+
+impl Lcg {
+    fn new(seed: u64) -> Self {
+        Self(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15).wrapping_add(1))
+    }
+    fn next(&mut self) -> u32 {
+        self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (self.0 >> 33) as u32
+    }
+}
+
+struct Desktop {
+    w: u32,
+    h: u32,
+    px: Vec<u8>,
+}
+
+impl Desktop {
+    fn put(&mut self, x: u32, y: u32, c: [u8; 3]) {
+        if x < self.w && y < self.h {
+            let i = ((y * self.w + x) * 4) as usize;
+            self.px[i..i + 4].copy_from_slice(&[c[0], c[1], c[2], 255]);
+        }
+    }
+
+    fn fill(&mut self, x: u32, y: u32, w: u32, h: u32, c: [u8; 3]) {
+        for yy in y..y + h {
+            for xx in x..x + w {
+                self.put(xx, yy, c);
+            }
+        }
+    }
+
+    /// A 10x23 "character cell" whose glyph is a pseudo-random bit pattern derived from `seed`.
+    fn glyph(&mut self, x: u32, y: u32, seed: u64, fg: [u8; 3], bg: [u8; 3]) {
+        self.fill(x, y, CW, CH, bg);
+        let mut r = Lcg::new(seed);
+        for gy in 4..19 {
+            for gx in 1..9 {
+                if r.next() % 3 == 0 {
+                    self.put(x + gx, y + gy, fg);
+                }
+            }
+        }
+    }
+
+    fn text_line(&mut self, x: u32, y: u32, ncols: u32, seed: u64, fg: [u8; 3], bg: [u8; 3]) {
+        let mut r = Lcg::new(seed);
+        for c in 0..ncols {
+            if r.next() % 5 == 0 {
+                self.fill(x + c * CW, y, CW, CH, bg);
+            } else {
+                self.glyph(x + c * CW, y, seed * 1000 + c as u64, fg, bg);
+            }
+        }
+    }
+
+    fn initial(w: u32, h: u32) -> Self {
+        let mut d = Desktop { w, h, px: vec![0; (w * h * 4) as usize] };
+        d.fill(0, 0, w, h, [40, 44, 52]);
+        // Window A: light editor
+        d.fill(100, 100, 1100, 23, [60, 60, 70]);
+        d.fill(100, 123, 1100, 677, [250, 250, 250]);
+        for l in 0..28 {
+            d.text_line(110, 130 + l * CH, 100, 10 + l as u64, [20, 20, 20], [250, 250, 250]);
+        }
+        // Window B: dark terminal
+        d.fill(1300, 150, 1150, 23, [60, 60, 70]);
+        d.fill(1300, 173, 1150, 877, [30, 30, 30]);
+        for l in 0..37 {
+            d.text_line(1310, 180 + l * CH, 113, 500 + l as u64, [200, 200, 200], [30, 30, 30]);
+        }
+        // Panel
+        d.fill(0, h - 30, w, 30, [20, 20, 25]);
+        d
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Scenario {
+    CursorAndClock,
+    Typing,
+    TwoWindows,
+    Scroll,
+    SmallSameSpot,
+    MovingPointer,
+}
+
+const SCENARIOS: [Scenario; 6] = [
+    Scenario::CursorAndClock,
+    Scenario::Typing,
+    Scenario::TwoWindows,
+    Scenario::Scroll,
+    Scenario::SmallSameSpot,
+    Scenario::MovingPointer,
+];
+
+impl Scenario {
+    fn name(self) -> &'static str {
+        match self {
+            Scenario::CursorAndClock => "a_cursore_orologio",
+            Scenario::Typing => "b_digitazione",
+            Scenario::TwoWindows => "c_due_finestre_lontane",
+            Scenario::Scroll => "d_scroll_regione_grande",
+            Scenario::SmallSameSpot => "e_piccolo_stesso_punto",
+            Scenario::MovingPointer => "f_puntatore_in_movimento",
+        }
+    }
+
+    fn step(self, d: &mut Desktop, f: usize, save_under: &mut Vec<u8>) {
+        let f64_ = f as u64;
+        match self {
+            Scenario::CursorAndClock => {
+                if f % 2 == 0 {
+                    let on = (f / 2) % 2 == 0;
+                    let c = if on { [20, 20, 20] } else { [250, 250, 250] };
+                    d.fill(110 + 3 * CW, 130, 2, CH, c);
+                } else {
+                    let (x, y) = (d.w - 12 * CW, d.h - 27);
+                    for k in 0..8 {
+                        d.glyph(x + k * CW, y, 70_000 + f64_ * 8 + k as u64, [230, 230, 230], [20, 20, 25]);
+                    }
+                }
+            }
+            Scenario::Typing => {
+                let col = (f % 90) as u32;
+                let line = (f / 90) as u32;
+                d.glyph(110 + col * CW, 130 + (20 + line) * CH, 90_000 + f64_, [20, 20, 20], [250, 250, 250]);
+            }
+            Scenario::TwoWindows => {
+                let mut r = Lcg::new(f64_ + 7);
+                for _ in 0..6 {
+                    let c = r.next() % 20;
+                    let l = r.next() % 5;
+                    d.glyph(150 + c * CW, 200 + l * CH, r.next() as u64, [20, 20, 20], [250, 250, 250]);
+                }
+                for _ in 0..6 {
+                    let c = r.next() % 15;
+                    let l = r.next() % 4;
+                    d.glyph(2200 + c * CW, 900 + l * CH, r.next() as u64, [200, 200, 200], [30, 30, 30]);
+                }
+            }
+            Scenario::Scroll => {
+                let (x0, x1, y0, y1) = (1310u32, 1310 + 113 * CW, 180u32, 180 + 37 * CH);
+                let stride = (d.w * 4) as usize;
+                for y in y0..y1 - CH {
+                    let dst = y as usize * stride + (x0 * 4) as usize;
+                    let src = dst + CH as usize * stride;
+                    let len = ((x1 - x0) * 4) as usize;
+                    d.px.copy_within(src..src + len, dst);
+                }
+                d.text_line(x0, y1 - CH, 113, 3_000 + f64_, [200, 200, 200], [30, 30, 30]);
+            }
+            Scenario::SmallSameSpot => {
+                for k in 0..4 {
+                    d.glyph(1200 + k * CW, 600, 40_000 + f64_ * 4 + k as u64, [20, 20, 20], [250, 250, 250]);
+                }
+            }
+            Scenario::MovingPointer => {
+                const PW: u32 = 12;
+                const PH: u32 = 19;
+                let pos = |f: usize| (150 + (f as u32 * 11) % 2200, 120 + (f as u32 * 6) % 1100);
+                if f > 0 {
+                    let (ox, oy) = pos(f - 1);
+                    for y in 0..PH {
+                        for x in 0..PW {
+                            let s = ((y * PW + x) * 4) as usize;
+                            let i = (((oy + y) * d.w + ox + x) * 4) as usize;
+                            d.px[i..i + 4].copy_from_slice(&save_under[s..s + 4]);
+                        }
+                    }
+                }
+                let (nx, ny) = pos(f);
+                save_under.clear();
+                for y in 0..PH {
+                    for x in 0..PW {
+                        let i = (((ny + y) * d.w + nx + x) * 4) as usize;
+                        save_under.extend_from_slice(&d.px[i..i + 4]);
+                    }
+                }
+                for y in 0..PH {
+                    for x in 0..=(y.min(PW - 1)) {
+                        let c = if x == 0 || x == y.min(PW - 1) || y == PH - 1 { [0, 0, 0] } else { [255, 255, 255] };
+                        d.put(nx + x, ny + y, c);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+struct Stats {
+    frames: usize,
+    bytes: usize,
+    partial: usize,
+    rebase: usize,
+    skipped: usize,
+    encode: Duration,
+}
+
+fn new_encoder() -> KittyStreamEncoder {
+    let mut enc = KittyStreamEncoder::new();
+    enc.set_enable_partial(true);
+    enc.set_use_jpeg(false);
+    enc
+}
+
+/// Runs `frames` frames of a scenario after an initial full frame (not counted in the stats).
+/// With `screen`, replays every frame's output and checks the composed picture.
+fn run_scenario(s: Scenario, frames: usize, mut screen: Option<&mut KittyScreen>) -> Stats {
+    let mut d = Desktop::initial(W, H);
+    let mut tracker = DamageTracker::new(W, H, 32);
+    let _ = tracker.track_damage(&d.px);
+    let mut enc = new_encoder();
+    let mut out = Vec::new();
+    enc.encode_frame_into(&d.px, W, H, COLS, ROWS, CW as u16, CH as u16, None, false, &mut out);
+    if let Some(scr) = screen.as_deref_mut() {
+        scr.feed(&out);
+        scr.assert_matches(&d.px, W, H, &format!("{} frame iniziale", s.name()));
+    }
+    let mut st = Stats::default();
+    let mut save_under = Vec::new();
+    for f in 0..frames {
+        s.step(&mut d, f, &mut save_under);
+        let damage = tracker.track_damage(&d.px);
+        let t = Instant::now();
+        let partial =
+            enc.encode_frame_into(&d.px, W, H, COLS, ROWS, CW as u16, CH as u16, Some(&damage), false, &mut out);
+        st.encode += t.elapsed();
+        st.frames += 1;
+        st.bytes += out.len();
+        if out.is_empty() {
+            st.skipped += 1;
+        } else if partial {
+            st.partial += 1;
+        } else {
+            st.rebase += 1;
+        }
+        if let Some(scr) = screen.as_deref_mut() {
+            scr.feed(&out);
+            scr.assert_matches(&d.px, W, H, &format!("{} frame {f}", s.name()));
+        }
+    }
+    st
+}
+
+#[test]
+fn test_kitty_partial_scenarios_reconstruct_exactly() {
+    for s in SCENARIOS {
+        let mut scr = KittyScreen::new(COLS, ROWS, CW, CH);
+        let st = run_scenario(s, 200, Some(&mut scr));
+        assert!(st.partial > 0, "{}: no partial frame at all", s.name());
+    }
+}
+
+/// Random damage of random size and position, with exact (non tile-aligned) damage rects, a small
+/// cell grid and periodic `needs_clear`: stresses overlay merging, the overlay limit and rebases.
+#[test]
+fn test_kitty_partial_random_damage_reconstructs_exactly() {
+    let (cols, rows) = (80u16, 30u16);
+    let (w, h) = (cols as u32 * CW, rows as u32 * CH);
+    let mut d = Desktop { w, h, px: vec![0; (w * h * 4) as usize] };
+    d.fill(0, 0, w, h, [40, 44, 52]);
+    let mut enc = new_encoder();
+    let mut scr = KittyScreen::new(cols, rows, CW, CH);
+    let mut out = Vec::new();
+    let mut r = Lcg::new(12345);
+    let mut partial = 0;
+    enc.encode_frame_into(&d.px, w, h, cols, rows, CW as u16, CH as u16, None, false, &mut out);
+    scr.feed(&out);
+    for f in 0..600 {
+        let mut damage = Vec::new();
+        for _ in 0..1 + r.next() % 4 {
+            let rw = 1 + r.next() % if r.next() % 4 == 0 { 300 } else { 40 };
+            let rh = 1 + r.next() % if r.next() % 4 == 0 { 200 } else { 30 };
+            let x = r.next() % (w - rw);
+            let y = r.next() % (h - rh);
+            let c = [r.next() as u8, r.next() as u8, r.next() as u8];
+            let mut g = Lcg::new(r.next() as u64);
+            for yy in y..y + rh {
+                for xx in x..x + rw {
+                    let v = if g.next() % 3 == 0 { [255 - c[0], c[1], 255 - c[2]] } else { c };
+                    d.put(xx, yy, v);
+                }
+            }
+            damage.push(DamageRect { x, y, width: rw, height: rh });
+        }
+        let needs_clear = f % 97 == 96;
+        if needs_clear {
+            // What the backend prepends on needs_clear (src/backend/terminal.rs).
+            scr.feed(b"\x1b[2J\x1b[H\x1b_Ga=d,d=i,i=2,q=2\x1b\\");
+        }
+        let dmg = if needs_clear { None } else { Some(damage.as_slice()) };
+        if enc.encode_frame_into(&d.px, w, h, cols, rows, CW as u16, CH as u16, dmg, needs_clear, &mut out) {
+            partial += 1;
+        }
+        scr.feed(&out);
+        scr.assert_matches(&d.px, w, h, &format!("random frame {f}"));
+    }
+    assert!(partial > 100, "too few partial frames: {partial}");
+}
+
+#[test]
+#[ignore = "benchmark: run with --ignored --nocapture"]
+fn bench_kitty_partial_scenarios() {
+    const FRAMES: usize = 200;
+    const RUNS: usize = 3;
+    println!(
+        "BENCH {:<26} {:>6} {:>12} {:>10} {:>7} {:>6} {:>5} {:>11} {:>10}",
+        "scenario", "frames", "bytes_tot", "bytes/fr", "partial", "rebase", "skip", "enc_ms_tot", "enc_us/fr"
+    );
+    for s in SCENARIOS {
+        let first = run_scenario(s, FRAMES, None);
+        let mut best = first.encode;
+        for _ in 1..RUNS {
+            best = best.min(run_scenario(s, FRAMES, None).encode);
+        }
+        println!(
+            "BENCH {:<26} {:>6} {:>12} {:>10} {:>7} {:>6} {:>5} {:>11.2} {:>10.1}",
+            s.name(),
+            first.frames,
+            first.bytes,
+            first.bytes / first.frames,
+            first.partial,
+            first.rebase,
+            first.skipped,
+            best.as_secs_f64() * 1e3,
+            best.as_secs_f64() * 1e6 / first.frames as f64
+        );
+    }
+}
+
+#[test]
+fn test_kitty_jpeg_partial_keeps_single_cumulative_overlay() {
+    let (cols, rows) = (16u16, 10u16);
+    let (w, h) = (cols as u32 * CW, rows as u32 * CH);
+    let rgba = vec![90u8; (w * h * 4) as usize];
+    let mut enc = KittyStreamEncoder::new();
+    enc.set_enable_partial(true);
+    enc.set_use_jpeg(true);
+    let mut out = Vec::new();
+    enc.encode_frame_into(&rgba, w, h, cols, rows, CW as u16, CH as u16, None, false, &mut out);
+    let d1 = [DamageRect { x: 20, y: 30, width: 20, height: 10 }];
+    assert!(enc.encode_frame_into(&rgba, w, h, cols, rows, CW as u16, CH as u16, Some(&d1), false, &mut out));
+    // Disjoint damage: grows the one overlay (cols 2..7) instead of opening i=3
+    let d2 = [DamageRect { x: 60, y: 30, width: 10, height: 10 }];
+    assert!(enc.encode_frame_into(&rgba, w, h, cols, rows, CW as u16, CH as u16, Some(&d2), false, &mut out));
+    let s = String::from_utf8(out).unwrap();
+    assert!(s.starts_with("\x1b[2;3H\x1b_Ga=T,q=2,i=2,p=1,C=1,f=101,"), "{}", &s[..60]);
+    assert!(s.contains("s=50,v=23,c=5,r=1"));
+    assert!(!s.contains("i=3"));
+}
