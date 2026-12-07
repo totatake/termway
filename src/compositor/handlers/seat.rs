@@ -180,14 +180,11 @@ impl smithay::reexports::wayland_server::Dispatch<ZwpTextInputV3, ()> for Termwa
 impl SelectionHandler for TermwayState {
     type SelectionUserData = Vec<u8>;
 
-    fn new_selection(&mut self, ty: SelectionTarget, source: Option<SelectionSource>, seat: Seat<Self>) {
+    fn new_selection(&mut self, ty: SelectionTarget, source: Option<SelectionSource>, _seat: Seat<Self>) {
         if !self.enable_osc52 {
             return;
         }
-        let (is_primary, osc_target) = match ty {
-            SelectionTarget::Clipboard => (false, "c"),
-            SelectionTarget::Primary => (true, "p"),
-        };
+        let is_primary = matches!(ty, SelectionTarget::Primary);
         let Some(source) = source else {
             return;
         };
@@ -200,9 +197,53 @@ impl SelectionHandler for TermwayState {
         }).cloned();
 
         if let Some(mime) = text_mime {
+            // Read later: the seat still holds the previous source at this point.
+            self.pending_selection_reads.retain(|(p, _)| *p != is_primary);
+            self.pending_selection_reads.push((is_primary, mime));
+        }
+    }
+
+    fn send_selection(
+        &mut self,
+        _ty: SelectionTarget,
+        _mime_type: String,
+        fd: OwnedFd,
+        _seat: Seat<Self>,
+        user_data: &Self::SelectionUserData,
+    ) {
+        use std::io::Write;
+        let mut file = std::fs::File::from(fd);
+        let _ = file.write_all(user_data);
+    }
+}
+
+impl DataDeviceHandler for TermwayState {
+    fn data_device_state(&self) -> &DataDeviceState {
+        &self.data_device_state
+    }
+}
+
+impl ClientDndGrabHandler for TermwayState {}
+impl ServerDndGrabHandler for TermwayState {
+    fn send(&mut self, _mime_type: String, _fd: OwnedFd, _seat: Seat<Self>) {}
+}
+
+impl smithay::wayland::selection::primary_selection::PrimarySelectionHandler for TermwayState {
+    fn primary_selection_state(&self) -> &smithay::wayland::selection::primary_selection::PrimarySelectionState {
+        &self.primary_selection_state
+    }
+}
+
+impl TermwayState {
+    /// Reads the deferred text selections and forwards them to the host terminal via OSC 52.
+    /// Called after client dispatch, when the seat already holds the new selection source.
+    pub fn process_pending_selection_reads(&mut self) {
+        for (is_primary, mime) in std::mem::take(&mut self.pending_selection_reads) {
+            let seat = self.seat.clone();
+            let osc_target = if is_primary { "p" } else { "c" };
             if ACTIVE_CLIPBOARD_READERS.fetch_add(1, Ordering::AcqRel) >= MAX_ACTIVE_CLIPBOARD_READERS {
                 ACTIVE_CLIPBOARD_READERS.fetch_sub(1, Ordering::AcqRel);
-                return;
+                continue;
             }
             let _guard = ClipboardReaderGuard;
 
@@ -274,35 +315,5 @@ impl SelectionHandler for TermwayState {
                 }
             }
         }
-    }
-
-    fn send_selection(
-        &mut self,
-        _ty: SelectionTarget,
-        _mime_type: String,
-        fd: OwnedFd,
-        _seat: Seat<Self>,
-        user_data: &Self::SelectionUserData,
-    ) {
-        use std::io::Write;
-        let mut file = std::fs::File::from(fd);
-        let _ = file.write_all(user_data);
-    }
-}
-
-impl DataDeviceHandler for TermwayState {
-    fn data_device_state(&self) -> &DataDeviceState {
-        &self.data_device_state
-    }
-}
-
-impl ClientDndGrabHandler for TermwayState {}
-impl ServerDndGrabHandler for TermwayState {
-    fn send(&mut self, _mime_type: String, _fd: OwnedFd, _seat: Seat<Self>) {}
-}
-
-impl smithay::wayland::selection::primary_selection::PrimarySelectionHandler for TermwayState {
-    fn primary_selection_state(&self) -> &smithay::wayland::selection::primary_selection::PrimarySelectionState {
-        &self.primary_selection_state
     }
 }

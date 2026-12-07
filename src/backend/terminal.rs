@@ -313,7 +313,7 @@ impl TerminalBackend {
                             );
                             sixel_out.len()
                         } else {
-                            let image_rows = job.term_rows.saturating_sub(1).max(1);
+                            let image_rows = if job.cell_height_px > 0 && job.height > job.term_rows.saturating_sub(1).max(1) as u32 * job.cell_height_px as u32 { job.term_rows.max(1) } else { job.term_rows.saturating_sub(1).max(1) }; // bottom row reserved unless the image covers it (--no-wm)
                             let is_partial = kitty_stream.encode_frame_into(
                                 &job.pixels,
                                 job.width,
@@ -369,7 +369,7 @@ impl TerminalBackend {
                         );
 
                         let taskbar_str = job.taskbar.as_deref().unwrap_or("");
-                        let taskbar_seq = format!("\x1b[{};1H\x1b[2K{}", overlay_row, taskbar_str);
+                        let taskbar_seq = format!("\x1b[{};1H\x1b[2K{}", overlay_row, taskbar_str); let (overlay_seq, taskbar_seq) = if !use_sixel && job.cell_height_px > 0 && job.height > job.term_rows.saturating_sub(1).max(1) as u32 * job.cell_height_px as u32 { (String::new(), String::new()) } else { (overlay_seq, taskbar_seq) }; // the image covers the bottom row (--no-wm): no text overlay on top of it
 
                         let mut clear_seq = String::new();
                         if job.needs_clear {
@@ -634,7 +634,7 @@ impl TerminalBackend {
                         );
                         sixel_out.len()
                     } else {
-                        let image_rows = job.term_rows.saturating_sub(1).max(1);
+                        let image_rows = if job.cell_height_px > 0 && job.height > job.term_rows.saturating_sub(1).max(1) as u32 * job.cell_height_px as u32 { job.term_rows.max(1) } else { job.term_rows.saturating_sub(1).max(1) }; // bottom row reserved unless the image covers it (--no-wm)
                         let is_partial = kitty_stream.encode_frame_into(
                             &job.pixels,
                             job.width,
@@ -690,7 +690,7 @@ impl TerminalBackend {
                     );
 
                     let taskbar_str = job.taskbar.as_deref().unwrap_or("");
-                    let taskbar_seq = format!("\x1b[{};1H\x1b[2K{}", overlay_row, taskbar_str);
+                    let taskbar_seq = format!("\x1b[{};1H\x1b[2K{}", overlay_row, taskbar_str); let (overlay_seq, taskbar_seq) = if !use_sixel && job.cell_height_px > 0 && job.height > job.term_rows.saturating_sub(1).max(1) as u32 * job.cell_height_px as u32 { (String::new(), String::new()) } else { (overlay_seq, taskbar_seq) }; // the image covers the bottom row (--no-wm): no text overlay on top of it
 
                     let mut clear_seq = String::new();
                     if job.needs_clear {

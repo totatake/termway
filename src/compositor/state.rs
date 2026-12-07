@@ -126,6 +126,9 @@ pub struct TermwayState {
     pub pixel_mouse: bool,
     pub enable_cursor_shape: bool,
     pub enable_osc52: bool,
+    /// Selection reads `(is_primary, mime)` deferred until after client dispatch: smithay calls
+    /// `new_selection` before storing the new source, so reading inside it gets the old one.
+    pub pending_selection_reads: Vec<(bool, String)>,
 }
 
 impl TermwayState {
@@ -237,6 +240,7 @@ impl TermwayState {
             pixel_mouse: false,
             enable_cursor_shape: std::env::var("TERMWAY_NO_CURSOR_SHAPE").is_err(),
             enable_osc52: std::env::var("TERMWAY_NO_OSC52").is_err(),
+            pending_selection_reads: Vec::new(),
         };
         state.init_unicode_keymap_cache();
         state

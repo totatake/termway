@@ -49,6 +49,11 @@ pub enum KeyCode {
 
     // Kitty Keyboard Protocol extended modifier keys
     CtrlShift(char),
+    // Character with Alt and/or Super (logo), plus optional Shift/Ctrl
+    // (an uppercase letter also implies Shift)
+    ModChar { ch: char, shift: bool, ctrl: bool, alt: bool, logo: bool },
+    // Non-character key (Linux evdev scancode: Enter, Tab, arrows, ...) with Alt and/or Super
+    ModKey { ev: u32, shift: bool, ctrl: bool, alt: bool, logo: bool },
     CtrlTab,
     CtrlShiftTab,
     CtrlEnter,
@@ -98,6 +103,39 @@ impl KeyboardParser {
                     let term_char = bytes[term_idx];
                     let params = std::str::from_utf8(&bytes[2..term_idx]).unwrap_or("");
                     let total_len = term_idx + 1;
+
+                    // Navigation keys with Alt/Super: CSI 1;<modifiers> A/B/C/D/H/F
+                    if let Some(mods) = params.strip_prefix("1;").and_then(|s| s.parse::<u32>().ok()) {
+                        let bits = mods.saturating_sub(1);
+                        let ev = match term_char {
+                            b'A' => Some(103),
+                            b'B' => Some(108),
+                            b'C' => Some(106),
+                            b'D' => Some(105),
+                            b'H' => Some(102),
+                            b'F' => Some(107),
+                            b'P' => Some(59),
+                            b'Q' => Some(60),
+                            b'R' => Some(61),
+                            b'S' => Some(62),
+                            _ => None,
+                        };
+                        if let (Some(ev), true) = (ev, bits & (2 | 8) != 0) {
+                            return Some((
+                                KeyEvent {
+                                    code: KeyCode::ModKey {
+                                        ev,
+                                        shift: bits & 1 != 0,
+                                        ctrl: bits & 4 != 0,
+                                        alt: bits & 2 != 0,
+                                        logo: bits & 8 != 0,
+                                    },
+                                    is_press: true,
+                                },
+                                total_len,
+                            ));
+                        }
+                    }
 
                     let code = match term_char {
                         b'A' => match params {
@@ -150,6 +188,39 @@ impl KeyboardParser {
                         b'd' => KeyCode::ShiftLeft,
                         b'~' => {
                             let parts: Vec<&str> = params.split(';').collect();
+                            // Function/editing keys with Alt/Super: CSI <number>;<modifiers> ~
+                            let mod_bits = parts
+                                .get(1)
+                                .and_then(|s| s.split(':').next())
+                                .and_then(|s| s.parse::<u32>().ok())
+                                .map(|m| m.saturating_sub(1))
+                                .unwrap_or(0);
+                            let tilde_ev = match parts.first().copied() {
+                                Some("1") | Some("7") => Some(102),
+                                Some("2") => Some(110),
+                                Some("3") => Some(111),
+                                Some("4") | Some("8") => Some(107),
+                                Some("5") => Some(104),
+                                Some("6") => Some(109),
+                                Some("15") => Some(63),
+                                Some("17") => Some(64),
+                                Some("18") => Some(65),
+                                Some("19") => Some(66),
+                                Some("20") => Some(67),
+                                Some("21") => Some(68),
+                                Some("23") => Some(87),
+                                Some("24") => Some(88),
+                                _ => None,
+                            };
+                            if let (Some(ev), true) = (tilde_ev, mod_bits & (2 | 8) != 0) {
+                                KeyCode::ModKey {
+                                    ev,
+                                    shift: mod_bits & 1 != 0,
+                                    ctrl: mod_bits & 4 != 0,
+                                    alt: mod_bits & 2 != 0,
+                                    logo: mod_bits & 8 != 0,
+                                }
+                            } else {
                             match parts.as_slice() {
                                 ["1"] => KeyCode::Home,
                                 ["3"] => KeyCode::Delete,
@@ -171,6 +242,7 @@ impl KeyboardParser {
                                 ["24"] | ["24", _] => KeyCode::F12,
                                 _ => KeyCode::Ignore,
                             }
+                            }
                         }
                         b'u' => {
                             // Kitty Keyboard Protocol: CSI <codepoint> [; <modifiers> [: <event_type>]] u
@@ -184,6 +256,23 @@ impl KeyboardParser {
                             let is_press = event_type != 3;
                             let shift = if mod_val > 1 { ((mod_val - 1) & 1) != 0 } else { false };
                             let ctrl = if mod_val > 1 { ((mod_val - 1) & 4) != 0 } else { false };
+                            let alt = if mod_val > 1 { ((mod_val - 1) & 2) != 0 } else { false };
+                            let logo = if mod_val > 1 { ((mod_val - 1) & 8) != 0 } else { false };
+
+                            if alt || logo {
+                                let key = |ev| KeyCode::ModKey { ev, shift, ctrl, alt, logo };
+                                let code = match codepoint {
+                                    9 => key(15),
+                                    13 => key(28),
+                                    27 => key(1),
+                                    127 => key(14),
+                                    _ => match char::from_u32(codepoint) {
+                                        Some(ch) => KeyCode::ModChar { ch, shift, ctrl, alt, logo },
+                                        None => KeyCode::Ignore,
+                                    },
+                                };
+                                return Some((KeyEvent { code, is_press }, total_len));
+                            }
 
                             let code = match codepoint {
                                 9 => {
@@ -270,6 +359,30 @@ impl KeyboardParser {
                     _ => KeyCode::Ignore,
                 };
                 return Some((KeyEvent { code, is_press: true }, 3));
+            }
+
+            // Legacy Alt encoding: ESC followed by a printable ASCII character, except the
+            // introducers/terminator of OSC, DCS, APC, PM, SOS replies from the terminal
+            // (and ESC followed by a control byte: Alt+Ctrl+letter, Alt+Enter/Tab/Backspace)
+            let alt_key = |ev| KeyCode::ModKey { ev, shift: false, ctrl: false, alt: true, logo: false };
+            let legacy_alt = match bytes[1] {
+                b if (0x20..=0x7e).contains(&b) && !b"]P_^X\\".contains(&b) => {
+                    Some(KeyCode::ModChar { ch: b as char, shift: false, ctrl: false, alt: true, logo: false })
+                }
+                b'\r' => Some(alt_key(28)),
+                b'\t' => Some(alt_key(15)),
+                0x7f => Some(alt_key(14)),
+                b @ 1..=26 => Some(KeyCode::ModChar {
+                    ch: (b + b'a' - 1) as char,
+                    shift: false,
+                    ctrl: true,
+                    alt: true,
+                    logo: false,
+                }),
+                _ => None,
+            };
+            if let Some(code) = legacy_alt {
+                return Some((KeyEvent { code, is_press: true }, 2));
             }
 
             // Standalone escape or unrecognized escape

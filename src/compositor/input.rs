@@ -88,6 +88,12 @@ pub fn map_keycode_to_evdev(code: KeyCode) -> Option<(u32, bool, bool)> {
             let (sc, _, _) = map_keycode_to_evdev(KeyCode::Char(c.to_ascii_lowercase()))?;
             (sc, true, true)
         }
+        // Alt and Super themselves are pressed by dispatch_key_event
+        KeyCode::ModChar { ch, shift, ctrl, .. } => {
+            let (sc, char_shift, _) = map_keycode_to_evdev(KeyCode::Char(ch))?;
+            (sc, shift || char_shift, ctrl)
+        }
+        KeyCode::ModKey { ev, shift, ctrl, .. } => (ev, shift, ctrl),
         KeyCode::CtrlTab => (15, false, true),
         KeyCode::CtrlShiftTab => (15, true, true),
         KeyCode::ShiftEnter => (28, true, false),
@@ -135,7 +141,39 @@ pub fn dispatch_key_event(state: &mut TermwayState, code: KeyCode) {
     let key = Keycode::new(evdev_code + 8);
     let shift_key = Keycode::new(42 + 8); // KEY_LEFTSHIFT = 42
     let ctrl_key = Keycode::new(29 + 8);  // KEY_LEFTCTRL = 29
+    let alt_key = Keycode::new(56 + 8);   // KEY_LEFTALT = 56
+    let logo_key = Keycode::new(125 + 8); // KEY_LEFTMETA = 125
+    let (need_alt, need_logo) = match code {
+        KeyCode::ModChar { alt, logo, .. } | KeyCode::ModKey { alt, logo, .. } => (alt, logo),
+        _ => (false, false),
+    };
     let keyboard = state.keyboard.clone();
+
+    if need_logo {
+        let logo_serial = SERIAL_COUNTER.next_serial();
+        keyboard.input::<(), _>(
+            state,
+            logo_key,
+            KeyState::Pressed,
+            logo_serial,
+            time,
+            |_, _, _| FilterResult::Forward,
+        );
+        time += 1;
+    }
+
+    if need_alt {
+        let alt_serial = SERIAL_COUNTER.next_serial();
+        keyboard.input::<(), _>(
+            state,
+            alt_key,
+            KeyState::Pressed,
+            alt_serial,
+            time,
+            |_, _, _| FilterResult::Forward,
+        );
+        time += 1;
+    }
 
     if need_shift {
         let shift_serial = SERIAL_COUNTER.next_serial();
@@ -206,6 +244,32 @@ pub fn dispatch_key_event(state: &mut TermwayState, code: KeyCode) {
             shift_key,
             KeyState::Released,
             shift_release_serial,
+            time,
+            |_, _, _| FilterResult::Forward,
+        );
+        time += 1;
+    }
+
+    if need_alt {
+        let alt_release_serial = SERIAL_COUNTER.next_serial();
+        keyboard.input::<(), _>(
+            state,
+            alt_key,
+            KeyState::Released,
+            alt_release_serial,
+            time,
+            |_, _, _| FilterResult::Forward,
+        );
+        time += 1;
+    }
+
+    if need_logo {
+        let logo_release_serial = SERIAL_COUNTER.next_serial();
+        keyboard.input::<(), _>(
+            state,
+            logo_key,
+            KeyState::Released,
+            logo_release_serial,
             time,
             |_, _, _| FilterResult::Forward,
         );

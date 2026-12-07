@@ -24,6 +24,8 @@ OPTIONS:
     --no-pixel-mouse          Disable SGR-Pixels mouse tracking (use standard cell mode)
     --no-host-keyring         Disable forwarding of host Secret Service (keyring) to isolated bus
     --no-osc52                Disable OSC 52 host clipboard synchronization
+    --no-wm                   Disable the built-in window manager (no decorations, no taskbar;
+                              for a nested compositor such as sway)
     --no-polkit               Disable automatic startup of Polkit authentication agent
     --hud                     Enable real-time performance HUD indicator
     --profile                 Enable performance profiling and latency breakdown
@@ -292,6 +294,8 @@ fn main() -> Result<()> {
             config.no_host_keyring = true;
         } else if arg == "--no-osc52" {
             config.no_osc52 = true;
+        } else if arg == "--no-wm" {
+            config.enable_wm = false;
         } else if arg == "--no-polkit" {
             config.no_polkit = true;
         } else if arg == "--no-splash" {

@@ -171,6 +171,17 @@ impl CompositorHandler for TermwayState {
                                     w.configure_size(clamped_w, clamped_h);
                                 }
                             }
+                        } else if bbox.size != w.size && !w.maximize_reconfigured {
+                            // Maximized but committed at another size: the client ignored the early
+                            // configure (e.g. nested wlroots compositors). Re-send it once.
+                            w.maximize_reconfigured = true;
+                            if let WindowSurface::Wayland(toplevel) = &w.surface {
+                                let size = w.size;
+                                toplevel.with_pending_state(|state| {
+                                    state.size = Some(size);
+                                });
+                                toplevel.send_configure();
+                            }
                         }
                     }
                 } else {
@@ -180,6 +191,19 @@ impl CompositorHandler for TermwayState {
                         w.size = (bbox.size.w.min(self.width as i32), bbox.size.h.min(self.height as i32)).into();
                         if bbox.size.w > self.width as i32 || bbox.size.h > self.height as i32 {
                             w.configure_size(self.width as i32, self.height as i32);
+                        } else if (bbox.size.w < self.width as i32 || bbox.size.h < self.height as i32)
+                            && !w.maximize_reconfigured
+                        {
+                            // Smaller than the screen: the client ignored the early configure
+                            // (e.g. nested wlroots compositors). Re-send the full size once.
+                            w.maximize_reconfigured = true;
+                            if let WindowSurface::Wayland(toplevel) = &w.surface {
+                                let size = (self.width as i32, self.height as i32).into();
+                                toplevel.with_pending_state(|state| {
+                                    state.size = Some(size);
+                                });
+                                toplevel.send_configure();
+                            }
                         }
                     } else {
                         w.size = (self.width as i32, self.height as i32).into();

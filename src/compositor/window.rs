@@ -63,6 +63,9 @@ pub struct ManagedWindow {
     pub is_minimized: bool,
     pub pending_unmaximize: bool,
     pub unmaximize_in_flight_count: u8,
+    /// Set once the maximized size was re-sent after the first mismatching commit: clients such
+    /// as the wlroots Wayland backend ignore configures received before their output is enabled.
+    pub maximize_reconfigured: bool,
     pub saved_geometry: Option<Rectangle<i32, Logical>>,
     pub associated_wl_surface: Option<WlSurface>,
     /// X11 Shape extension bounding rectangles (window-local). `None` means unshaped.
@@ -111,6 +114,7 @@ impl ManagedWindow {
             is_minimized: false,
             pending_unmaximize: false,
             unmaximize_in_flight_count: 0,
+            maximize_reconfigured: false,
             saved_geometry: None,
             associated_wl_surface: wl_surf,
             x11_shape: None,
@@ -134,6 +138,7 @@ impl ManagedWindow {
             is_minimized: false,
             pending_unmaximize: false,
             unmaximize_in_flight_count: 0,
+            maximize_reconfigured: false,
             saved_geometry: None,
             associated_wl_surface: wl_surf,
             x11_shape: None,
@@ -183,6 +188,7 @@ impl ManagedWindow {
             is_minimized: false,
             pending_unmaximize: false,
             unmaximize_in_flight_count: 0,
+            maximize_reconfigured: false,
             saved_geometry: None,
             associated_wl_surface: None,
             x11_shape: None,
