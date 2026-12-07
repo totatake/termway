@@ -429,7 +429,7 @@ command = "mount -o remount,rw /tmp/.X11-unix"
 
 ## Running Tests
 
-`termway` comes with a comprehensive test suite (unit, integration, benchmark, and end-to-end tests: 156 tests total):
+`termway` comes with a comprehensive test suite (unit, integration, benchmark, and end-to-end tests: 159 tests total, plus 1 ignored encoder benchmark):
 
 ```bash
 cargo test --release

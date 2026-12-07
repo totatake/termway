@@ -15,3 +15,4 @@
 | [ADR-0003](0003-zero-allocation-time-line-tracer.md) | ゼロアロケーション・タイムライン・トレーサ（Perfetto 対応） | Accepted | 2026-11-02 |
 | [ADR-0004](0004-wayland-pointer-frame-separation-and-horizontal-scroll.md) | Wayland ポインタフレーム分離と水平スクロール対応による GTK/Tauri 互換性確保 | Accepted | 2026-11-09 |
 | [ADR-0005](0005-double-buffering-simd-jpeg-and-vectored-io.md) | 完全非同期パイプライン・SIMD JPEG・ベクタード I/O による描画スループット最適化 | Accepted | 2026-11-09 |
+| [ADR-0006](0006-multiple-disjoint-partial-overlays.md) | 複数の互いに素な部分オーバーレイ（最大 8 個）による Kitty 差分転送の帯域削減 | Accepted | 2026-12-07 |

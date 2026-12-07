@@ -1,6 +1,6 @@
 # ADR-0002: 固定画像IDによる部分画面転送アーキテクチャと端末エミュレータ保護
 
-* **ステータス**: 承認済 (Accepted)
+* **ステータス**: 承認済 (Accepted)。§4.1〜4.3 の「差分オーバーレイは `i=2` の 1 個のみ／単一包含矩形への合併／端末内の画像は最大 2 個」は [ADR-0006](0006-multiple-disjoint-partial-overlays.md) により改訂（最大 8 個の互いに素なオーバーレイ `i=2..9`、端末内の画像は最大 9 個）
 * **日付**: 2026-10-18
 * **対象コンポーネント**: `src/protocol/kitty.rs` (`KittyStreamEncoder`, `KittyEncoder`), `src/display/damage.rs` (`DamageTracker`), `src/compositor/mod.rs`
 * **関連文書**: [ADR-0001: ハイブリッド D-Bus セッションルーティング](0001-hybrid-dbus-session-routing.md)
