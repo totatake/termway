@@ -75,6 +75,76 @@ impl CellRect {
     }
 }
 
+/// Bit `k` set for every occupied overlay slot.
+fn slot_mask(overlays: &[Option<CellRect>; MAX_OVERLAYS]) -> u8 {
+    overlays
+        .iter()
+        .enumerate()
+        .fold(0u8, |mask, (k, o)| if o.is_some() { mask | (1 << k) } else { mask })
+}
+
+/// Merges a frame's damage into `overlays` (slot `k` is image id `IMAGE_ID_SUBIMAGE + k`) and
+/// returns the mask of the overlays to (re-)send.
+///
+/// Each damage rect absorbs (bbox of the union) every overlay it overlaps or borders, repeatedly,
+/// so the overlays stay pairwise disjoint and every cell an overlay covered stays covered.
+/// A new overlay only takes a slot that was free at frame start: re-placing the id of an absorbed
+/// overlay elsewhere before its absorber is sent would uncover the stale base mid-stream. With no
+/// such slot among the first `max_overlays`, the rect merges with the overlay whose union wastes
+/// the fewest cells.
+fn merge_damage(
+    overlays: &mut [Option<CellRect>; MAX_OVERLAYS],
+    rects: &[DamageRect],
+    max_overlays: usize,
+    cw: u32,
+    ch: u32,
+    term_cols: u16,
+    term_rows: u16,
+) -> u8 {
+    let placed = slot_mask(overlays);
+    let mut dirty = 0u8;
+    for r in rects {
+        let mut u = CellRect::snap(r, cw, ch, term_cols, term_rows);
+        let mut slot = None;
+        loop {
+            let mut grew = false;
+            for (k, o) in overlays.iter_mut().enumerate() {
+                if let Some(prev) = *o {
+                    if prev.touches(&u) {
+                        u = u.union(&prev);
+                        *o = None;
+                        dirty &= !(1 << k);
+                        slot.get_or_insert(k);
+                        grew = true;
+                    }
+                }
+            }
+            if grew {
+                continue;
+            }
+            if slot.is_none() {
+                slot = (0..max_overlays).find(|&k| overlays[k].is_none() && placed & (1 << k) == 0);
+            }
+            if slot.is_some() {
+                break;
+            }
+            let (k, nearest) = overlays
+                .iter()
+                .enumerate()
+                .filter_map(|(k, o)| o.map(|o| (k, o)))
+                .min_by_key(|(_, o)| o.union(&u).cells() - o.cells() - u.cells())
+                .unwrap();
+            u = u.union(&nearest);
+            overlays[k] = None;
+            slot = Some(k);
+        }
+        let k = slot.unwrap();
+        overlays[k] = Some(u);
+        dirty |= 1 << k;
+    }
+    dirty
+}
+
 /// High-performance stateful Kitty protocol encoder reusing zlib compression state and buffers.
 pub struct KittyStreamEncoder {
     #[cfg(feature = "zlib-ng")]
@@ -483,75 +553,40 @@ impl KittyStreamEncoder {
             let ch = cell_height_px as u32;
 
             // Invariant for Zero Ghosting: the base image under any cell an overlay ever covered is
-            // stale, so every such cell stays covered by some overlay until the next rebase.
-            // Each damage rect absorbs (bbox of the union) every overlay it overlaps or borders,
-            // repeatedly, so the overlays stay pairwise disjoint and only the absorbing one is
-            // re-sent; untouched overlays are not re-sent.
+            // stale, so every such cell stays covered by some overlay until the next rebase (see
+            // `merge_damage`). Untouched overlays are not re-sent.
             // JPEG mode keeps a single cumulative overlay.
             let max_overlays = if self.use_jpeg { 1 } else { MAX_OVERLAYS };
             let had_overlays = self.overlays.iter().any(Option::is_some);
             let mut overlays = self.overlays;
-            let mut dirty = 0u8;
-            let mut damage_area = 0u64;
-            for r in rects {
-                damage_area += (r.width as u64) * (r.height as u64);
-                let mut u = CellRect::snap(r, cw, ch, term_cols, term_rows);
-                let mut slot = None;
-                loop {
-                    let mut grew = false;
-                    for (k, o) in overlays.iter_mut().enumerate() {
-                        if let Some(prev) = *o {
-                            if prev.touches(&u) {
-                                u = u.union(&prev);
-                                *o = None;
-                                dirty &= !(1 << k);
-                                slot.get_or_insert(k);
-                                grew = true;
-                            }
-                        }
-                    }
-                    if grew {
-                        continue;
-                    }
-                    if slot.is_none() {
-                        slot = overlays[..max_overlays].iter().position(Option::is_none);
-                    }
-                    if slot.is_some() {
-                        break;
-                    }
-                    // All slots taken: merge with the overlay whose union wastes the fewest cells.
-                    let (k, nearest) = overlays
-                        .iter()
-                        .enumerate()
-                        .filter_map(|(k, o)| o.map(|o| (k, o)))
-                        .min_by_key(|(_, o)| o.union(&u).cells() - o.cells() - u.cells())
-                        .unwrap();
-                    u = u.union(&nearest);
-                    overlays[k] = None;
-                    slot = Some(k);
-                }
-                let k = slot.unwrap();
-                overlays[k] = Some(u);
-                dirty |= 1 << k;
-            }
+            let dirty = merge_damage(&mut overlays, rects, max_overlays, cw, ch, term_cols, term_rows);
+            // The same damage merged with no overlay: what it costs right after a rebase.
+            let mut fresh = [None; MAX_OVERLAYS];
+            merge_damage(&mut fresh, rects, max_overlays, cw, ch, term_cols, term_rows);
 
+            let area = |o: &CellRect| {
+                let (_, _, w, h) = o.px(cw, ch, width, height);
+                (w as u64) * (h as u64)
+            };
             let mut covered_area = 0u64;
             let mut sent_area = 0u64;
             for (k, o) in overlays.iter().enumerate() {
                 if let Some(o) = o {
-                    let (_, _, w, h) = o.px(cw, ch, width, height);
-                    let area = (w as u64) * (h as u64);
-                    covered_area += area;
+                    covered_area += area(o);
                     if dirty & (1 << k) != 0 {
-                        sent_area += area;
+                        sent_area += area(o);
                     }
                 }
             }
+            let fresh_area: u64 = fresh.iter().flatten().map(area).sum();
 
+            // Inflated: the overlays the damage grew into cost far more than the same damage would
+            // after a rebase. Comparing with the bare damage area would judge a damage that is
+            // sparse by itself (an L of rects, more regions than overlays) inflated every frame.
             let is_area_ok = covered_area * 100 <= total_area * 75;
             let is_sparse_inflated = had_overlays
-                && sent_area > damage_area * 2
-                && (sent_area.saturating_sub(damage_area) * 100) > (total_area * 12);
+                && sent_area > fresh_area * 2
+                && (sent_area.saturating_sub(fresh_area) * 100) > (total_area * 12);
 
             if is_area_ok && !is_sparse_inflated {
                 output.clear();
@@ -577,7 +612,8 @@ impl KittyStreamEncoder {
                     );
                 }
                 // Overlays absorbed by another one: the absorbing overlay contains them, so they
-                // can go after it has been placed.
+                // can go after it has been placed. Their slots were not reused in this frame
+                // (`merge_damage`), so no id is re-placed elsewhere before its absorber.
                 for k in 0..MAX_OVERLAYS {
                     if self.overlays[k].is_some() && overlays[k].is_none() {
                         Self::write_transparent_overlay(IMAGE_ID_SUBIMAGE + k as u32, output);
@@ -590,11 +626,7 @@ impl KittyStreamEncoder {
         }
 
         // Full-frame rebase: clear every overlay placement and update base canvas (i=1, p=1)
-        let stale_overlays = self
-            .overlays
-            .iter()
-            .enumerate()
-            .fold(0u8, |mask, (k, o)| if o.is_some() { mask | (1 << k) } else { mask });
+        let stale_overlays = slot_mask(&self.overlays);
         self.partial_frames_count = 0;
         self.has_full_frame = true;
         self.overlays = [None; MAX_OVERLAYS];
@@ -759,7 +791,7 @@ impl KittyStreamEncoder {
         );
     }
 
-    /// Fullscreen encoding prepending the cleanup of the overlays in `stale_overlays`
+    /// Fullscreen encoding followed by the cleanup of the overlays in `stale_overlays`
     /// (bit `k` is image id `IMAGE_ID_SUBIMAGE + k`).
     #[allow(clippy::too_many_arguments)]
     pub fn encode_fullscreen_frame_into_with_cleanup(
@@ -805,11 +837,6 @@ impl KittyStreamEncoder {
             output.reserve(est_capacity - output.capacity());
         }
 
-        for k in 0..MAX_OVERLAYS {
-            if stale_overlays & (1 << k) != 0 {
-                Self::write_transparent_overlay(IMAGE_ID_SUBIMAGE + k as u32, output);
-            }
-        }
         output.extend_from_slice(b"\x1b[H");
 
         let chunk_raw_size = 3072;
@@ -851,6 +878,13 @@ impl KittyStreamEncoder {
             output.extend_from_slice(b"\x1b\\");
 
             offset = next_offset;
+        }
+
+        // After the new base, so the stale base never shows where the overlays were.
+        for k in 0..MAX_OVERLAYS {
+            if stale_overlays & (1 << k) != 0 {
+                Self::write_transparent_overlay(IMAGE_ID_SUBIMAGE + k as u32, output);
+            }
         }
     }
 }

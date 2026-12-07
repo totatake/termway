@@ -270,8 +270,7 @@ fn test_kitty_partial_placement_structure() {
     assert!(output.starts_with("\x1b[4;3H"), "Expected cursor at 4;3H, got: {}", &output[..20]);
     assert!(output.contains("\x1b_Ga=T,q=2,i=2,p=1,C=1,f=32,o=z,z=-2147483647"));
     assert!(output.contains("s=20,v=10,c=2,r=1"));
-    assert!(!output.contains("\x1b_Ga=d,d=a,q=2\x1b\\"), "Partial placement should not clear images");
-    assert!(!output.contains("\x1b_Ga=d,d=i,i=2,q=2\x1b\\"), "Partial placement should not clear subimages");
+    assert!(!output.contains("\x1b_Ga=d"), "Partial placement must never delete images");
 
     // Frame 2: Consecutive identical damage (e.g. stationary video player) emits partial placement
     let is_partial_2 = KittyStreamEncoderExt::encode_frame_into(&mut encoder, 
@@ -292,8 +291,7 @@ fn test_kitty_partial_placement_structure() {
     assert!(output.starts_with("\x1b[4;3H"), "Expected cursor at 4;3H, got: {}", &output[..20]);
     assert!(output.contains("\x1b_Ga=T,q=2,i=2,p=1,C=1,f=32,o=z,z=-2147483647"));
     assert!(output.contains("s=20,v=10,c=2,r=1"));
-    assert!(!output.contains("\x1b_Ga=d,d=a,q=2\x1b\\"), "Partial placement should not clear images");
-    assert!(!output.contains("\x1b_Ga=d,d=i,i=2,q=2\x1b\\"), "Partial placement should not clear subimages");
+    assert!(!output.contains("\x1b_Ga=d"), "Partial placement must never delete images");
 
     // Extract payload and verify pixels
     let g_idx = output.find("\x1b_G").expect("kitty header");
@@ -388,10 +386,11 @@ fn test_kitty_moving_damage_overlays_and_adaptive_rebase() {
     assert!(output.starts_with("\x1b[9;15H\x1b_Ga=T,q=2,i=3,p=1,C=1,f=32,o=z,z=-2147483647"));
     assert!(!output.contains("i=2"), "Untouched overlay i=2 must not be re-sent");
 
-    // Frame 4: L-shaped damage attached to overlay i=2 inflates it far beyond the damage area
+    // Frame 4: two disjoint thin rects hugging overlay i=2 from the right and from below: merged
+    // with it they cost far more than the same damage would right after a rebase
     let damage_l = [
-        DamageRect { x: 30, y: 40, width: 10, height: 60 },
-        DamageRect { x: 40, y: 90, width: 90, height: 10 },
+        DamageRect { x: 50, y: 30, width: 100, height: 10 },
+        DamageRect { x: 20, y: 40, width: 10, height: 60 },
     ];
     let is_partial_l = KittyStreamEncoderExt::encode_frame_into(&mut encoder,
         &rgba, width, height, 16, 10, 10, 10, Some(&damage_l), false, &mut output,
@@ -547,8 +546,7 @@ fn test_kitty_partial_placement_unlimited_stationary_streaming() {
         );
         assert!(is_partial, "Frame {} should maintain partial streaming", frame);
         assert!(output.starts_with("\x1b[1;1H"), "Should be partial placement");
-        assert!(!output.contains("\x1b_Ga=d,d=a,q=2\x1b\\"));
-        assert!(!output.contains("\x1b_Ga=d,d=i,i=2,q=2\x1b\\"));
+        assert!(!output.contains("\x1b_Ga=d"));
     }
 }
 

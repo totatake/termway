@@ -31,6 +31,8 @@ struct Image {
     w: u32,
     h: u32,
     rgba: Vec<u8>,
+    /// At least one non-transparent pixel (the 1x1 transparent dummy is not visible).
+    visible: bool,
 }
 
 struct Placement {
@@ -51,6 +53,13 @@ struct KittyScreen {
     images: HashMap<u32, Image>,
     placements: HashMap<u32, Placement>,
     pending: Option<(HashMap<String, String>, Vec<u8>)>,
+    /// a=d is accepted only in the backend's needs_clear prefix injected by the tests.
+    allow_delete: bool,
+    /// Number of base (i=1) transmissions so far.
+    base_serial: u64,
+    /// Mid-stream guard of `feed_frame`: cells covered by overlays at frame start and the base
+    /// serial at frame start.
+    guard: Option<(Vec<bool>, u64)>,
 }
 
 fn parse_keys(control: &str) -> HashMap<String, String> {
@@ -80,6 +89,51 @@ impl KittyScreen {
             images: HashMap::new(),
             placements: HashMap::new(),
             pending: None,
+            allow_delete: false,
+            base_serial: 0,
+            guard: None,
+        }
+    }
+
+    /// Feeds one encoder frame, checking after every kitty command that no cell covered by an
+    /// overlay at frame start shows the stale base (unless the base itself was re-sent).
+    fn feed_frame(&mut self, out: &[u8]) {
+        self.guard = Some((self.overlay_cells(), self.base_serial));
+        self.feed(out);
+        self.guard = None;
+    }
+
+    fn feed_prefix_with_delete(&mut self, out: &[u8]) {
+        self.allow_delete = true;
+        self.feed(out);
+        self.allow_delete = false;
+    }
+
+    /// Cells covered by a visible placement other than the base.
+    fn overlay_cells(&self) -> Vec<bool> {
+        let mut cells = vec![false; (self.cols * self.rows) as usize];
+        for (id, p) in &self.placements {
+            if *id == 1 || !self.images[id].visible {
+                continue;
+            }
+            for r in p.row - 1..(p.row - 1 + p.rows).min(self.rows) {
+                for c in p.col - 1..(p.col - 1 + p.cols).min(self.cols) {
+                    cells[(r * self.cols + c) as usize] = true;
+                }
+            }
+        }
+        cells
+    }
+
+    fn check_guard(&self) {
+        let Some((before, serial)) = &self.guard else { return };
+        if *serial != self.base_serial {
+            return;
+        }
+        let now = self.overlay_cells();
+        if let Some(i) = before.iter().zip(&now).position(|(b, n)| *b && !*n) {
+            let (r, c) = (i as u32 / self.cols, i as u32 % self.cols);
+            panic!("mid-stream: cell (col {c}, row {r}) covered at frame start shows the stale base");
         }
     }
 
@@ -113,6 +167,7 @@ impl KittyScreen {
                         + 3;
                     let body = std::str::from_utf8(&out[i + 3..end]).unwrap().to_string();
                     self.apc(&body);
+                    self.check_guard();
                     i = end + 2;
                 }
                 other => panic!("unexpected escape introducer {other:#x} at offset {i}"),
@@ -141,6 +196,7 @@ impl KittyScreen {
         }
         let action = keys.get("a").map_or("t", String::as_str);
         if action == "d" {
+            assert!(self.allow_delete, "the encoder must never delete images: {control}");
             match keys.get("d").map_or("a", String::as_str) {
                 "a" | "A" => self.placements.clear(),
                 "i" | "I" => {
@@ -178,7 +234,11 @@ impl KittyScreen {
         };
         assert_eq!(rgba.len(), (w * h * 4) as usize, "payload size mismatch");
         let id = key_u32(&keys, "i").expect("transmission without image id");
-        self.images.insert(id, Image { w, h, rgba });
+        if id == 1 {
+            self.base_serial += 1;
+        }
+        let visible = rgba.chunks_exact(4).any(|p| p[3] != 0);
+        self.images.insert(id, Image { w, h, rgba, visible });
         // Re-transmitting an id replaces the image and drops its old placements.
         self.placements.remove(&id);
         if action == "T" {
@@ -201,7 +261,7 @@ impl KittyScreen {
         let mut order: Vec<(&u32, &Placement)> = self
             .placements
             .iter()
-            .filter(|(id, _)| self.images[id].rgba.chunks_exact(4).any(|p| p[3] != 0))
+            .filter(|(id, _)| self.images[id].visible)
             .collect();
         order.sort_by_key(|(id, p)| (p.z, **id));
         for a in 0..order.len() {
@@ -354,15 +414,28 @@ enum Scenario {
     Scroll,
     SmallSameSpot,
     MovingPointer,
+    TextLineAndScrollbar,
+    SparseRegions,
 }
 
-const SCENARIOS: [Scenario; 6] = [
+const SCENARIOS: [Scenario; 8] = [
     Scenario::CursorAndClock,
     Scenario::Typing,
     Scenario::TwoWindows,
     Scenario::Scroll,
     Scenario::SmallSameSpot,
     Scenario::MovingPointer,
+    Scenario::TextLineAndScrollbar,
+    Scenario::SparseRegions,
+];
+
+/// Damage that is sparse by itself and repeats every frame: it must never be judged inflated.
+const REPEATED_SPARSE: [(Scenario, bool); 5] = [
+    (Scenario::TextLineAndScrollbar, false),
+    (Scenario::SparseRegions, false),
+    (Scenario::TwoWindows, true),
+    (Scenario::TextLineAndScrollbar, true),
+    (Scenario::SparseRegions, true),
 ];
 
 impl Scenario {
@@ -374,6 +447,8 @@ impl Scenario {
             Scenario::Scroll => "d_scroll_regione_grande",
             Scenario::SmallSameSpot => "e_piccolo_stesso_punto",
             Scenario::MovingPointer => "f_puntatore_in_movimento",
+            Scenario::TextLineAndScrollbar => "g_riga_e_scrollbar_a_L",
+            Scenario::SparseRegions => "h_16_regioni_sparse",
         }
     }
 
@@ -455,6 +530,25 @@ impl Scenario {
                     }
                 }
             }
+            Scenario::TextLineAndScrollbar => {
+                // Last line of window B plus its full-height scrollbar column: an L that
+                // DamageTracker reports as separate rects.
+                d.text_line(1310, 180 + 36 * CH, 112, 5_000 + f64_, [200, 200, 200], [30, 30, 30]);
+                for y in 173..1050 {
+                    let v = 40 + ((y + f as u32 * 7) % 64) as u8 * 2;
+                    d.fill(2438, y, 10, 1, [v, v, v]);
+                }
+            }
+            Scenario::SparseRegions => {
+                for j in 0..4 {
+                    for i in 0..4 {
+                        for k in 0..2 {
+                            let seed = 20_000 + f64_ * 32 + (j * 8 + i * 2 + k) as u64;
+                            d.glyph(150 + i * 620 + k * CW, 120 + j * 300, seed, [20, 20, 20], [250, 250, 250]);
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -469,20 +563,36 @@ struct Stats {
     encode: Duration,
 }
 
-fn new_encoder() -> KittyStreamEncoder {
+fn new_encoder(jpeg: bool) -> KittyStreamEncoder {
     let mut enc = KittyStreamEncoder::new();
     enc.set_enable_partial(true);
-    enc.set_use_jpeg(false);
+    enc.set_use_jpeg(jpeg);
+    enc.set_jpeg_quality(75);
     enc
+}
+
+/// The encoder must never delete images (Ghostty use-after-free) nor edit frames (Zellij).
+fn assert_no_delete_or_frame_edit(out: &[u8], ctx: &str) {
+    for bad in [b"a=d", b"a=f"] {
+        assert!(!out.windows(3).any(|w| w == bad), "{ctx}: encoder emitted {}", String::from_utf8_lossy(bad));
+    }
+}
+
+fn scenario_name(s: Scenario, jpeg: bool) -> String {
+    if jpeg {
+        format!("{}_jpeg", s.name())
+    } else {
+        s.name().to_string()
+    }
 }
 
 /// Runs `frames` frames of a scenario after an initial full frame (not counted in the stats).
 /// With `screen`, replays every frame's output and checks the composed picture.
-fn run_scenario(s: Scenario, frames: usize, mut screen: Option<&mut KittyScreen>) -> Stats {
+fn run_scenario(s: Scenario, jpeg: bool, frames: usize, mut screen: Option<&mut KittyScreen>) -> Stats {
     let mut d = Desktop::initial(W, H);
     let mut tracker = DamageTracker::new(W, H, 32);
     let _ = tracker.track_damage(&d.px);
-    let mut enc = new_encoder();
+    let mut enc = new_encoder(jpeg);
     let mut out = Vec::new();
     enc.encode_frame_into(&d.px, W, H, COLS, ROWS, CW as u16, CH as u16, None, false, &mut out);
     if let Some(scr) = screen.as_deref_mut() {
@@ -507,8 +617,9 @@ fn run_scenario(s: Scenario, frames: usize, mut screen: Option<&mut KittyScreen>
         } else {
             st.rebase += 1;
         }
+        assert_no_delete_or_frame_edit(&out, &format!("{} frame {f}", s.name()));
         if let Some(scr) = screen.as_deref_mut() {
-            scr.feed(&out);
+            scr.feed_frame(&out);
             scr.assert_matches(&d.px, W, H, &format!("{} frame {f}", s.name()));
         }
     }
@@ -519,8 +630,66 @@ fn run_scenario(s: Scenario, frames: usize, mut screen: Option<&mut KittyScreen>
 fn test_kitty_partial_scenarios_reconstruct_exactly() {
     for s in SCENARIOS {
         let mut scr = KittyScreen::new(COLS, ROWS, CW, CH);
-        let st = run_scenario(s, 200, Some(&mut scr));
+        let st = run_scenario(s, false, 200, Some(&mut scr));
         assert!(st.partial > 0, "{}: no partial frame at all", s.name());
+    }
+}
+
+/// A damage that is sparse by itself (an L of separate rects, more regions than overlays, or
+/// several regions in single-overlay JPEG mode), repeated every frame, must not be judged inflated
+/// and alternate partial frames with rebases.
+#[test]
+fn test_kitty_partial_repeated_sparse_damage_never_rebases() {
+    for (s, jpeg) in REPEATED_SPARSE {
+        let st = run_scenario(s, jpeg, 40, None);
+        assert_eq!(st.rebase, 0, "{}: {} rebases in 40 frames", scenario_name(s, jpeg), st.rebase);
+    }
+}
+
+/// Paints changing pixels in a rect and returns it as damage.
+fn scribble(d: &mut Desktop, x: u32, y: u32, w: u32, h: u32, seed: u64) -> DamageRect {
+    let mut g = Lcg::new(seed);
+    for yy in y..y + h {
+        for xx in x..x + w {
+            let v = g.next() as u8;
+            d.put(xx, yy, [v, 255 - v, v / 2]);
+        }
+    }
+    DamageRect { x, y, width: w, height: h }
+}
+
+/// An overlay absorbed into one with a higher slot frees its slot; a new overlay in the same frame
+/// must not take that id (re-placing it elsewhere) before the absorbing overlay covers its cells.
+#[test]
+fn test_kitty_absorbed_overlay_slot_is_not_reused_mid_frame() {
+    let (cols, rows) = (80u16, 30u16);
+    let (w, h) = (cols as u32 * CW, rows as u32 * CH);
+    let mut d = Desktop { w, h, px: vec![0; (w * h * 4) as usize] };
+    d.fill(0, 0, w, h, [40, 44, 52]);
+    let mut enc = new_encoder(false);
+    let mut scr = KittyScreen::new(cols, rows, CW, CH);
+    let mut out = Vec::new();
+    enc.encode_frame_into(&d.px, w, h, cols, rows, CW as u16, CH as u16, None, false, &mut out);
+    scr.feed(&out);
+    // A: cells 0..2 x 0..1 (slot 0); B: cells 2..4 x 1..3 (slot 1), touching A only at a corner.
+    // Then a rect touching B whose union with B touches A (absorbed into slot 1) plus a far rect.
+    let frames: [&[(u32, u32, u32, u32)]; 3] = [
+        &[(0, 0, 20, 23)],
+        &[(20, 23, 20, 46)],
+        &[(30, 0, 10, 23), (500, 400, 10, 10)],
+    ];
+    for (f, rects) in frames.iter().enumerate() {
+        let damage: Vec<DamageRect> = rects
+            .iter()
+            .enumerate()
+            .map(|(k, &(x, y, rw, rh))| scribble(&mut d, x, y, rw, rh, (f * 10 + k) as u64))
+            .collect();
+        let partial =
+            enc.encode_frame_into(&d.px, w, h, cols, rows, CW as u16, CH as u16, Some(&damage), false, &mut out);
+        assert!(partial, "frame {f} must be partial");
+        assert_no_delete_or_frame_edit(&out, &format!("frame {f}"));
+        scr.feed_frame(&out);
+        scr.assert_matches(&d.px, w, h, &format!("frame {f}"));
     }
 }
 
@@ -532,7 +701,7 @@ fn test_kitty_partial_random_damage_reconstructs_exactly() {
     let (w, h) = (cols as u32 * CW, rows as u32 * CH);
     let mut d = Desktop { w, h, px: vec![0; (w * h * 4) as usize] };
     d.fill(0, 0, w, h, [40, 44, 52]);
-    let mut enc = new_encoder();
+    let mut enc = new_encoder(false);
     let mut scr = KittyScreen::new(cols, rows, CW, CH);
     let mut out = Vec::new();
     let mut r = Lcg::new(12345);
@@ -559,13 +728,14 @@ fn test_kitty_partial_random_damage_reconstructs_exactly() {
         let needs_clear = f % 97 == 96;
         if needs_clear {
             // What the backend prepends on needs_clear (src/backend/terminal.rs).
-            scr.feed(b"\x1b[2J\x1b[H\x1b_Ga=d,d=i,i=2,q=2\x1b\\");
+            scr.feed_prefix_with_delete(b"\x1b[2J\x1b[H\x1b_Ga=d,d=i,i=2,q=2\x1b\\");
         }
         let dmg = if needs_clear { None } else { Some(damage.as_slice()) };
         if enc.encode_frame_into(&d.px, w, h, cols, rows, CW as u16, CH as u16, dmg, needs_clear, &mut out) {
             partial += 1;
         }
-        scr.feed(&out);
+        assert_no_delete_or_frame_edit(&out, &format!("random frame {f}"));
+        scr.feed_frame(&out);
         scr.assert_matches(&d.px, w, h, &format!("random frame {f}"));
     }
     assert!(partial > 100, "too few partial frames: {partial}");
@@ -577,18 +747,19 @@ fn bench_kitty_partial_scenarios() {
     const FRAMES: usize = 200;
     const RUNS: usize = 3;
     println!(
-        "BENCH {:<26} {:>6} {:>12} {:>10} {:>7} {:>6} {:>5} {:>11} {:>10}",
+        "BENCH {:<29} {:>6} {:>12} {:>10} {:>7} {:>6} {:>5} {:>11} {:>10}",
         "scenario", "frames", "bytes_tot", "bytes/fr", "partial", "rebase", "skip", "enc_ms_tot", "enc_us/fr"
     );
-    for s in SCENARIOS {
-        let first = run_scenario(s, FRAMES, None);
+    let jpeg_runs = REPEATED_SPARSE.iter().filter(|(_, jpeg)| *jpeg).copied();
+    for (s, jpeg) in SCENARIOS.iter().map(|&s| (s, false)).chain(jpeg_runs) {
+        let first = run_scenario(s, jpeg, FRAMES, None);
         let mut best = first.encode;
         for _ in 1..RUNS {
-            best = best.min(run_scenario(s, FRAMES, None).encode);
+            best = best.min(run_scenario(s, jpeg, FRAMES, None).encode);
         }
         println!(
-            "BENCH {:<26} {:>6} {:>12} {:>10} {:>7} {:>6} {:>5} {:>11.2} {:>10.1}",
-            s.name(),
+            "BENCH {:<29} {:>6} {:>12} {:>10} {:>7} {:>6} {:>5} {:>11.2} {:>10.1}",
+            scenario_name(s, jpeg),
             first.frames,
             first.bytes,
             first.bytes / first.frames,
