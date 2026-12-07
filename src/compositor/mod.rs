@@ -839,12 +839,20 @@ impl TermwayCompositor {
                 nix::poll::PollTimeout::from(50u16)
             };
 
+            let mut terminal_gone = false;
             if let Ok(res) = nix::poll::poll(&mut poll_fds, poll_timeout) {
                 if res > 0 {
                     if let Some(revents) = poll_fds[0].revents() {
-                        if revents.contains(nix::poll::PollFlags::POLLIN) {
-                            if let Ok(n) = stdin.lock().read(&mut chunk) {
-                                if n > 0 {
+                        if revents.contains(nix::poll::PollFlags::POLLNVAL) {
+                            terminal_gone = true;
+                        } else if revents.intersects(
+                            nix::poll::PollFlags::POLLIN | nix::poll::PollFlags::POLLHUP | nix::poll::PollFlags::POLLERR,
+                        ) {
+                            // A vanished terminal (closed PTY, killed Zellij session) makes poll() return
+                            // POLLHUP at once forever: without exiting here the loop spins at full CPU.
+                            match stdin.lock().read(&mut chunk) {
+                                Ok(0) => terminal_gone = true,
+                                Ok(n) => {
                                     if crate::trace::input_enabled() {
                                         crate::trace::instant(
                                             crate::trace::ThreadRole::Main,
@@ -857,6 +865,11 @@ impl TermwayCompositor {
                                         );
                                     }
                                     self.input_buffer.extend_from_slice(&chunk[..n]);
+                                }
+                                Err(e) => {
+                                    if !matches!(e.kind(), io::ErrorKind::Interrupted | io::ErrorKind::WouldBlock) {
+                                        terminal_gone = true;
+                                    }
                                 }
                             }
                         }
@@ -872,6 +885,11 @@ impl TermwayCompositor {
                         }
                     }
                 }
+            }
+
+            if terminal_gone {
+                log_line("[termway] Terminal closed (stdin hangup or EOF), terminating main loop.");
+                break;
             }
 
             if self::env::EXIT_REQUESTED.swap(false, std::sync::atomic::Ordering::Relaxed) {
