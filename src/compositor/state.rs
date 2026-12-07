@@ -361,14 +361,12 @@ impl TermwayState {
             self.set_keyboard_focus(None);
             self.update_active_window_title();
         }
-        self.needs_clear = true;
         self.dirty = true;
     }
 
     pub fn restore_window(&mut self, id: usize) {
         self.wm.set_minimized(id, false);
         self.raise_window(id);
-        self.needs_clear = true;
         self.dirty = true;
     }
 

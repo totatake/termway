@@ -456,7 +456,7 @@ stateDiagram-v2
         Resizing --> NormalIdle: マウスボタン解放<br/>(最小 160x100 / 画面境界クランプ)
     }
 
-    Maximized --> Floating: [□] ボタン or タイトルバーWクリック<br/>(toggle_maximize: 80%中央へ復元,<br/>unmaximize_pending = true, needs_clear = true)
+    Maximized --> Floating: [□] ボタン or タイトルバーWクリック<br/>(toggle_maximize: 80%中央へ復元,<br/>unmaximize_pending = true, dirty = true)
     Floating --> Maximized: [□] ボタン or タイトルバーWクリック<br/>(現在位置・サイズを saved_geometry に保存し最大化)
 
     Maximized --> Minimized: [-] ボタン or アクティブ時タスクバーチップクリック<br/>(is_minimized = true, 次の可視ウィンドウへフォーカス移譲)

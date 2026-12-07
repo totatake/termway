@@ -159,7 +159,6 @@ impl XdgShellHandler for TermwayState {
             });
             surface.send_configure();
         }
-        self.needs_clear = true;
         self.dirty = true;
     }
 
@@ -177,7 +176,6 @@ impl XdgShellHandler for TermwayState {
             });
             surface.send_configure();
         }
-        self.needs_clear = true;
         self.dirty = true;
     }
 
@@ -185,7 +183,6 @@ impl XdgShellHandler for TermwayState {
         if let Some(id) = self.wm.find_toplevel(&surface).map(|w| w.id) {
             self.minimize_window(id);
         }
-        self.needs_clear = true;
         self.dirty = true;
     }
 

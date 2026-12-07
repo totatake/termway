@@ -1294,6 +1294,36 @@ fn test_splash_screen_dismissal() {
 }
 
 #[test]
+fn test_minimize_restore_redraw_without_full_clear() {
+    use smithay::reexports::wayland_server::Display;
+    use smithay::utils::{Point, Size};
+    use termway::compositor::window::ManagedWindow;
+
+    let display: Display<TermwayState> = Display::new().unwrap();
+    let dh = display.handle();
+    let mut state = TermwayState::new(&dh, 800, 600, true);
+    state.show_splash = false;
+    state
+        .wm
+        .windows
+        .push(ManagedWindow::new_dummy(1, "App".into(), Point::from((50, 50)), Size::from((400, 300))));
+
+    // The renderer repaints the whole frame and the damage tracker diffs it, so window-manager
+    // changes only need a dirty frame, not a full terminal clear and rebase.
+    state.dirty = false;
+    state.minimize_window(1);
+    assert!(state.wm.windows[0].is_minimized);
+    assert!(state.dirty);
+    assert!(!state.needs_clear);
+
+    state.dirty = false;
+    state.restore_window(1);
+    assert!(!state.wm.windows[0].is_minimized);
+    assert!(state.dirty);
+    assert!(!state.needs_clear);
+}
+
+#[test]
 fn test_window_manager_domain_standalone() {
     use smithay::utils::{Point, Size};
     use termway::compositor::window::ManagedWindow;

@@ -980,7 +980,6 @@ pub fn dispatch_mouse_event(
                                 }
                             }
                         }
-                        state.needs_clear = true;
                         state.dirty = true;
                     }
                     return;
@@ -993,7 +992,6 @@ pub fn dispatch_mouse_event(
                         win.toggle_maximize(w, h);
                     }
                     state.raise_window(id);
-                    state.needs_clear = true;
                     state.dirty = true;
                     return;
                 }
@@ -1018,7 +1016,6 @@ pub fn dispatch_mouse_event(
                             }
                             state.wm.last_titlebar_click = None;
                             state.wm.drag_state = WindowDragState::None;
-                            state.needs_clear = true;
                             state.dirty = true;
                             return;
                         }
