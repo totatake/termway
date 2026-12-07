@@ -456,6 +456,10 @@ impl TermwayCompositor {
 
         let mut chunk = [0u8; 512];
         let stdin = io::stdin();
+        // EOF on a TTY means the terminal is gone; on a pipe or /dev/null (non-TTY capture) it only
+        // means there is no more input, so stdin is dropped from the poll set instead.
+        let stdin_is_tty = unsafe { libc::isatty(libc::STDIN_FILENO) == 1 };
+        let mut stdin_closed = false;
 
         let mut event_loop = smithay::reexports::calloop::EventLoop::<TermwayState>::try_new()?;
         let loop_handle = event_loop.handle();
@@ -839,19 +843,20 @@ impl TermwayCompositor {
                 nix::poll::PollTimeout::from(50u16)
             };
 
-            let mut terminal_gone = false;
-            if let Ok(res) = nix::poll::poll(&mut poll_fds, poll_timeout) {
+            let mut stdin_eof = false;
+            let first_fd = usize::from(stdin_closed);
+            if let Ok(res) = nix::poll::poll(&mut poll_fds[first_fd..], poll_timeout) {
                 if res > 0 {
-                    if let Some(revents) = poll_fds[0].revents() {
+                    if let Some(revents) = poll_fds[0].revents().filter(|_| !stdin_closed) {
                         if revents.contains(nix::poll::PollFlags::POLLNVAL) {
-                            terminal_gone = true;
+                            stdin_eof = true;
                         } else if revents.intersects(
                             nix::poll::PollFlags::POLLIN | nix::poll::PollFlags::POLLHUP | nix::poll::PollFlags::POLLERR,
                         ) {
                             // A vanished terminal (closed PTY, killed Zellij session) makes poll() return
-                            // POLLHUP at once forever: without exiting here the loop spins at full CPU.
+                            // POLLHUP at once forever: without handling EOF here the loop spins at full CPU.
                             match stdin.lock().read(&mut chunk) {
-                                Ok(0) => terminal_gone = true,
+                                Ok(0) => stdin_eof = true,
                                 Ok(n) => {
                                     if crate::trace::input_enabled() {
                                         crate::trace::instant(
@@ -868,7 +873,7 @@ impl TermwayCompositor {
                                 }
                                 Err(e) => {
                                     if !matches!(e.kind(), io::ErrorKind::Interrupted | io::ErrorKind::WouldBlock) {
-                                        terminal_gone = true;
+                                        stdin_eof = true;
                                     }
                                 }
                             }
@@ -887,9 +892,13 @@ impl TermwayCompositor {
                 }
             }
 
-            if terminal_gone {
-                log_line("[termway] Terminal closed (stdin hangup or EOF), terminating main loop.");
-                break;
+            if stdin_eof {
+                if stdin_is_tty {
+                    log_line("[termway] Terminal closed (stdin hangup or EOF), terminating main loop.");
+                    break;
+                }
+                log_line("[termway] Non-TTY stdin reached EOF; no further terminal input will be read.");
+                stdin_closed = true;
             }
 
             if self::env::EXIT_REQUESTED.swap(false, std::sync::atomic::Ordering::Relaxed) {
