@@ -772,7 +772,7 @@ thread_local! {
 impl KittyEncoder {
     /// Escape sequence to delete all placed images on screen
     pub fn clear_all_images() -> &'static str {
-        "\x1b_Ga=d,d=a\x1b\\"
+        "\x1b_Ga=d,d=a,q=2\x1b\\"
     }
 
     /// Encode a full-screen frame buffer to Kitty Graphics Protocol.

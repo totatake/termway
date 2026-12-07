@@ -89,7 +89,7 @@ impl KittyStreamEncoderExt for KittyStreamEncoder {
 
 #[test]
 fn test_clear_all_images() {
-    assert_eq!(KittyEncoder::clear_all_images(), "\x1b_Ga=d,d=a\x1b\\");
+    assert_eq!(KittyEncoder::clear_all_images(), "\x1b_Ga=d,d=a,q=2\x1b\\");
 }
 
 #[test]
@@ -270,8 +270,8 @@ fn test_kitty_partial_placement_structure() {
     assert!(output.starts_with("\x1b[4;3H"), "Expected cursor at 4;3H, got: {}", &output[..20]);
     assert!(output.contains("\x1b_Ga=T,q=2,i=2,p=1,C=1,f=32,o=z,z=-2147483647"));
     assert!(output.contains("s=20,v=10,c=2,r=1"));
-    assert!(!output.contains("\x1b_Ga=d,d=a\x1b\\"), "Partial placement should not clear images");
-    assert!(!output.contains("\x1b_Ga=d,d=i,i=2\x1b\\"), "Partial placement should not clear subimages");
+    assert!(!output.contains("\x1b_Ga=d,d=a,q=2\x1b\\"), "Partial placement should not clear images");
+    assert!(!output.contains("\x1b_Ga=d,d=i,i=2,q=2\x1b\\"), "Partial placement should not clear subimages");
 
     // Frame 2: Consecutive identical damage (e.g. stationary video player) emits partial placement
     let is_partial_2 = KittyStreamEncoderExt::encode_frame_into(&mut encoder, 
@@ -292,8 +292,8 @@ fn test_kitty_partial_placement_structure() {
     assert!(output.starts_with("\x1b[4;3H"), "Expected cursor at 4;3H, got: {}", &output[..20]);
     assert!(output.contains("\x1b_Ga=T,q=2,i=2,p=1,C=1,f=32,o=z,z=-2147483647"));
     assert!(output.contains("s=20,v=10,c=2,r=1"));
-    assert!(!output.contains("\x1b_Ga=d,d=a\x1b\\"), "Partial placement should not clear images");
-    assert!(!output.contains("\x1b_Ga=d,d=i,i=2\x1b\\"), "Partial placement should not clear subimages");
+    assert!(!output.contains("\x1b_Ga=d,d=a,q=2\x1b\\"), "Partial placement should not clear images");
+    assert!(!output.contains("\x1b_Ga=d,d=i,i=2,q=2\x1b\\"), "Partial placement should not clear subimages");
 
     // Extract payload and verify pixels
     let g_idx = output.find("\x1b_G").expect("kitty header");
@@ -524,8 +524,8 @@ fn test_kitty_partial_placement_unlimited_stationary_streaming() {
         );
         assert!(is_partial, "Frame {} should maintain partial streaming", frame);
         assert!(output.starts_with("\x1b[1;1H"), "Should be partial placement");
-        assert!(!output.contains("\x1b_Ga=d,d=a\x1b\\"));
-        assert!(!output.contains("\x1b_Ga=d,d=i,i=2\x1b\\"));
+        assert!(!output.contains("\x1b_Ga=d,d=a,q=2\x1b\\"));
+        assert!(!output.contains("\x1b_Ga=d,d=i,i=2,q=2\x1b\\"));
     }
 }
 

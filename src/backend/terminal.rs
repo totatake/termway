@@ -376,7 +376,7 @@ impl TerminalBackend {
                             if use_sixel {
                                 clear_seq.push_str("\x1b[2J\x1b[H");
                             } else {
-                                clear_seq.push_str("\x1b[2J\x1b[H\x1b_Ga=d,d=i,i=2\x1b\\");
+                                clear_seq.push_str("\x1b[2J\x1b[H\x1b_Ga=d,d=i,i=2,q=2\x1b\\");
                             }
                         } else if prev_hud_shown && !job.show_hud {
                             for r in 2..=6 {
@@ -697,7 +697,7 @@ impl TerminalBackend {
                         if use_sixel {
                             clear_seq.push_str("\x1b[2J\x1b[H");
                         } else {
-                            clear_seq.push_str("\x1b[2J\x1b[H\x1b_Ga=d,d=i,i=2\x1b\\");
+                            clear_seq.push_str("\x1b[2J\x1b[H\x1b_Ga=d,d=i,i=2,q=2\x1b\\");
                         }
                     } else if prev_hud_shown && !job.show_hud {
                         for r in 2..=6 {
