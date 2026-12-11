@@ -34,9 +34,13 @@ fn test_system_e2e_wayland_compositor_rendering_and_damage_pipeline() {
         .expect("Initial render should succeed")
         .to_vec();
     let initial_damage = tracker.track_damage(&pixels_initial);
-    assert!(!initial_damage.is_empty(), "First frame should have damage rects");
+    assert!(
+        !initial_damage.is_empty(),
+        "First frame should have damage rects"
+    );
 
-    let kitty_seq = KittyEncoder::encode_rgba_image(&pixels_initial, width, height, Some(1), Some(1));
+    let kitty_seq =
+        KittyEncoder::encode_rgba_image(&pixels_initial, width, height, Some(1), Some(1));
     assert!(kitty_seq.starts_with("\x1b_Ga=T,q=2,f=32"));
 
     // 2. Move the window and verify damage tracking detects the repainted region
@@ -75,7 +79,10 @@ fn test_gui_test_driver_signals_and_state() {
 
     let temp_dir = std::env::temp_dir().join(format!(
         "termway_gui_test_{}",
-        SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_millis()
+        SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_millis()
     ));
     fs::create_dir_all(&temp_dir).unwrap();
 
@@ -83,8 +90,10 @@ fn test_gui_test_driver_signals_and_state() {
     std::env::set_var("TERMWAY_TEST_STATE_FILE", &state_file);
     std::env::set_var("TERMWAY_TEST_DUMP_DIR", &temp_dir);
 
-    let display = smithay::reexports::wayland_server::Display::<termway::compositor::state::TermwayState>::new()
-        .expect("Failed to create Wayland Display");
+    let display = smithay::reexports::wayland_server::Display::<
+        termway::compositor::state::TermwayState,
+    >::new()
+    .expect("Failed to create Wayland Display");
     let dh = display.handle();
     let state = termway::compositor::state::TermwayState::new(&dh, 800, 600, true);
 

@@ -1,5 +1,5 @@
-use std::sync::atomic::Ordering;
 use crate::backend::TerminalBackend;
+use std::sync::atomic::Ordering;
 
 /// Fixed-size log-histogram for computing p95/p99 percentiles without runtime heap allocations.
 /// Buckets represent latency ranges in microseconds:
@@ -140,7 +140,11 @@ impl CompositorMetrics {
         } else {
             0.0
         };
-        let write_count = if frames_written > 0 { frames_written } else { jobs_rendered };
+        let write_count = if frames_written > 0 {
+            frames_written
+        } else {
+            jobs_rendered
+        };
         let avg_write_ms = if write_count > 0 {
             (total_write_us as f64 / write_count as f64) / 1000.0
         } else {
@@ -164,15 +168,21 @@ impl CompositorMetrics {
 
         eprintln!("\n================================== TERMWAY PROFILE REPORT ==================================");
         eprintln!("Session Duration:      {:.2}s", elapsed_secs);
-        eprintln!("Compositor Frames:     {} rendered, {} skipped (unchanged clean frames)",
-            self.render_frames, self.clean_skips);
-        eprintln!("Backend Async Jobs:    {} submitted, {} rendered ({} partial), {} written, {} dropped",
-            jobs_submitted, jobs_rendered, partial_frames, frames_written, frames_dropped);
+        eprintln!(
+            "Compositor Frames:     {} rendered, {} skipped (unchanged clean frames)",
+            self.render_frames, self.clean_skips
+        );
+        eprintln!(
+            "Backend Async Jobs:    {} submitted, {} rendered ({} partial), {} written, {} dropped",
+            jobs_submitted, jobs_rendered, partial_frames, frames_written, frames_dropped
+        );
         eprintln!("Latency Breakdown (avg / p95 / p99 / max):");
         eprintln!("  1. Pixman Render:    avg = {:>6.2} ms,  p95 = {:>6.2} ms,  p99 = {:>6.2} ms,  max = {:>6.2} ms",
             avg_render_ms, p95_render_ms, p99_render_ms, self.render_max_us as f64 / 1000.0);
-        eprintln!("  2. Damage Tracker:   avg = {:>6.1} μs,                     max = {:>6.1} μs",
-            avg_damage_us, self.damage_max_us as f64);
+        eprintln!(
+            "  2. Damage Tracker:   avg = {:>6.1} μs,                     max = {:>6.1} μs",
+            avg_damage_us, self.damage_max_us as f64
+        );
         eprintln!("  3. Protocol Encode:  avg = {:>6.2} ms,  p95 = {:>6.2} ms,  p99 = {:>6.2} ms,  max = {:>6.2} ms ({})",
             avg_encode_ms, p95_encode_ms, p99_encode_ms, max_encode_us as f64 / 1000.0, backend.name());
         eprintln!("  4. Terminal Write:   avg = {:>6.2} ms,  p95 = {:>6.2} ms,  p99 = {:>6.2} ms,  max = {:>6.2} ms",
@@ -181,8 +191,11 @@ impl CompositorMetrics {
             eprintln!("  5. Pipeline Stats:   avg stall = {:>6.2} ms (max {:>6.2} ms),  avg write idle = {:>6.2} ms",
                 avg_stall_ms, max_stall_us as f64 / 1000.0, avg_idle_ms);
         }
-        eprintln!("Output Data Bandwidth: total = {:.2} MB, throughput = {:.1} KB/s",
-            total_bytes as f64 / (1024.0 * 1024.0), kb_per_sec);
+        eprintln!(
+            "Output Data Bandwidth: total = {:.2} MB, throughput = {:.1} KB/s",
+            total_bytes as f64 / (1024.0 * 1024.0),
+            kb_per_sec
+        );
         eprintln!("============================================================================================\n");
 
         if let Ok(path) = std::env::var("TERMWAY_PROFILE_FILE") {
@@ -239,4 +252,3 @@ impl CompositorMetrics {
         }
     }
 }
-

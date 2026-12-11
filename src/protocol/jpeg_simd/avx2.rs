@@ -21,6 +21,9 @@ const ZIGZAG: [usize; 64] = [
 ];
 
 /// In-place 8x8 transposition of 32-bit integer matrix.
+/// # Safety
+///
+/// The caller must ensure the CPU supports AVX2 (`is_x86_feature_detected!("avx2")`).
 #[target_feature(enable = "avx2")]
 pub unsafe fn transpose_8x8_epi32(r: &mut [__m256i; 8]) {
     let t0 = _mm256_unpacklo_epi32(r[0], r[1]);
@@ -97,11 +100,26 @@ unsafe fn fdct_1d_lanes(r: &mut [__m256i; 8]) {
     r[0] = _mm256_slli_epi32(_mm256_add_epi32(tmp10, tmp11), 2);
     r[4] = _mm256_slli_epi32(_mm256_sub_epi32(tmp10, tmp11), 2);
 
-    let z1 = _mm256_mullo_epi32(_mm256_add_epi32(tmp12, tmp13), _mm256_set1_epi32(FIX_0_541196100));
-    let term_p2 = _mm256_add_epi32(_mm256_add_epi32(z1, _mm256_mullo_epi32(tmp13, _mm256_set1_epi32(FIX_0_765366865))), c1024);
+    let z1 = _mm256_mullo_epi32(
+        _mm256_add_epi32(tmp12, tmp13),
+        _mm256_set1_epi32(FIX_0_541196100),
+    );
+    let term_p2 = _mm256_add_epi32(
+        _mm256_add_epi32(
+            z1,
+            _mm256_mullo_epi32(tmp13, _mm256_set1_epi32(FIX_0_765366865)),
+        ),
+        c1024,
+    );
     r[2] = _mm256_srai_epi32(term_p2, 11);
 
-    let term_p6 = _mm256_add_epi32(_mm256_sub_epi32(z1, _mm256_mullo_epi32(tmp12, _mm256_set1_epi32(FIX_1_847759065))), c1024);
+    let term_p6 = _mm256_add_epi32(
+        _mm256_sub_epi32(
+            z1,
+            _mm256_mullo_epi32(tmp12, _mm256_set1_epi32(FIX_1_847759065)),
+        ),
+        c1024,
+    );
     r[6] = _mm256_srai_epi32(term_p6, 11);
 
     // Odd part
@@ -109,7 +127,10 @@ unsafe fn fdct_1d_lanes(r: &mut [__m256i; 8]) {
     let oz2 = _mm256_add_epi32(tmp5, tmp6);
     let oz3 = _mm256_add_epi32(tmp4, tmp6);
     let oz4 = _mm256_add_epi32(tmp5, tmp7);
-    let oz5 = _mm256_mullo_epi32(_mm256_add_epi32(oz3, oz4), _mm256_set1_epi32(FIX_1_175875602));
+    let oz5 = _mm256_mullo_epi32(
+        _mm256_add_epi32(oz3, oz4),
+        _mm256_set1_epi32(FIX_1_175875602),
+    );
 
     let otmp4 = _mm256_mullo_epi32(tmp4, _mm256_set1_epi32(FIX_0_298631375));
     let otmp5 = _mm256_mullo_epi32(tmp5, _mm256_set1_epi32(FIX_2_053119869));
@@ -118,8 +139,14 @@ unsafe fn fdct_1d_lanes(r: &mut [__m256i; 8]) {
 
     let oz1 = _mm256_mullo_epi32(oz1, _mm256_set1_epi32(-FIX_0_899976223));
     let oz2 = _mm256_mullo_epi32(oz2, _mm256_set1_epi32(-FIX_2_562915447));
-    let oz3 = _mm256_add_epi32(_mm256_mullo_epi32(oz3, _mm256_set1_epi32(-FIX_1_961570560)), oz5);
-    let oz4 = _mm256_add_epi32(_mm256_mullo_epi32(oz4, _mm256_set1_epi32(-FIX_0_390180644)), oz5);
+    let oz3 = _mm256_add_epi32(
+        _mm256_mullo_epi32(oz3, _mm256_set1_epi32(-FIX_1_961570560)),
+        oz5,
+    );
+    let oz4 = _mm256_add_epi32(
+        _mm256_mullo_epi32(oz4, _mm256_set1_epi32(-FIX_0_390180644)),
+        oz5,
+    );
 
     let term_p7 = _mm256_add_epi32(_mm256_add_epi32(_mm256_add_epi32(otmp4, oz1), oz3), c1024);
     r[7] = _mm256_srai_epi32(term_p7, 11);
@@ -136,6 +163,9 @@ unsafe fn fdct_1d_lanes(r: &mut [__m256i; 8]) {
 
 /// 2D 8x8 Forward DCT in AVX2 (Rows first, then Columns).
 /// Operates on 8 x `__m256i` representing rows of an 8x8 block.
+/// # Safety
+///
+/// The caller must ensure the CPU supports AVX2 (`is_x86_feature_detected!("avx2")`).
 #[target_feature(enable = "avx2")]
 pub unsafe fn fdct_2d_avx2(r: &mut [__m256i; 8]) {
     // 1. Transpose rows into registers to process rows in parallel
@@ -148,6 +178,9 @@ pub unsafe fn fdct_2d_avx2(r: &mut [__m256i; 8]) {
 
 /// Quantizes and zig-zag reorders DCT coefficients in AVX2.
 /// Returns the index of the last non-zero AC coefficient in zig-zag order.
+/// # Safety
+///
+/// The caller must ensure the CPU supports AVX2 (`is_x86_feature_detected!("avx2")`).
 #[target_feature(enable = "avx2")]
 pub unsafe fn quantize_and_zigzag_avx2(
     r: &[__m256i; 8],
@@ -157,8 +190,7 @@ pub unsafe fn quantize_and_zigzag_avx2(
 ) -> u8 {
     let mut quant_raster = [0i32; 64];
 
-    for row in 0..8 {
-        let v = r[row];
+    for (row, &v) in r.iter().enumerate() {
         let mult = _mm256_loadu_si256(mult_r.as_ptr().add(row * 8) as *const __m256i);
         let half = _mm256_loadu_si256(half_r.as_ptr().add(row * 8) as *const __m256i);
 
@@ -179,7 +211,10 @@ pub unsafe fn quantize_and_zigzag_avx2(
         let q_mag = _mm256_or_si256(q_even, q_odd_shifted);
         let signed_q = _mm256_sign_epi32(q_mag, v);
 
-        _mm256_storeu_si256(quant_raster.as_mut_ptr().add(row * 8) as *mut __m256i, signed_q);
+        _mm256_storeu_si256(
+            quant_raster.as_mut_ptr().add(row * 8) as *mut __m256i,
+            signed_q,
+        );
     }
 
     let mut last_nonzero = 0u8;
@@ -196,6 +231,10 @@ pub unsafe fn quantize_and_zigzag_avx2(
 /// Fused MCU extraction in AVX2.
 /// Reads 16x16 RGBA pixels with a single memory pass and generates
 /// all 4 Y blocks (Y0, Y1, Y2, Y3) and both Cb and Cr blocks.
+/// # Safety
+///
+/// The caller must ensure the CPU supports AVX2 (`is_x86_feature_detected!("avx2")`) and that
+/// `base_offset + 15 * stride_bytes + 64 <= rgba.len()`.
 #[target_feature(enable = "avx2")]
 pub unsafe fn extract_mcu_avx2(
     rgba: &[u8],
@@ -245,10 +284,7 @@ pub unsafe fn extract_mcu_avx2(
                 _mm256_mullo_epi32(r_l, c19595),
                 _mm256_mullo_epi32(g_l, c38470),
             ),
-            _mm256_add_epi32(
-                _mm256_mullo_epi32(b_l, c7471),
-                c32768,
-            ),
+            _mm256_add_epi32(_mm256_mullo_epi32(b_l, c7471), c32768),
         );
         let y_l = _mm256_sub_epi32(_mm256_srai_epi32(y_l_sum, 16), c128);
 
@@ -263,10 +299,7 @@ pub unsafe fn extract_mcu_avx2(
                 _mm256_mullo_epi32(r_r, c19595),
                 _mm256_mullo_epi32(g_r, c38470),
             ),
-            _mm256_add_epi32(
-                _mm256_mullo_epi32(b_r, c7471),
-                c32768,
-            ),
+            _mm256_add_epi32(_mm256_mullo_epi32(b_r, c7471), c32768),
         );
         let y_r = _mm256_sub_epi32(_mm256_srai_epi32(y_r_sum, 16), c128);
 
@@ -313,10 +346,7 @@ pub unsafe fn extract_mcu_avx2(
                     _mm256_mullo_epi32(r_avg, cb_r_coef),
                     _mm256_mullo_epi32(g_avg, cb_g_coef),
                 ),
-                _mm256_add_epi32(
-                    _mm256_mullo_epi32(b_avg, c32768),
-                    c32768,
-                ),
+                _mm256_add_epi32(_mm256_mullo_epi32(b_avg, c32768), c32768),
             );
             cb_out[cy] = _mm256_srai_epi32(cb_term, 16);
 
@@ -326,10 +356,7 @@ pub unsafe fn extract_mcu_avx2(
                     _mm256_mullo_epi32(r_avg, cr_r_coef),
                     _mm256_mullo_epi32(g_avg, cr_g_coef),
                 ),
-                _mm256_add_epi32(
-                    _mm256_mullo_epi32(b_avg, cr_b_coef),
-                    c32768,
-                ),
+                _mm256_add_epi32(_mm256_mullo_epi32(b_avg, cr_b_coef), c32768),
             );
             cr_out[cy] = _mm256_srai_epi32(cr_term, 16);
         }

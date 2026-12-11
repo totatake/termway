@@ -14,7 +14,7 @@ fn test_terminal_size_fallback() {
 #[test]
 fn test_cell_to_pixel_mapping() {
     let size = TerminalSize::fallback(100, 50); // 900x900 px, cell 9x18
-    // col 1, row 1 -> center of first cell: (9/2 = 4, 18/2 = 9)
+                                                // col 1, row 1 -> center of first cell: (9/2 = 4, 18/2 = 9)
     let (px, py) = size.cell_to_pixel(1, 1);
     assert_eq!(px, 4);
     assert_eq!(py, 9);
@@ -28,7 +28,7 @@ fn test_cell_to_pixel_mapping() {
 #[test]
 fn test_map_cell_to_target_x11() {
     let size = TerminalSize::fallback(100, 50); // 900x900
-    // Target display is 800x600
+                                                // Target display is 800x600
     let (tx, ty) = size.map_cell_to_target(1, 1, 800, 600);
     assert!((0..800).contains(&tx));
     assert!((0..600).contains(&ty));
@@ -51,17 +51,20 @@ fn test_raw_mode_guard_dummy_drop() {
 
 #[test]
 fn test_terminal_backend_mode_names() {
-    let sixel_backend = termway::backend::TerminalBackend::new(TerminalSize::fallback(80, 24), true, false, 80);
+    let sixel_backend =
+        termway::backend::TerminalBackend::new(TerminalSize::fallback(80, 24), true, false, 80);
     assert_eq!(sixel_backend.name(), "Sixel");
     assert!(sixel_backend.is_sixel());
     assert!(!sixel_backend.is_jpeg());
 
-    let kitty_backend = termway::backend::TerminalBackend::new(TerminalSize::fallback(80, 24), false, false, 80);
+    let kitty_backend =
+        termway::backend::TerminalBackend::new(TerminalSize::fallback(80, 24), false, false, 80);
     assert_eq!(kitty_backend.name(), "Kitty");
     assert!(!kitty_backend.is_sixel());
     assert!(!kitty_backend.is_jpeg());
 
-    let kitty_jpeg_backend = termway::backend::TerminalBackend::new(TerminalSize::fallback(80, 24), false, true, 85);
+    let kitty_jpeg_backend =
+        termway::backend::TerminalBackend::new(TerminalSize::fallback(80, 24), false, true, 85);
     assert_eq!(kitty_jpeg_backend.name(), "Kitty-JPEG");
     assert!(!kitty_jpeg_backend.is_sixel());
     assert!(kitty_jpeg_backend.is_jpeg());

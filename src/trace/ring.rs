@@ -1,8 +1,8 @@
 //! Independent, fixed-capacity ring buffers per thread with drop-oldest overflow handling.
 
+use super::event::{EventId, ThreadRole, TraceEvent};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
-use super::event::{EventId, ThreadRole, TraceEvent};
 
 pub struct ThreadRing {
     slots: Vec<TraceEvent>,

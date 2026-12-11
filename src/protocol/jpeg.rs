@@ -10,26 +10,16 @@
 
 // Standard Annex K Luminance Quantization Table (Zig-Zag order)
 const STD_LUMA_QTABLE: [u8; 64] = [
-    16, 11, 12, 14, 12, 10, 16, 14,
-    13, 14, 18, 17, 16, 19, 24, 40,
-    26, 24, 22, 22, 24, 49, 35, 37,
-    29, 40, 58, 51, 61, 60, 57, 51,
-    56, 55, 64, 72, 92, 78, 64, 68,
-    87, 69, 55, 56, 80, 109, 81, 87,
-    95, 98, 103, 104, 103, 62, 77, 113,
-    121, 112, 100, 120, 92, 101, 103, 99,
+    16, 11, 12, 14, 12, 10, 16, 14, 13, 14, 18, 17, 16, 19, 24, 40, 26, 24, 22, 22, 24, 49, 35, 37,
+    29, 40, 58, 51, 61, 60, 57, 51, 56, 55, 64, 72, 92, 78, 64, 68, 87, 69, 55, 56, 80, 109, 81,
+    87, 95, 98, 103, 104, 103, 62, 77, 113, 121, 112, 100, 120, 92, 101, 103, 99,
 ];
 
 // Standard Annex K Chrominance Quantization Table (Zig-Zag order)
 const STD_CHROMA_QTABLE: [u8; 64] = [
-    17, 18, 24, 47, 99, 99, 99, 99,
-    18, 21, 26, 66, 99, 99, 99, 99,
-    24, 26, 56, 99, 99, 99, 99, 99,
-    47, 66, 99, 99, 99, 99, 99, 99,
-    99, 99, 99, 99, 99, 99, 99, 99,
-    99, 99, 99, 99, 99, 99, 99, 99,
-    99, 99, 99, 99, 99, 99, 99, 99,
-    99, 99, 99, 99, 99, 99, 99, 99,
+    17, 18, 24, 47, 99, 99, 99, 99, 18, 21, 26, 66, 99, 99, 99, 99, 24, 26, 56, 99, 99, 99, 99, 99,
+    47, 66, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99,
+    99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99,
 ];
 
 // Standard Zig-Zag reordering table
@@ -362,11 +352,11 @@ impl QuantizationTables {
 
             let dy = y_val as u64 * 128;
             y_half[i] = (dy / 2) as i32;
-            y_mult[i] = (((1u64 << 33) + dy - 1) / dy) as u32;
+            y_mult[i] = (1u64 << 33).div_ceil(dy) as u32;
 
             let dc = c_val as u64 * 128;
             c_half[i] = (dc / 2) as i32;
-            c_mult[i] = (((1u64 << 33) + dc - 1) / dc) as u32;
+            c_mult[i] = (1u64 << 33).div_ceil(dc) as u32;
         }
 
         let mut y_mult_r = [0u32; 64];
@@ -449,8 +439,8 @@ fn encode_block(
 
     // 2. AC Coefficients
     let mut r = 0u8; // run of zeros
-    for k in 1..=last_nonzero as usize {
-        let ac = block[k] as i32;
+    for &val in block.iter().take(last_nonzero as usize + 1).skip(1) {
+        let ac = val as i32;
         if ac == 0 {
             r += 1;
         } else {
@@ -521,6 +511,7 @@ impl JpegEncoder {
 
     /// Encodes an arbitrary sub-rectangle `(rect_x, rect_y, rect_w, rect_h)` from `full_rgba`
     /// (with stride `full_width * 4`) directly into `output` with zero dynamic allocations.
+    #[allow(clippy::too_many_arguments)]
     pub fn encode_subimage_into(
         &self,
         full_rgba: &[u8],
@@ -560,16 +551,28 @@ impl JpegEncoder {
 
         // 4. SOF0 (Start of Frame: Baseline DCT, 8-bit, 3 components, 4:2:0 subsampling)
         output.extend_from_slice(&[
-            0xFF, 0xC0, 0x00, 0x11, 0x08, // 8-bit precision
-            (rect_h >> 8) as u8, (rect_h & 0xFF) as u8, // Image height
-            (rect_w >> 8) as u8, (rect_w & 0xFF) as u8, // Image width
-            0x03, // 3 components
+            0xFF,
+            0xC0,
+            0x00,
+            0x11,
+            0x08, // 8-bit precision
+            (rect_h >> 8) as u8,
+            (rect_h & 0xFF) as u8, // Image height
+            (rect_w >> 8) as u8,
+            (rect_w & 0xFF) as u8, // Image width
+            0x03,                  // 3 components
             // Component 1: Y, 2x2 sampling, QTable 0
-            0x01, 0x22, 0x00,
+            0x01,
+            0x22,
+            0x00,
             // Component 2: Cb, 1x1 sampling, QTable 1
-            0x02, 0x11, 0x01,
+            0x02,
+            0x11,
+            0x01,
             // Component 3: Cr, 1x1 sampling, QTable 1
-            0x03, 0x11, 0x01,
+            0x03,
+            0x11,
+            0x01,
         ]);
 
         // 5. DHT (Define Huffman Tables: DC0, AC0, DC1, AC1)
@@ -585,8 +588,8 @@ impl JpegEncoder {
         ]);
 
         // 7. MCU (Macroblock) Processing
-        let mcu_cols = (rect_w + 15) / 16;
-        let mcu_rows = (rect_h + 15) / 16;
+        let mcu_cols = rect_w.div_ceil(16);
+        let mcu_rows = rect_h.div_ceil(16);
 
         let mut last_y_dc = 0i32;
         let mut last_cb_dc = 0i32;
@@ -625,10 +628,10 @@ impl JpegEncoder {
                             &mut cr_block,
                         );
 
-                        for y_idx in 0..4 {
-                            crate::protocol::jpeg_simd::avx2::fdct_2d_avx2(&mut y_blocks[y_idx]);
+                        for y_block in &mut y_blocks {
+                            crate::protocol::jpeg_simd::avx2::fdct_2d_avx2(y_block);
                             let lnz = crate::protocol::jpeg_simd::avx2::quantize_and_zigzag_avx2(
-                                &y_blocks[y_idx],
+                                y_block,
                                 &self.q_tables.y_mult_r,
                                 &self.q_tables.y_half_r,
                                 &mut quant_block,
@@ -683,8 +686,7 @@ impl JpegEncoder {
                     && base_x + 16 <= rect_x + rect_w
                     && base_y + 16 <= rect_y + rect_h
                 {
-                    let mut y_blocks =
-                        [[[unsafe { std::arch::aarch64::vdupq_n_s32(0) }; 2]; 8]; 4];
+                    let mut y_blocks = [[[unsafe { std::arch::aarch64::vdupq_n_s32(0) }; 2]; 8]; 4];
                     let mut cb_block = [[unsafe { std::arch::aarch64::vdupq_n_s32(0) }; 2]; 8];
                     let mut cr_block = [[unsafe { std::arch::aarch64::vdupq_n_s32(0) }; 2]; 8];
 
@@ -900,6 +902,7 @@ impl JpegEncoder {
 
     /// Extract 8x8 Chrominance (Cb, Cr) by 2x2 averaging from a 16x16 macroblock with boundary clamping.
     #[inline(always)]
+    #[allow(clippy::too_many_arguments)]
     fn extract_chroma_8x8(
         rgba: &[u8],
         stride_w: u32,
@@ -926,12 +929,23 @@ impl JpegEncoder {
                     let p0 = x * 8;
                     let p1 = p0 + 4;
 
-                    let r = (s0[p0] as i32 + s0[p1] as i32 + s1[p0] as i32 + s1[p1] as i32 + 2) >> 2;
-                    let g = (s0[p0 + 1] as i32 + s0[p1 + 1] as i32 + s1[p0 + 1] as i32 + s1[p1 + 1] as i32 + 2) >> 2;
-                    let b = (s0[p0 + 2] as i32 + s0[p1 + 2] as i32 + s1[p0 + 2] as i32 + s1[p1 + 2] as i32 + 2) >> 2;
+                    let r =
+                        (s0[p0] as i32 + s0[p1] as i32 + s1[p0] as i32 + s1[p1] as i32 + 2) >> 2;
+                    let g = (s0[p0 + 1] as i32
+                        + s0[p1 + 1] as i32
+                        + s1[p0 + 1] as i32
+                        + s1[p1 + 1] as i32
+                        + 2)
+                        >> 2;
+                    let b = (s0[p0 + 2] as i32
+                        + s0[p1 + 2] as i32
+                        + s1[p0 + 2] as i32
+                        + s1[p1 + 2] as i32
+                        + 2)
+                        >> 2;
 
                     let cb = (-11058 * r - 21710 * g + 32768 * b + 32768) >> 16;
-                    let cr = ( 32768 * r - 27439 * g -  5329 * b + 32768) >> 16;
+                    let cr = (32768 * r - 27439 * g - 5329 * b + 32768) >> 16;
 
                     cb_out[out_row + x] = cb;
                     cr_out[out_row + x] = cr;
@@ -961,9 +975,24 @@ impl JpegEncoder {
                 let i11 = row1 + px1 * 4;
 
                 let (r, g, b) = if i11 + 2 < rgba.len() {
-                    let r = (rgba[i00] as i32 + rgba[i01] as i32 + rgba[i10] as i32 + rgba[i11] as i32 + 2) >> 2;
-                    let g = (rgba[i00 + 1] as i32 + rgba[i01 + 1] as i32 + rgba[i10 + 1] as i32 + rgba[i11 + 1] as i32 + 2) >> 2;
-                    let b = (rgba[i00 + 2] as i32 + rgba[i01 + 2] as i32 + rgba[i10 + 2] as i32 + rgba[i11 + 2] as i32 + 2) >> 2;
+                    let r = (rgba[i00] as i32
+                        + rgba[i01] as i32
+                        + rgba[i10] as i32
+                        + rgba[i11] as i32
+                        + 2)
+                        >> 2;
+                    let g = (rgba[i00 + 1] as i32
+                        + rgba[i01 + 1] as i32
+                        + rgba[i10 + 1] as i32
+                        + rgba[i11 + 1] as i32
+                        + 2)
+                        >> 2;
+                    let b = (rgba[i00 + 2] as i32
+                        + rgba[i01 + 2] as i32
+                        + rgba[i10 + 2] as i32
+                        + rgba[i11 + 2] as i32
+                        + 2)
+                        >> 2;
                     (r, g, b)
                 } else if i00 + 2 < rgba.len() {
                     (rgba[i00] as i32, rgba[i00 + 1] as i32, rgba[i00 + 2] as i32)
@@ -972,7 +1001,7 @@ impl JpegEncoder {
                 };
 
                 let cb = (-11058 * r - 21710 * g + 32768 * b + 32768) >> 16;
-                let cr = ( 32768 * r - 27439 * g -  5329 * b + 32768) >> 16;
+                let cr = (32768 * r - 27439 * g - 5329 * b + 32768) >> 16;
 
                 cb_out[out_row + x] = cb;
                 cr_out[out_row + x] = cr;
@@ -1059,7 +1088,10 @@ mod tests {
         assert_eq!(jpeg[jpeg.len() - 1], 0xD9);
 
         // Verify dimensions in SOF0 header
-        let sof0_idx = jpeg.windows(2).position(|w| w == [0xFF, 0xC0]).expect("SOF0");
+        let sof0_idx = jpeg
+            .windows(2)
+            .position(|w| w == [0xFF, 0xC0])
+            .expect("SOF0");
         let h = ((jpeg[sof0_idx + 5] as u16) << 8) | (jpeg[sof0_idx + 6] as u16);
         let w = ((jpeg[sof0_idx + 7] as u16) << 8) | (jpeg[sof0_idx + 8] as u16);
         assert_eq!(h, 17);

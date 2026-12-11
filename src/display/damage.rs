@@ -125,7 +125,11 @@ impl DamageTracker {
         for &lane in &lanes {
             h = (h ^ lane).wrapping_mul(0x100000001b3u64);
         }
-        if h == 0 { 1 } else { h }
+        if h == 0 {
+            1
+        } else {
+            h
+        }
     }
 
     /// ARM NEON SIMD accelerated tile hash for 64-bit lane accumulation
@@ -161,10 +165,16 @@ impl DamageTracker {
                 let v3 = vandq_u32(vld1q_u32(ptr.add(48) as *const u32), mask);
 
                 acc0 = veorq_u64(acc0, vreinterpretq_u64_u32(v0));
-                acc0 = vaddq_u64(vaddq_u64(vshlq_n_u64(acc0, 13), vshrq_n_u64(acc0, 51)), vreinterpretq_u64_u32(v1));
+                acc0 = vaddq_u64(
+                    vaddq_u64(vshlq_n_u64(acc0, 13), vshrq_n_u64(acc0, 51)),
+                    vreinterpretq_u64_u32(v1),
+                );
 
                 acc1 = veorq_u64(acc1, vreinterpretq_u64_u32(v2));
-                acc1 = vaddq_u64(vaddq_u64(vshlq_n_u64(acc1, 17), vshrq_n_u64(acc1, 47)), vreinterpretq_u64_u32(v3));
+                acc1 = vaddq_u64(
+                    vaddq_u64(vshlq_n_u64(acc1, 17), vshrq_n_u64(acc1, 47)),
+                    vreinterpretq_u64_u32(v3),
+                );
 
                 ptr = ptr.add(64);
                 rem -= 64;
@@ -173,7 +183,10 @@ impl DamageTracker {
                 let v0 = vandq_u32(vld1q_u32(ptr as *const u32), mask);
                 let v1 = vandq_u32(vld1q_u32(ptr.add(16) as *const u32), mask);
                 acc0 = veorq_u64(acc0, vreinterpretq_u64_u32(v0));
-                acc0 = vaddq_u64(vaddq_u64(vshlq_n_u64(acc0, 13), vshrq_n_u64(acc0, 51)), vreinterpretq_u64_u32(v1));
+                acc0 = vaddq_u64(
+                    vaddq_u64(vshlq_n_u64(acc0, 13), vshrq_n_u64(acc0, 51)),
+                    vreinterpretq_u64_u32(v1),
+                );
                 ptr = ptr.add(32);
                 rem -= 32;
             }
@@ -197,7 +210,11 @@ impl DamageTracker {
         let mut h = 0xcbf29ce484222325u64;
         h = (h ^ l0).wrapping_mul(0x100000001b3u64);
         h = (h ^ l1).wrapping_mul(0x100000001b3u64);
-        if h == 0 { 1 } else { h }
+        if h == 0 {
+            1
+        } else {
+            h
+        }
     }
 
     /// Public helper to compute RGB565-quantized hash of an arbitrary rectangle in an RGBA buffer.
@@ -232,7 +249,11 @@ impl DamageTracker {
                 let row_end = row_start + rect_w * 4;
                 h = Self::hash_row_words(h, &rgba_data[row_start..row_end]);
             }
-            if h == 0 { 1 } else { h }
+            if h == 0 {
+                1
+            } else {
+                h
+            }
         }
     }
 

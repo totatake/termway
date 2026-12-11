@@ -59,8 +59,8 @@ pub fn is_allowed_secret_call(path: &str, interface: &str, member: &str) -> bool
     if member.is_empty() {
         return false;
     }
-    let valid_path = path == "/org/freedesktop/secrets"
-        || path.starts_with("/org/freedesktop/secrets/");
+    let valid_path =
+        path == "/org/freedesktop/secrets" || path.starts_with("/org/freedesktop/secrets/");
     if !valid_path {
         return false;
     }
@@ -157,7 +157,10 @@ impl Message {
                 w.string(v);
             }
         }
-        for (code, value) in [(FIELD_REPLY_SERIAL, self.reply_serial), (FIELD_UNIX_FDS, self.unix_fds)] {
+        for (code, value) in [
+            (FIELD_REPLY_SERIAL, self.reply_serial),
+            (FIELD_UNIX_FDS, self.unix_fds),
+        ] {
             if let Some(v) = value {
                 w.pad(8);
                 w.u8(code);
@@ -188,7 +191,11 @@ impl Message {
             b'B' => true,
             _ => return Err(invalid("bad endianness marker")),
         };
-        let mut head = Reader { buf: &fixed, pos: 4, big_endian };
+        let mut head = Reader {
+            buf: &fixed,
+            pos: 4,
+            big_endian,
+        };
         let body_len = head.u32()? as usize;
         let _serial = head.u32()?;
         let fields_len = head.u32()? as usize;
@@ -213,7 +220,11 @@ impl Message {
             b'B' => true,
             _ => return Err(invalid("bad endianness marker")),
         };
-        let mut r = Reader { buf, pos: 1, big_endian };
+        let mut r = Reader {
+            buf,
+            pos: 1,
+            big_endian,
+        };
         let mut msg = Message {
             big_endian,
             msg_type: r.u8()?,
@@ -281,7 +292,12 @@ impl Message {
         if self.signature.as_deref() != Some("s") {
             return Err(invalid("expected string body"));
         }
-        Reader { buf: &self.body, pos: 0, big_endian: self.big_endian }.string()
+        Reader {
+            buf: &self.body,
+            pos: 0,
+            big_endian: self.big_endian,
+        }
+        .string()
     }
 
     /// Parse a body whose signature is a single uint32 (`u`)
@@ -289,7 +305,12 @@ impl Message {
         if self.signature.as_deref() != Some("u") {
             return Err(invalid("expected uint32 body"));
         }
-        Reader { buf: &self.body, pos: 0, big_endian: self.big_endian }.u32()
+        Reader {
+            buf: &self.body,
+            pos: 0,
+            big_endian: self.big_endian,
+        }
+        .u32()
     }
 
     /// Parse a body whose signature is a string array (`as`)
@@ -297,7 +318,11 @@ impl Message {
         if self.signature.as_deref() != Some("as") {
             return Err(invalid("expected string array body"));
         }
-        let mut r = Reader { buf: &self.body, pos: 0, big_endian: self.big_endian };
+        let mut r = Reader {
+            buf: &self.body,
+            pos: 0,
+            big_endian: self.big_endian,
+        };
         let len = r.u32()? as usize;
         r.align(4);
         let end = r
@@ -325,7 +350,10 @@ struct Writer {
 
 impl Writer {
     fn new(big_endian: bool) -> Self {
-        Self { buf: Vec::new(), big_endian }
+        Self {
+            buf: Vec::new(),
+            big_endian,
+        }
     }
 
     #[allow(clippy::manual_is_multiple_of)]
@@ -392,20 +420,29 @@ impl Reader<'_> {
 
     fn u32(&mut self) -> io::Result<u32> {
         self.align(4);
-        let b: [u8; 4] = self.take(4)?.try_into().map_err(|_| invalid("invalid u32 slice"))?;
-        Ok(if self.big_endian { u32::from_be_bytes(b) } else { u32::from_le_bytes(b) })
+        let b: [u8; 4] = self
+            .take(4)?
+            .try_into()
+            .map_err(|_| invalid("invalid u32 slice"))?;
+        Ok(if self.big_endian {
+            u32::from_be_bytes(b)
+        } else {
+            u32::from_le_bytes(b)
+        })
     }
 
     fn string(&mut self) -> io::Result<String> {
         let len = self.u32()? as usize;
-        let s = String::from_utf8(self.take(len)?.to_vec()).map_err(|_| invalid("invalid UTF-8"))?;
+        let s =
+            String::from_utf8(self.take(len)?.to_vec()).map_err(|_| invalid("invalid UTF-8"))?;
         self.take(1)?; // nul terminator
         Ok(s)
     }
 
     fn signature(&mut self) -> io::Result<String> {
         let len = self.u8()? as usize;
-        let s = String::from_utf8(self.take(len)?.to_vec()).map_err(|_| invalid("invalid UTF-8"))?;
+        let s =
+            String::from_utf8(self.take(len)?.to_vec()).map_err(|_| invalid("invalid UTF-8"))?;
         self.take(1)?;
         Ok(s)
     }
@@ -436,7 +473,10 @@ fn unescape_address_value(v: &str) -> String {
 }
 
 fn connect_address(address: &str) -> io::Result<UnixStream> {
-    let mut last_err = io::Error::new(io::ErrorKind::NotFound, "no usable unix transport in address");
+    let mut last_err = io::Error::new(
+        io::ErrorKind::NotFound,
+        "no usable unix transport in address",
+    );
     for entry in address.split(';').filter(|e| !e.is_empty()) {
         let Some(params) = entry.strip_prefix("unix:") else {
             continue;
@@ -503,7 +543,10 @@ impl Connection {
         if !line.starts_with(b"OK ") {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
-                format!("D-Bus authentication rejected: {}", String::from_utf8_lossy(&line).trim()),
+                format!(
+                    "D-Bus authentication rejected: {}",
+                    String::from_utf8_lossy(&line).trim()
+                ),
             ));
         }
         stream.write_all(b"BEGIN\r\n")
@@ -563,7 +606,12 @@ impl Connection {
     /// Whether the bus has an owner for `name` or can activate one
     pub fn name_available(&mut self, name: &str) -> io::Result<bool> {
         for member in ["ListNames", "ListActivatableNames"] {
-            if self.bus_call(member, &[])?.body_string_array()?.iter().any(|n| n == name) {
+            if self
+                .bus_call(member, &[])?
+                .body_string_array()?
+                .iter()
+                .any(|n| n == name)
+            {
                 return Ok(true);
             }
         }
@@ -640,7 +688,15 @@ impl ServiceBridge {
             let pending = pending.clone();
             std::thread::Builder::new()
                 .name("termway-dbus-bridge-in".into())
-                .spawn(move || relay_calls(isolated_reader, &name, &host_sender, &isolated_sender, &pending))?;
+                .spawn(move || {
+                    relay_calls(
+                        isolated_reader,
+                        &name,
+                        &host_sender,
+                        &isolated_sender,
+                        &pending,
+                    )
+                })?;
         }
         std::thread::Builder::new()
             .name("termway-dbus-bridge-out".into())
@@ -688,7 +744,11 @@ fn relay_calls(
         };
         if msg.unix_fds.is_some() {
             if msg.flags & FLAG_NO_REPLY_EXPECTED == 0 {
-                let err = error_reply(&msg, "org.freedesktop.DBus.Error.NotSupported", "file descriptors cannot be relayed");
+                let err = error_reply(
+                    &msg,
+                    "org.freedesktop.DBus.Error.NotSupported",
+                    "file descriptors cannot be relayed",
+                );
                 let _ = isolated.send(err, |_| {});
             }
             continue;
@@ -735,12 +795,19 @@ fn relay_calls(
         };
         let result = host.send(forward, |serial| {
             if expects_reply {
-                pending.lock().unwrap_or_else(|e| e.into_inner()).insert(serial, (client, msg.serial));
+                pending
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .insert(serial, (client, msg.serial));
             }
         });
         if result.is_err() {
             if expects_reply {
-                let err = error_reply(&msg, "org.freedesktop.DBus.Error.Disconnected", "host session bus unavailable");
+                let err = error_reply(
+                    &msg,
+                    "org.freedesktop.DBus.Error.Disconnected",
+                    "host session bus unavailable",
+                );
                 let _ = isolated.send(err, |_| {});
             }
             break;
@@ -749,13 +816,21 @@ fn relay_calls(
 }
 
 /// Host -> isolated bus: route replies back to their caller and rebroadcast service signals
-fn relay_replies_and_signals(mut reader: UnixStream, isolated: &RelaySender, pending: &PendingReplies) {
+fn relay_replies_and_signals(
+    mut reader: UnixStream,
+    isolated: &RelaySender,
+    pending: &PendingReplies,
+) {
     while let Ok(msg) = Message::read_from(&mut reader) {
         let relayed = match msg.msg_type {
             METHOD_RETURN | ERROR => {
-                let Some(serial) = msg.reply_serial else { continue };
-                let Some((client, client_serial)) =
-                    pending.lock().unwrap_or_else(|e| e.into_inner()).remove(&serial)
+                let Some(serial) = msg.reply_serial else {
+                    continue;
+                };
+                let Some((client, client_serial)) = pending
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .remove(&serial)
                 else {
                     continue;
                 };

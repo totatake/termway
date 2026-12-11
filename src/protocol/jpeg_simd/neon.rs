@@ -21,6 +21,10 @@ const ZIGZAG: [usize; 64] = [
 ];
 
 /// Transpose a 4x4 sub-block of 32-bit integers in ARM NEON.
+///
+/// # Safety
+///
+/// The caller must execute on an `aarch64` target with NEON support.
 #[inline(always)]
 pub unsafe fn transpose_4x4_s32(
     r0: &mut int32x4_t,
@@ -38,6 +42,10 @@ pub unsafe fn transpose_4x4_s32(
 
 /// In-place 8x8 transposition of 32-bit integer matrix in ARM NEON.
 /// Represented as 8 rows of [int32x4_t; 2] (low 4 elements, high 4 elements).
+///
+/// # Safety
+///
+/// The caller must execute on an `aarch64` target with NEON support.
 #[inline(always)]
 pub unsafe fn transpose_8x8_neon(r: &mut [[int32x4_t; 2]; 8]) {
     let [r0, r1, r2, r3, r4, r5, r6, r7] = r;
@@ -103,10 +111,16 @@ unsafe fn fdct_1d_lanes_neon(r: &mut [[int32x4_t; 2]; 8]) {
         r[4][half] = vshlq_n_s32(vsubq_s32(tmp10, tmp11), 2);
 
         let z1 = vmulq_n_s32(vaddq_s32(tmp12, tmp13), FIX_0_541196100);
-        let term_p2 = vaddq_s32(vmlaq_n_s32(z1, tmp13, FIX_0_765366865), vdupq_n_s32(1 << 10));
+        let term_p2 = vaddq_s32(
+            vmlaq_n_s32(z1, tmp13, FIX_0_765366865),
+            vdupq_n_s32(1 << 10),
+        );
         r[2][half] = vshrq_n_s32(term_p2, 11);
 
-        let term_p6 = vaddq_s32(vmlsq_n_s32(z1, tmp12, FIX_1_847759065), vdupq_n_s32(1 << 10));
+        let term_p6 = vaddq_s32(
+            vmlsq_n_s32(z1, tmp12, FIX_1_847759065),
+            vdupq_n_s32(1 << 10),
+        );
         r[6][half] = vshrq_n_s32(term_p6, 11);
 
         // Odd part
@@ -141,6 +155,10 @@ unsafe fn fdct_1d_lanes_neon(r: &mut [[int32x4_t; 2]; 8]) {
 }
 
 /// 2D 8x8 Forward DCT in ARM NEON.
+///
+/// # Safety
+///
+/// The caller must execute on an `aarch64` target with NEON support.
 #[inline(always)]
 pub unsafe fn fdct_2d_neon(r: &mut [[int32x4_t; 2]; 8]) {
     transpose_8x8_neon(r);
@@ -150,6 +168,10 @@ pub unsafe fn fdct_2d_neon(r: &mut [[int32x4_t; 2]; 8]) {
 }
 
 /// Quantizes and zig-zag reorders DCT coefficients in ARM NEON.
+///
+/// # Safety
+///
+/// The caller must execute on an `aarch64` target with NEON support.
 #[inline(always)]
 pub unsafe fn quantize_and_zigzag_neon(
     r: &[[int32x4_t; 2]; 8],
@@ -159,10 +181,9 @@ pub unsafe fn quantize_and_zigzag_neon(
 ) -> u8 {
     let mut quant_raster = [0i32; 64];
 
-    for row in 0..8 {
-        for half in 0..2 {
+    for (row, row_halves) in r.iter().enumerate() {
+        for (half, &v) in row_halves.iter().enumerate() {
             let offset = row * 8 + half * 4;
-            let v = r[row][half];
             let mult = vld1q_u32(mult_r.as_ptr().add(offset));
             let half_v = vld1q_s32(half_r.as_ptr().add(offset));
 
@@ -203,6 +224,11 @@ pub unsafe fn quantize_and_zigzag_neon(
 }
 
 /// Fused MCU extraction in ARM NEON.
+///
+/// # Safety
+///
+/// The caller must execute on an `aarch64` target with NEON support and ensure
+/// `base_offset + 15 * stride_bytes + 64 <= rgba.len()`.
 pub unsafe fn extract_mcu_neon(
     rgba: &[u8],
     stride_bytes: usize,
@@ -260,14 +286,8 @@ pub unsafe fn extract_mcu_neon(
             let g = g_l[i];
             let b = b_l[i];
             let y_sum = vaddq_s32(
-                vaddq_s32(
-                    vmulq_n_s32(r, 19595),
-                    vmulq_n_s32(g, 38470),
-                ),
-                vaddq_s32(
-                    vmulq_n_s32(b, 7471),
-                    vdupq_n_s32(32768),
-                ),
+                vaddq_s32(vmulq_n_s32(r, 19595), vmulq_n_s32(g, 38470)),
+                vaddq_s32(vmulq_n_s32(b, 7471), vdupq_n_s32(32768)),
             );
             let y_val = vsubq_s32(vshrq_n_s32(y_sum, 16), vdupq_n_s32(128));
             if y < 8 {
@@ -286,14 +306,8 @@ pub unsafe fn extract_mcu_neon(
             let g = g_r[i];
             let b = b_r[i];
             let y_sum = vaddq_s32(
-                vaddq_s32(
-                    vmulq_n_s32(r, 19595),
-                    vmulq_n_s32(g, 38470),
-                ),
-                vaddq_s32(
-                    vmulq_n_s32(b, 7471),
-                    vdupq_n_s32(32768),
-                ),
+                vaddq_s32(vmulq_n_s32(r, 19595), vmulq_n_s32(g, 38470)),
+                vaddq_s32(vmulq_n_s32(b, 7471), vdupq_n_s32(32768)),
             );
             let y_val = vsubq_s32(vshrq_n_s32(y_sum, 16), vdupq_n_s32(128));
             if y < 8 {
@@ -351,26 +365,14 @@ pub unsafe fn extract_mcu_neon(
                 let g = g_avg[half];
                 let b = b_avg[half];
                 let cb_term = vaddq_s32(
-                    vaddq_s32(
-                        vmulq_n_s32(r, -11058),
-                        vmulq_n_s32(g, -21710),
-                    ),
-                    vaddq_s32(
-                        vmulq_n_s32(b, 32768),
-                        vdupq_n_s32(32768),
-                    ),
+                    vaddq_s32(vmulq_n_s32(r, -11058), vmulq_n_s32(g, -21710)),
+                    vaddq_s32(vmulq_n_s32(b, 32768), vdupq_n_s32(32768)),
                 );
                 cb_out[cy][half] = vshrq_n_s32(cb_term, 16);
 
                 let cr_term = vaddq_s32(
-                    vaddq_s32(
-                        vmulq_n_s32(r, 32768),
-                        vmulq_n_s32(g, -27439),
-                    ),
-                    vaddq_s32(
-                        vmulq_n_s32(b, -5329),
-                        vdupq_n_s32(32768),
-                    ),
+                    vaddq_s32(vmulq_n_s32(r, 32768), vmulq_n_s32(g, -27439)),
+                    vaddq_s32(vmulq_n_s32(b, -5329), vdupq_n_s32(32768)),
                 );
                 cr_out[cy][half] = vshrq_n_s32(cr_term, 16);
             }

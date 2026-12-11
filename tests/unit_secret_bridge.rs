@@ -11,7 +11,12 @@ fn test_message_roundtrip_both_endians() {
     for big_endian in [false, true] {
         let mut msg = Message {
             big_endian,
-            ..Message::method_call("org.example.Dest", "/org/example/Obj", "org.example.Iface", "Method")
+            ..Message::method_call(
+                "org.example.Dest",
+                "/org/example/Obj",
+                "org.example.Iface",
+                "Method",
+            )
         }
         .with_args(&[Arg::Str("héllo"), Arg::U32(0xdead_beef)]);
         msg.serial = 42;
@@ -80,8 +85,11 @@ fn test_bridge_relays_calls_replies_and_signals() {
 
     // Client on the isolated bus talks to the service as if it were local
     let mut client = Connection::connect(isolated_bus.address()).unwrap();
-    client.add_match(&format!("type='signal',sender='{}'", NAME)).unwrap();
-    let call = Message::method_call(NAME, "/org/termway/BridgeTest", NAME, "Echo").with_args(&[Arg::Str("hello")]);
+    client
+        .add_match(&format!("type='signal',sender='{}'", NAME))
+        .unwrap();
+    let call = Message::method_call(NAME, "/org/termway/BridgeTest", NAME, "Echo")
+        .with_args(&[Arg::Str("hello")]);
     let serial = client.send(call).unwrap();
 
     let (tx, rx) = mpsc::channel();
@@ -97,7 +105,9 @@ fn test_bridge_relays_calls_replies_and_signals() {
         }
         let _ = tx.send((reply, signal));
     });
-    let (reply, signal) = rx.recv_timeout(Duration::from_secs(5)).expect("bridge timed out");
+    let (reply, signal) = rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("bridge timed out");
     assert_eq!(reply.as_deref(), Some("hello"));
     assert_eq!(signal.as_deref(), Some("pong"));
 }
@@ -107,7 +117,12 @@ fn test_bridge_requires_service_on_host() {
     let (Ok(host_bus), Ok(isolated_bus)) = (DbusSession::start(), DbusSession::start()) else {
         return;
     };
-    assert!(ServiceBridge::start("org.termway.Missing", isolated_bus.address(), host_bus.address()).is_err());
+    assert!(ServiceBridge::start(
+        "org.termway.Missing",
+        isolated_bus.address(),
+        host_bus.address()
+    )
+    .is_err());
 }
 
 #[test]

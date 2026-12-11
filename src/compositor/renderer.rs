@@ -11,10 +11,10 @@ use smithay::{
     utils::{Buffer, Physical, Point, Rectangle, Size, Transform},
 };
 
-use crate::error::{Result, TermwayError};
 use super::decoration::DecorationRenderer;
 use super::state::TermwayState;
 use super::window::WindowSurface;
+use crate::error::{Result, TermwayError};
 
 pub struct TermwayRenderer {
     renderer: PixmanRenderer,
@@ -68,7 +68,8 @@ impl TermwayRenderer {
 
         // 1. Collect render elements from surfaces with their clipping rectangles
         // Collect before creating `frame` to avoid multiple mutable borrows of `self.renderer`.
-        let mut managed_layers: Vec<ManagedWindowRenderLayer> = Vec::with_capacity(state.wm.windows.len());
+        let mut managed_layers: Vec<ManagedWindowRenderLayer> =
+            Vec::with_capacity(state.wm.windows.len());
         let mut any_surface_elems = false;
 
         let scale = state.scale;
@@ -76,14 +77,20 @@ impl TermwayRenderer {
             if (scale - 1.0).abs() < 1e-5 {
                 Point::from((p.x, p.y))
             } else {
-                Point::from(((p.x as f64 * scale).round() as i32, (p.y as f64 * scale).round() as i32))
+                Point::from((
+                    (p.x as f64 * scale).round() as i32,
+                    (p.y as f64 * scale).round() as i32,
+                ))
             }
         };
         let to_phys_size = |s: Size<i32, smithay::utils::Logical>| -> Size<i32, Physical> {
             if (scale - 1.0).abs() < 1e-5 {
                 Size::from((s.w, s.h))
             } else {
-                Size::from(((s.w as f64 * scale).round() as i32, (s.h as f64 * scale).round() as i32))
+                Size::from((
+                    (s.w as f64 * scale).round() as i32,
+                    (s.h as f64 * scale).round() as i32,
+                ))
             }
         };
 
@@ -94,10 +101,8 @@ impl TermwayRenderer {
 
             let mut surface_layer = None;
             if let Some(surface) = state.surface_for_managed_window(window) {
-                let win_clip: Rectangle<i32, Physical> = Rectangle::new(
-                    to_phys(window.loc),
-                    to_phys_size(window.size),
-                );
+                let win_clip: Rectangle<i32, Physical> =
+                    Rectangle::new(to_phys(window.loc), to_phys_size(window.size));
                 // Shaped X11 windows: only draw inside the X Shape bounding region.
                 // SSD windows: constrain client drawing inside the server-rendered window frame.
                 // CSD windows: allow full client surface tree rendering (including decorations and shadows) clipped to screen.
@@ -106,7 +111,10 @@ impl TermwayRenderer {
                         .iter()
                         .filter_map(|r| {
                             Rectangle::<i32, Physical>::new(
-                                to_phys(Point::from((window.loc.x + r.loc.x, window.loc.y + r.loc.y))),
+                                to_phys(Point::from((
+                                    window.loc.x + r.loc.x,
+                                    window.loc.y + r.loc.y,
+                                ))),
                                 to_phys_size(r.size),
                             )
                             .intersection(win_clip)
@@ -121,14 +129,15 @@ impl TermwayRenderer {
                     }
                 };
                 if !clips.is_empty() {
-                    let elems: Vec<WaylandSurfaceRenderElement<PixmanRenderer>> = render_elements_from_surface_tree(
-                        &mut self.renderer,
-                        &surface,
-                        to_phys(window.loc),
-                        scale,
-                        1.0,
-                        smithay::backend::renderer::element::Kind::Unspecified,
-                    );
+                    let elems: Vec<WaylandSurfaceRenderElement<PixmanRenderer>> =
+                        render_elements_from_surface_tree(
+                            &mut self.renderer,
+                            &surface,
+                            to_phys(window.loc),
+                            scale,
+                            1.0,
+                            smithay::backend::renderer::element::Kind::Unspecified,
+                        );
                     if !elems.is_empty() {
                         any_surface_elems = true;
                         surface_layer = Some((elems, clips));
@@ -138,23 +147,25 @@ impl TermwayRenderer {
 
             let mut popup_layers = Vec::new();
             if let WindowSurface::Wayland(ref toplevel) = window.surface {
-                for (popup, popup_offset) in smithay::desktop::PopupManager::popups_for_surface(toplevel.wl_surface()) {
+                for (popup, popup_offset) in
+                    smithay::desktop::PopupManager::popups_for_surface(toplevel.wl_surface())
+                {
                     let popup_x = window.loc.x + popup_offset.x - popup.geometry().loc.x;
                     let popup_y = window.loc.y + popup_offset.y - popup.geometry().loc.y;
-                    let bbox = smithay::desktop::utils::bbox_from_surface_tree(popup.wl_surface(), (0, 0));
+                    let bbox =
+                        smithay::desktop::utils::bbox_from_surface_tree(popup.wl_surface(), (0, 0));
                     let popup_phys_loc = to_phys(Point::from((popup_x, popup_y)));
-                    let popup_clip: Rectangle<i32, Physical> = Rectangle::new(
-                        popup_phys_loc,
-                        to_phys_size(bbox.size),
-                    );
-                    let elems: Vec<WaylandSurfaceRenderElement<PixmanRenderer>> = render_elements_from_surface_tree(
-                        &mut self.renderer,
-                        popup.wl_surface(),
-                        popup_phys_loc,
-                        scale,
-                        1.0,
-                        smithay::backend::renderer::element::Kind::Unspecified,
-                    );
+                    let popup_clip: Rectangle<i32, Physical> =
+                        Rectangle::new(popup_phys_loc, to_phys_size(bbox.size));
+                    let elems: Vec<WaylandSurfaceRenderElement<PixmanRenderer>> =
+                        render_elements_from_surface_tree(
+                            &mut self.renderer,
+                            popup.wl_surface(),
+                            popup_phys_loc,
+                            scale,
+                            1.0,
+                            smithay::backend::renderer::element::Kind::Unspecified,
+                        );
                     if !elems.is_empty() {
                         popup_layers.push((elems, popup_clip));
                     }
@@ -170,27 +181,38 @@ impl TermwayRenderer {
 
         let mut x11_layers: Vec<PopupLayer> = Vec::new();
         for xwindow in &state.x11_windows {
-            let is_managed = state.wm.windows.iter().any(|mw| matches!(&mw.surface, WindowSurface::X11(w) if w == xwindow));
+            let is_managed = state
+                .wm
+                .windows
+                .iter()
+                .any(|mw| matches!(&mw.surface, WindowSurface::X11(w) if w == xwindow));
             if !is_managed {
                 let geo = xwindow.geometry();
                 if let Some(surface) = state.surface_for_x11(xwindow) {
                     let bbox = smithay::desktop::utils::bbox_from_surface_tree(&surface, (0, 0));
-                    let w = if geo.size.w > 0 { geo.size.w } else { bbox.size.w };
-                    let h = if geo.size.h > 0 { geo.size.h } else { bbox.size.h };
+                    let w = if geo.size.w > 0 {
+                        geo.size.w
+                    } else {
+                        bbox.size.w
+                    };
+                    let h = if geo.size.h > 0 {
+                        geo.size.h
+                    } else {
+                        bbox.size.h
+                    };
                     let phys_loc = to_phys(Point::from((geo.loc.x, geo.loc.y)));
-                    let x11_clip: Rectangle<i32, Physical> = Rectangle::new(
-                        phys_loc,
-                        to_phys_size(Size::from((w, h))),
-                    );
+                    let x11_clip: Rectangle<i32, Physical> =
+                        Rectangle::new(phys_loc, to_phys_size(Size::from((w, h))));
 
-                    let elems: Vec<WaylandSurfaceRenderElement<PixmanRenderer>> = render_elements_from_surface_tree(
-                        &mut self.renderer,
-                        &surface,
-                        phys_loc,
-                        scale,
-                        1.0,
-                        smithay::backend::renderer::element::Kind::Unspecified,
-                    );
+                    let elems: Vec<WaylandSurfaceRenderElement<PixmanRenderer>> =
+                        render_elements_from_surface_tree(
+                            &mut self.renderer,
+                            &surface,
+                            phys_loc,
+                            scale,
+                            1.0,
+                            smithay::backend::renderer::element::Kind::Unspecified,
+                        );
                     if !elems.is_empty() {
                         x11_layers.push((elems, x11_clip));
                     }
@@ -203,8 +225,11 @@ impl TermwayRenderer {
         let mut fallback_layers: Vec<PopupLayer> = Vec::new();
 
         if !any_surface_elems && !all_managed_minimized {
-            let managed_surfaces: Vec<smithay::reexports::wayland_server::protocol::wl_surface::WlSurface> = state
-                .wm.windows
+            let managed_surfaces: Vec<
+                smithay::reexports::wayland_server::protocol::wl_surface::WlSurface,
+            > = state
+                .wm
+                .windows
                 .iter()
                 .filter_map(|w| state.surface_for_managed_window(w))
                 .collect();
@@ -213,14 +238,15 @@ impl TermwayRenderer {
                 if managed_surfaces.contains(surface) {
                     continue;
                 }
-                let elems: Vec<WaylandSurfaceRenderElement<PixmanRenderer>> = render_elements_from_surface_tree(
-                    &mut self.renderer,
-                    surface,
-                    (0, 0),
-                    scale,
-                    1.0,
-                    smithay::backend::renderer::element::Kind::Unspecified,
-                );
+                let elems: Vec<WaylandSurfaceRenderElement<PixmanRenderer>> =
+                    render_elements_from_surface_tree(
+                        &mut self.renderer,
+                        surface,
+                        (0, 0),
+                        scale,
+                        1.0,
+                        smithay::backend::renderer::element::Kind::Unspecified,
+                    );
                 if !elems.is_empty() {
                     fallback_layers.push((elems, screen_damage));
                 }
@@ -231,7 +257,9 @@ impl TermwayRenderer {
         // Consolidate background clear, surface rendering, popups, and fallbacks into minimal passes.
         // Re-binding is only done when SSD decorations require direct raw buffer access.
         let mut target = self.renderer.bind(&mut self.buffer)?;
-        let mut frame = self.renderer.render(&mut target, phys_size, Transform::Normal)?;
+        let mut frame = self
+            .renderer
+            .render(&mut target, phys_size, Transform::Normal)?;
         frame.clear(Color32F::new(0.08, 0.08, 0.10, 1.0), &[screen_damage])?;
 
         // 3. Draw managed windows in strict bottom-to-top Z-order
@@ -242,10 +270,8 @@ impl TermwayRenderer {
                 draw_render_elements(&mut frame, scale, elems, win_clips)
                     .map_err(|e| TermwayError::Renderer(format!("{:?}", e)))?;
             } else if window.x11_shape.is_none() {
-                let win_clip: Rectangle<i32, Physical> = Rectangle::new(
-                    to_phys(window.loc),
-                    to_phys_size(window.size),
-                );
+                let win_clip: Rectangle<i32, Physical> =
+                    Rectangle::new(to_phys(window.loc), to_phys_size(window.size));
                 if let Some(clipped) = win_clip.intersection(screen_damage) {
                     frame.clear(Color32F::new(0.08, 0.08, 0.10, 1.0), &[clipped])?;
                 }
@@ -264,7 +290,9 @@ impl TermwayRenderer {
                 );
 
                 target = self.renderer.bind(&mut self.buffer)?;
-                frame = self.renderer.render(&mut target, phys_size, Transform::Normal)?;
+                frame = self
+                    .renderer
+                    .render(&mut target, phys_size, Transform::Normal)?;
             }
 
             for (elems, popup_clip) in &layer.popup_layers {

@@ -26,38 +26,44 @@ impl XdgShellHandler for TermwayState {
     fn new_toplevel(&mut self, surface: ToplevelSurface) {
         let id = self.wm.alloc_id();
         let wl_id = surface.wl_surface().id().protocol_id();
-        crate::compositor::log_line(format!("[compositor] new_toplevel id={} surface={}", id, wl_id));
+        crate::compositor::log_line(format!(
+            "[compositor] new_toplevel id={} surface={}",
+            id, wl_id
+        ));
 
         let has_parent = surface.parent().is_some();
         let should_maximize = !has_parent;
 
-        let (loc, configure_size, init_window_size, is_maximized, saved_geometry) = if self.enable_wm {
-            if should_maximize {
-                let saved_geo = ManagedWindow::default_80pct_geometry(self.width, self.height, false);
-                let loc = smithay::utils::Point::from((0, 0));
-                let configure_size = smithay::utils::Size::from((self.width as i32, self.height as i32));
-                let init_window_size = configure_size;
-                (loc, configure_size, init_window_size, true, Some(saved_geo))
+        let (loc, configure_size, init_window_size, is_maximized, saved_geometry) =
+            if self.enable_wm {
+                if should_maximize {
+                    let saved_geo =
+                        ManagedWindow::default_80pct_geometry(self.width, self.height, false);
+                    let loc = smithay::utils::Point::from((0, 0));
+                    let configure_size =
+                        smithay::utils::Size::from((self.width as i32, self.height as i32));
+                    let init_window_size = configure_size;
+                    (loc, configure_size, init_window_size, true, Some(saved_geo))
+                } else {
+                    let offset = self.wm.cascade_offset();
+                    let loc_x = (20 + offset).max(0);
+                    let loc_y = (10 + offset).max(0);
+                    let loc = smithay::utils::Point::from((loc_x, loc_y));
+
+                    let max_w = (self.width as i32 - loc_x - 10).max(320);
+                    let max_h = (self.height as i32 - loc_y - 10).max(200);
+
+                    let init_w = (self.width as i32 * 8 / 10).clamp(320, max_w);
+                    let init_h = (self.height as i32 * 8 / 10).clamp(240, max_h);
+                    let configure_size = smithay::utils::Size::from((init_w, init_h));
+                    let init_window_size = configure_size;
+
+                    (loc, configure_size, init_window_size, false, None)
+                }
             } else {
-                let offset = self.wm.cascade_offset();
-                let loc_x = (20 + offset).max(0);
-                let loc_y = (10 + offset).max(0);
-                let loc = smithay::utils::Point::from((loc_x, loc_y));
-
-                let max_w = (self.width as i32 - loc_x - 10).max(320);
-                let max_h = (self.height as i32 - loc_y - 10).max(200);
-
-                let init_w = (self.width as i32 * 8 / 10).clamp(320, max_w);
-                let init_h = (self.height as i32 * 8 / 10).clamp(240, max_h);
-                let configure_size = smithay::utils::Size::from((init_w, init_h));
-                let init_window_size = configure_size;
-
-                (loc, configure_size, init_window_size, false, None)
-            }
-        } else {
-            let s = smithay::utils::Size::from((self.width as i32, self.height as i32));
-            (smithay::utils::Point::from((0, 0)), s, s, true, None)
-        };
+                let s = smithay::utils::Size::from((self.width as i32, self.height as i32));
+                (smithay::utils::Point::from((0, 0)), s, s, true, None)
+            };
 
         surface.with_pending_state(|state| {
             state.states.set(xdg_toplevel::State::Activated);
@@ -115,7 +121,9 @@ impl XdgShellHandler for TermwayState {
         let seat: Seat<Self> = match Seat::from_resource(&seat) {
             Some(s) => s,
             None => {
-                crate::compositor::log_line("[compositor] grab: Seat::from_resource returned None!");
+                crate::compositor::log_line(
+                    "[compositor] grab: Seat::from_resource returned None!",
+                );
                 return;
             }
         };
@@ -132,14 +140,22 @@ impl XdgShellHandler for TermwayState {
                     }
                 }
                 Err(err) => {
-                    crate::compositor::log_line(format!("[compositor] grab_popup error: {:?}", err));
+                    crate::compositor::log_line(format!(
+                        "[compositor] grab_popup error: {:?}",
+                        err
+                    ));
                 }
             }
         } else {
             crate::compositor::log_line("[compositor] grab: find_popup_root_surface failed!");
         }
     }
-    fn reposition_request(&mut self, surface: PopupSurface, positioner: PositionerState, token: u32) {
+    fn reposition_request(
+        &mut self,
+        surface: PopupSurface,
+        positioner: PositionerState,
+        token: u32,
+    ) {
         surface.with_pending_state(|state| {
             state.geometry = positioner.get_geometry();
         });
@@ -229,9 +245,15 @@ impl XdgShellHandler for TermwayState {
                 xdg_toplevel::ResizeEdge::Left => crate::compositor::window::ResizeEdge::Left,
                 xdg_toplevel::ResizeEdge::Right => crate::compositor::window::ResizeEdge::Right,
                 xdg_toplevel::ResizeEdge::TopLeft => crate::compositor::window::ResizeEdge::TopLeft,
-                xdg_toplevel::ResizeEdge::TopRight => crate::compositor::window::ResizeEdge::TopRight,
-                xdg_toplevel::ResizeEdge::BottomLeft => crate::compositor::window::ResizeEdge::BottomLeft,
-                xdg_toplevel::ResizeEdge::BottomRight | _ => crate::compositor::window::ResizeEdge::BottomRight,
+                xdg_toplevel::ResizeEdge::TopRight => {
+                    crate::compositor::window::ResizeEdge::TopRight
+                }
+                xdg_toplevel::ResizeEdge::BottomLeft => {
+                    crate::compositor::window::ResizeEdge::BottomLeft
+                }
+                xdg_toplevel::ResizeEdge::BottomRight | _ => {
+                    crate::compositor::window::ResizeEdge::BottomRight
+                }
             };
             self.wm.drag_state = WindowDragState::Resizing {
                 edge,
@@ -250,7 +272,11 @@ impl XdgShellHandler for TermwayState {
 }
 
 impl TermwayState {
-    fn update_toplevel_decoration_mode(&mut self, toplevel: &ToplevelSurface, mode: DecorationMode) {
+    fn update_toplevel_decoration_mode(
+        &mut self,
+        toplevel: &ToplevelSurface,
+        mode: DecorationMode,
+    ) {
         let new_has_ssd = self.enable_wm && mode == DecorationMode::ServerSide;
         let screen_w = self.width;
         let screen_h = self.height;
@@ -260,7 +286,10 @@ impl TermwayState {
                 if w.is_maximized {
                     let (new_loc, new_w, new_h) = if w.has_ssd {
                         (
-                            smithay::utils::Point::from((BORDER_WIDTH, TITLEBAR_HEIGHT + BORDER_WIDTH)),
+                            smithay::utils::Point::from((
+                                BORDER_WIDTH,
+                                TITLEBAR_HEIGHT + BORDER_WIDTH,
+                            )),
                             (screen_w as i32 - BORDER_WIDTH * 2).max(100),
                             (screen_h as i32 - TITLEBAR_HEIGHT - BORDER_WIDTH * 2).max(60),
                         )
@@ -273,7 +302,9 @@ impl TermwayState {
                     };
                     w.loc = new_loc;
                     w.size = (new_w, new_h).into();
-                    w.saved_geometry = Some(ManagedWindow::default_80pct_geometry(screen_w, screen_h, w.has_ssd));
+                    w.saved_geometry = Some(ManagedWindow::default_80pct_geometry(
+                        screen_w, screen_h, w.has_ssd,
+                    ));
                     toplevel.with_pending_state(|state| {
                         state.size = Some((new_w, new_h).into());
                     });

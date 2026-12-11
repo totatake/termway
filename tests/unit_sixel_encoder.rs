@@ -19,16 +19,16 @@ fn test_sixel_blank_image() {
 fn test_sixel_rle() {
     let mut rgba = vec![0u8; 10 * 4]; // 10x1 image
     for i in 0..10 {
-        rgba[i * 4] = 255;   // Red
+        rgba[i * 4] = 255; // Red
         rgba[i * 4 + 1] = 0; // Green
         rgba[i * 4 + 2] = 0; // Blue
         rgba[i * 4 + 3] = 255;
     }
     let encoded = SixelEncoder::encode_fullscreen_frame(&rgba, 10, 1);
-    
+
     // We expect color 224 (111_000_00 = 224)
     assert!(encoded.contains("#224;2;100;0;0"));
-    
+
     // RLE for 10 pixels of 1 row high -> mask 1 -> character 64 '@'
     // !10@
     assert!(encoded.contains("!10@"));
@@ -41,9 +41,9 @@ fn test_sixel_multiple_bands() {
         for x in 0..4 {
             let i = (y * 4 + x) * 4;
             rgba[i] = 0;
-            rgba[i+1] = 255; // Green
-            rgba[i+2] = 0;
-            rgba[i+3] = 255;
+            rgba[i + 1] = 255; // Green
+            rgba[i + 2] = 0;
+            rgba[i + 3] = 255;
         }
     }
     let encoded = SixelEncoder::encode_fullscreen_frame(&rgba, 4, 10);
@@ -82,7 +82,11 @@ fn test_sixel_performance_1080x720() {
         SixelEncoder::encode_fullscreen_frame_into(&rgba, w, h, &mut out, &mut quantized);
     }
     let elapsed = start.elapsed() / 5;
-    eprintln!("\n[BENCHMARK] 1080x720 Sixel zero-allocation encode avg took: {:?}, size: {} KB", elapsed, out.len() / 1024);
+    eprintln!(
+        "\n[BENCHMARK] 1080x720 Sixel zero-allocation encode avg took: {:?}, size: {} KB",
+        elapsed,
+        out.len() / 1024
+    );
     assert!(out.len() > 1000);
 }
 
@@ -153,7 +157,12 @@ fn test_sixel_stream_encoder_damage_caching() {
     rgba[idx + 3] = 255;
 
     let mut out2 = Vec::new();
-    let damage = [DamageRect { x: 5, y: 14, width: 1, height: 1 }];
+    let damage = [DamageRect {
+        x: 5,
+        y: 14,
+        width: 1,
+        height: 1,
+    }];
     stream.encode_frame_into(&rgba, w, h, Some(&damage), &mut out2);
 
     assert!(out2.starts_with(b"\x1bP7;0;q\"1;1;64;24"));
@@ -162,5 +171,3 @@ fn test_sixel_stream_encoder_damage_caching() {
     let s2 = String::from_utf8_lossy(&out2);
     assert!(s2.contains("#224;2;100;0;0"));
 }
-
-

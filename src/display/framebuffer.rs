@@ -94,8 +94,8 @@ impl Framebuffer {
         use std::arch::x86_64::*;
 
         let shuf = _mm256_setr_epi8(
-            2, 1, 0, -1, 6, 5, 4, -1, 10, 9, 8, -1, 14, 13, 12, -1,
-            2, 1, 0, -1, 6, 5, 4, -1, 10, 9, 8, -1, 14, 13, 12, -1,
+            2, 1, 0, -1, 6, 5, 4, -1, 10, 9, 8, -1, 14, 13, 12, -1, 2, 1, 0, -1, 6, 5, 4, -1, 10,
+            9, 8, -1, 14, 13, 12, -1,
         );
         let alpha_mask = _mm256_set1_epi32(0xFF00_0000u32 as i32);
         let dst_ptr = dst_pixels.as_mut_ptr();
@@ -207,4 +207,3 @@ impl Framebuffer {
         out.extend_from_slice(&(!crc).to_be_bytes());
     }
 }
-

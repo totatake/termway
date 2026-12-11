@@ -65,7 +65,10 @@ pub fn writev_all(fd: RawFd, bufs: &mut [IoSlice<'_>]) -> io::Result<WritevStats
                 }
             }
         } else if res == 0 {
-            return Err(io::Error::new(io::ErrorKind::WriteZero, "writev returned 0 bytes"));
+            return Err(io::Error::new(
+                io::ErrorKind::WriteZero,
+                "writev returned 0 bytes",
+            ));
         } else {
             let err = io::Error::last_os_error();
             match err.raw_os_error() {

@@ -81,7 +81,8 @@ fn test_sgr_mouse_invalid_inputs() {
 #[test]
 fn test_sgr_mouse_pixel_coordinates() {
     let input = "\x1b[<0;1920;1080M";
-    let (event, len) = SgrMouseParser::parse(input).expect("Failed to parse high pixel coordinates");
+    let (event, len) =
+        SgrMouseParser::parse(input).expect("Failed to parse high pixel coordinates");
     assert_eq!(len, input.len());
     assert_eq!(event.col, 1920);
     assert_eq!(event.row, 1080);

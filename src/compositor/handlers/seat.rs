@@ -23,12 +23,14 @@ use smithay::{
             zwp_text_input_v3::{self, ZwpTextInputV3},
         },
         wayland_server::{
-            protocol::wl_surface::WlSurface, Client, DataInit, DisplayHandle, GlobalDispatch,
-            New, Resource,
+            protocol::wl_surface::WlSurface, Client, DataInit, DisplayHandle, GlobalDispatch, New,
+            Resource,
         },
     },
     wayland::selection::{
-        data_device::{ClientDndGrabHandler, DataDeviceHandler, DataDeviceState, ServerDndGrabHandler},
+        data_device::{
+            ClientDndGrabHandler, DataDeviceHandler, DataDeviceState, ServerDndGrabHandler,
+        },
         SelectionHandler, SelectionSource, SelectionTarget,
     },
 };
@@ -76,8 +78,15 @@ impl SeatHandler for TermwayState {
         }
     }
 
-    fn cursor_image(&mut self, _seat: &Seat<Self>, image: smithay::input::pointer::CursorImageStatus) {
-        if !matches!(self.wm.drag_state, crate::compositor::window::WindowDragState::None) {
+    fn cursor_image(
+        &mut self,
+        _seat: &Seat<Self>,
+        image: smithay::input::pointer::CursorImageStatus,
+    ) {
+        if !matches!(
+            self.wm.drag_state,
+            crate::compositor::window::WindowDragState::None
+        ) {
             return;
         }
         // While hovering an SSD titlebar / resize border, the compositor owns the cursor shape.
@@ -156,7 +165,11 @@ impl smithay::reexports::wayland_server::Dispatch<ZwpTextInputV3, ()> for Termwa
             state.text_inputs.retain(|ti| &ti.instance != resource);
             return;
         }
-        if let Some(ti) = state.text_inputs.iter_mut().find(|ti| &ti.instance == resource) {
+        if let Some(ti) = state
+            .text_inputs
+            .iter_mut()
+            .find(|ti| &ti.instance == resource)
+        {
             match request {
                 zwp_text_input_v3::Request::Enable => {
                     ti.pending_enable = Some(true);
@@ -180,26 +193,36 @@ impl smithay::reexports::wayland_server::Dispatch<ZwpTextInputV3, ()> for Termwa
 impl SelectionHandler for TermwayState {
     type SelectionUserData = Vec<u8>;
 
-    fn new_selection(&mut self, ty: SelectionTarget, source: Option<SelectionSource>, _seat: Seat<Self>) {
+    fn new_selection(
+        &mut self,
+        ty: SelectionTarget,
+        source: Option<SelectionSource>,
+        _seat: Seat<Self>,
+    ) {
         if !self.enable_osc52 {
             return;
         }
         let is_primary = matches!(ty, SelectionTarget::Primary);
-        self.pending_selection_reads.retain(|(p, _)| *p != is_primary);
+        self.pending_selection_reads
+            .retain(|(p, _)| *p != is_primary);
         let Some(source) = source else {
             return;
         };
         let mimes = source.mime_types();
-        let text_mime = mimes.iter().find(|m| {
-            m.as_str() == "text/plain;charset=utf-8"
-                || m.as_str() == "UTF8_STRING"
-                || m.as_str() == "text/plain"
-                || m.starts_with("text/")
-        }).cloned();
+        let text_mime = mimes
+            .iter()
+            .find(|m| {
+                m.as_str() == "text/plain;charset=utf-8"
+                    || m.as_str() == "UTF8_STRING"
+                    || m.as_str() == "text/plain"
+                    || m.starts_with("text/")
+            })
+            .cloned();
 
         if let Some(mime) = text_mime {
             // Read later: the seat still holds the previous source at this point.
-            self.pending_selection_reads.retain(|(p, _)| *p != is_primary);
+            self.pending_selection_reads
+                .retain(|(p, _)| *p != is_primary);
             self.pending_selection_reads.push((is_primary, mime));
         }
     }
@@ -230,7 +253,9 @@ impl ServerDndGrabHandler for TermwayState {
 }
 
 impl smithay::wayland::selection::primary_selection::PrimarySelectionHandler for TermwayState {
-    fn primary_selection_state(&self) -> &smithay::wayland::selection::primary_selection::PrimarySelectionState {
+    fn primary_selection_state(
+        &self,
+    ) -> &smithay::wayland::selection::primary_selection::PrimarySelectionState {
         &self.primary_selection_state
     }
 }
@@ -242,7 +267,9 @@ impl TermwayState {
         for (is_primary, mime) in std::mem::take(&mut self.pending_selection_reads) {
             let seat = self.seat.clone();
             let osc_target = if is_primary { "p" } else { "c" };
-            if ACTIVE_CLIPBOARD_READERS.fetch_add(1, Ordering::AcqRel) >= MAX_ACTIVE_CLIPBOARD_READERS {
+            if ACTIVE_CLIPBOARD_READERS.fetch_add(1, Ordering::AcqRel)
+                >= MAX_ACTIVE_CLIPBOARD_READERS
+            {
                 ACTIVE_CLIPBOARD_READERS.fetch_sub(1, Ordering::AcqRel);
                 continue;
             }
@@ -257,27 +284,29 @@ impl TermwayState {
                     ).is_ok()
                 } else {
                     smithay::wayland::selection::data_device::request_data_device_client_selection(
-                        &seat,
-                        mime,
-                        write_fd,
-                    ).is_ok()
+                        &seat, mime, write_fd,
+                    )
+                    .is_ok()
                 };
 
                 if req_ok {
                     let osc_target = osc_target.to_string();
                     std::thread::spawn(move || {
                         let _reader_guard = _guard;
+                        use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
                         use std::io::{Read, Write};
-                        use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
                         // Limit clipboard reading to 1MB and 1000ms timeout to prevent OOM, pipe blocking, or PTY flooding
                         const MAX_CLIPBOARD_BYTES: usize = 1024 * 1024;
                         let mut file = std::fs::File::from(read_fd);
                         let mut data = Vec::new();
                         let mut chunk = [0u8; 8192];
-                        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(1000);
+                        let deadline =
+                            std::time::Instant::now() + std::time::Duration::from_millis(1000);
 
                         while data.len() < MAX_CLIPBOARD_BYTES {
-                            let Some(remaining) = deadline.checked_duration_since(std::time::Instant::now()) else {
+                            let Some(remaining) =
+                                deadline.checked_duration_since(std::time::Instant::now())
+                            else {
                                 break;
                             };
                             let timeout_ms = remaining.as_millis().min(1000) as u16;
@@ -285,10 +314,14 @@ impl TermwayState {
                                 file.as_fd(),
                                 nix::poll::PollFlags::POLLIN,
                             )];
-                            match nix::poll::poll(&mut poll_fds, nix::poll::PollTimeout::from(timeout_ms)) {
+                            match nix::poll::poll(
+                                &mut poll_fds,
+                                nix::poll::PollTimeout::from(timeout_ms),
+                            ) {
                                 Ok(0) => break,
                                 Ok(_) => {
-                                    let max_read = chunk.len().min(MAX_CLIPBOARD_BYTES - data.len());
+                                    let max_read =
+                                        chunk.len().min(MAX_CLIPBOARD_BYTES - data.len());
                                     match file.read(&mut chunk[..max_read]) {
                                         Ok(0) => break,
                                         Ok(n) => data.extend_from_slice(&chunk[..n]),
@@ -302,7 +335,11 @@ impl TermwayState {
                         if let Ok(text) = std::str::from_utf8(&data) {
                             if !text.is_empty() {
                                 let b64 = BASE64.encode(text);
-                                let label = if osc_target == "p" { "primary selection" } else { "clipboard" };
+                                let label = if osc_target == "p" {
+                                    "primary selection"
+                                } else {
+                                    "clipboard"
+                                };
                                 crate::compositor::log_line(format!(
                                     "[termway] Synced {} bytes to host {}",
                                     text.len(),

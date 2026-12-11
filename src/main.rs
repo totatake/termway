@@ -51,7 +51,10 @@ EXAMPLES:
 }
 
 fn print_capability_report() -> Result<()> {
-    use termway::terminal::query::{query_graphics_protocol, query_kitty_jpeg_support, query_pixel_mouse_support, GraphicsProtocol};
+    use termway::terminal::query::{
+        query_graphics_protocol, query_kitty_jpeg_support, query_pixel_mouse_support,
+        GraphicsProtocol,
+    };
     use termway::terminal::TerminalSize;
 
     let term_size = TerminalSize::query().unwrap_or_else(|_| TerminalSize::fallback(80, 24));
@@ -63,7 +66,11 @@ fn print_capability_report() -> Result<()> {
     };
 
     let jpeg_support = if proto == GraphicsProtocol::Kitty {
-        if query_kitty_jpeg_support() { "Supported (f=101)" } else { "Unsupported / Disabled" }
+        if query_kitty_jpeg_support() {
+            "Supported (f=101)"
+        } else {
+            "Unsupported / Disabled"
+        }
     } else {
         "N/A (Sixel)"
     };
@@ -84,16 +91,25 @@ fn print_capability_report() -> Result<()> {
         _ => "Not set in environment".to_string(),
     };
 
-    let polkit_agent = match termway::session::find_executable("polkit-gnome-authentication-agent-1")
-        .or_else(|| termway::session::find_executable("lxpolkit"))
-        .or_else(|| termway::session::find_executable("mate-polkit")) {
-        Some(p) => format!("Available ({})", p.display()),
-        None => "Not found in standard paths".to_string(),
-    };
+    let polkit_agent =
+        match termway::session::find_executable("polkit-gnome-authentication-agent-1")
+            .or_else(|| termway::session::find_executable("lxpolkit"))
+            .or_else(|| termway::session::find_executable("mate-polkit"))
+        {
+            Some(p) => format!("Available ({})", p.display()),
+            None => "Not found in standard paths".to_string(),
+        };
 
     println!("termway diagnostic capability report:");
-    println!("  Terminal Size     : {}x{} cells, font cell {}x{} px, total {}x{} px",
-        term_size.cols, term_size.rows, term_size.cell_width_px, term_size.cell_height_px, term_size.width_px, term_size.height_px);
+    println!(
+        "  Terminal Size     : {}x{} cells, font cell {}x{} px, total {}x{} px",
+        term_size.cols,
+        term_size.rows,
+        term_size.cell_width_px,
+        term_size.cell_height_px,
+        term_size.width_px,
+        term_size.height_px
+    );
     println!("  Graphics Protocol : {}", proto_str);
     println!("  Kitty JPEG Support: {}", jpeg_support);
     println!("  Mouse Tracking    : {}", pixel_mouse);
@@ -217,9 +233,11 @@ fn main() -> Result<()> {
                 std::process::exit(1);
             }
             match args[i].parse::<f64>() {
-                Ok(s) if s >= 0.25 && s <= 4.0 => config.scale = s,
+                Ok(s) if (0.25..=4.0).contains(&s) => config.scale = s,
                 _ => {
-                    eprintln!("Error: --scale must be a float between 0.25 and 4.0 (e.g. 1.25, 1.5, 2.0)");
+                    eprintln!(
+                        "Error: --scale must be a float between 0.25 and 4.0 (e.g. 1.25, 1.5, 2.0)"
+                    );
                     std::process::exit(1);
                 }
             }
@@ -271,7 +289,9 @@ fn main() -> Result<()> {
             match termway::trace::parse_buffer_capacity(&args[i]) {
                 Some(cap) if cap > 0 => config.trace_buffer = Some(cap),
                 _ => {
-                    eprintln!("Error: --trace-buffer must be a valid capacity (e.g. 4k, 64k, 256k, 1m)");
+                    eprintln!(
+                        "Error: --trace-buffer must be a valid capacity (e.g. 4k, 64k, 256k, 1m)"
+                    );
                     std::process::exit(1);
                 }
             }
@@ -307,7 +327,10 @@ fn main() -> Result<()> {
             config.command = args[i..].to_vec();
             break;
         } else if arg.starts_with('-') {
-            eprintln!("Error: unrecognized option '{}'. Run 'termway --help' for usage.", arg);
+            eprintln!(
+                "Error: unrecognized option '{}'. Run 'termway --help' for usage.",
+                arg
+            );
             std::process::exit(1);
         } else {
             // Non-option argument, treat as start of command
@@ -436,4 +459,3 @@ Gtk.main()
 
     Ok(())
 }
-

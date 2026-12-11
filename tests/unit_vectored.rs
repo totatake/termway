@@ -12,11 +12,7 @@ fn test_writev_basic_and_exact_content() {
     let p2 = b"zero-copy ";
     let p3 = b"vectored I/O!\n";
 
-    let mut slices = [
-        IoSlice::new(p1),
-        IoSlice::new(p2),
-        IoSlice::new(p3),
-    ];
+    let mut slices = [IoSlice::new(p1), IoSlice::new(p2), IoSlice::new(p3)];
 
     let stats = writev_all(write_fd, &mut slices).expect("writev_all should succeed");
     assert_eq!(stats.bytes, p1.len() + p2.len() + p3.len());
@@ -45,18 +41,26 @@ fn test_writev_empty_and_single_slice() {
     let empty1: &[u8] = &[];
     let empty2: &[u8] = &[];
     let mut slices = [IoSlice::new(empty1), IoSlice::new(empty2)];
-    let stats = writev_all(write_fd, &mut slices).expect("writev_all on empty slices should succeed");
+    let stats =
+        writev_all(write_fd, &mut slices).expect("writev_all on empty slices should succeed");
     assert_eq!(stats.bytes, 0);
     assert_eq!(stats.syscalls, 0);
 
     // Single slice
     let data = b"single slice test";
     let mut single = [IoSlice::new(data)];
-    let stats = writev_all(write_fd, &mut single).expect("writev_all on single slice should succeed");
+    let stats =
+        writev_all(write_fd, &mut single).expect("writev_all on single slice should succeed");
     assert_eq!(stats.bytes, data.len());
 
     let mut read_buf = vec![0u8; data.len()];
-    let n = unsafe { libc::read(read_fd, read_buf.as_mut_ptr() as *mut libc::c_void, read_buf.len()) };
+    let n = unsafe {
+        libc::read(
+            read_fd,
+            read_buf.as_mut_ptr() as *mut libc::c_void,
+            read_buf.len(),
+        )
+    };
     assert_eq!(n as usize, data.len());
     assert_eq!(&read_buf[..], data);
 
@@ -82,27 +86,29 @@ fn test_writev_large_payload_exceeding_pipe_capacity() {
         let mut received = Vec::with_capacity(total_size);
         let mut temp = [0u8; 16384];
         while received.len() < total_size {
-            let n = unsafe { libc::read(read_fd, temp.as_mut_ptr() as *mut libc::c_void, temp.len()) };
+            let n =
+                unsafe { libc::read(read_fd, temp.as_mut_ptr() as *mut libc::c_void, temp.len()) };
             if n > 0 {
                 received.extend_from_slice(&temp[..n as usize]);
             } else if n == 0 {
                 break;
             }
         }
-        unsafe { libc::close(read_fd); }
+        unsafe {
+            libc::close(read_fd);
+        }
         received
     });
 
-    let mut slices = [
-        IoSlice::new(&data1),
-        IoSlice::new(&data2),
-    ];
+    let mut slices = [IoSlice::new(&data1), IoSlice::new(&data2)];
 
     let stats = writev_all(write_fd, &mut slices).expect("writev_all 1MB should succeed");
     assert_eq!(stats.bytes, total_size);
     assert!(stats.syscalls >= 1);
 
-    unsafe { libc::close(write_fd); }
+    unsafe {
+        libc::close(write_fd);
+    }
 
     let received = reader_handle.join().unwrap();
     assert_eq!(received.len(), total_size);
@@ -121,7 +127,10 @@ fn test_writev_nonblocking_eagain_recovery() {
     unsafe {
         let flags = libc::fcntl(write_fd, libc::F_GETFL);
         assert!(flags >= 0);
-        assert_eq!(libc::fcntl(write_fd, libc::F_SETFL, flags | libc::O_NONBLOCK), 0);
+        assert_eq!(
+            libc::fcntl(write_fd, libc::F_SETFL, flags | libc::O_NONBLOCK),
+            0
+        );
     }
 
     let payload_size = 256 * 1024; // 256KB
@@ -133,21 +142,30 @@ fn test_writev_nonblocking_eagain_recovery() {
         let mut read_all = Vec::with_capacity(payload_size);
         let mut temp = [0u8; 8192];
         while read_all.len() < payload_size {
-            let n = unsafe { libc::read(read_fd, temp.as_mut_ptr() as *mut libc::c_void, temp.len()) };
+            let n =
+                unsafe { libc::read(read_fd, temp.as_mut_ptr() as *mut libc::c_void, temp.len()) };
             if n > 0 {
                 read_all.extend_from_slice(&temp[..n as usize]);
             }
         }
-        unsafe { libc::close(read_fd); }
+        unsafe {
+            libc::close(read_fd);
+        }
         read_all
     });
 
     let mut slices = [IoSlice::new(&payload)];
-    let stats = writev_all(write_fd, &mut slices).expect("writev_all with EAGAIN should recover and succeed");
+    let stats = writev_all(write_fd, &mut slices)
+        .expect("writev_all with EAGAIN should recover and succeed");
     assert_eq!(stats.bytes, payload_size);
-    assert!(stats.eagain_waits > 0, "Expected at least 1 EAGAIN poll wait");
+    assert!(
+        stats.eagain_waits > 0,
+        "Expected at least 1 EAGAIN poll wait"
+    );
 
-    unsafe { libc::close(write_fd); }
+    unsafe {
+        libc::close(write_fd);
+    }
 
     let received = reader_handle.join().unwrap();
     assert_eq!(received.len(), payload_size);

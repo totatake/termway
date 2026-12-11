@@ -42,8 +42,8 @@ pub fn init(enabled: bool, input_enabled: bool, buffer_capacity: usize) {
 
 /// Initializes tracing from environment variables (TERMWAY_TRACE, TERMWAY_TRACE_FILE, etc.)
 pub fn init_from_env() {
-    let trace_enabled = std::env::var("TERMWAY_TRACE").is_ok()
-        || std::env::var("TERMWAY_TRACE_FILE").is_ok();
+    let trace_enabled =
+        std::env::var("TERMWAY_TRACE").is_ok() || std::env::var("TERMWAY_TRACE_FILE").is_ok();
     let trace_file = std::env::var("TERMWAY_TRACE_FILE").ok();
     if trace_file.is_some() {
         set_trace_file_path(trace_file);
@@ -93,6 +93,7 @@ pub fn input_enabled() -> bool {
 
 /// Records a Complete ("X") duration slice.
 #[inline]
+#[allow(clippy::too_many_arguments)]
 pub fn slice(
     thread: ThreadRole,
     event_id: EventId,
@@ -159,7 +160,14 @@ pub fn instant(
 
 /// Records a FlowStart ("s") non-blocking arrow begin.
 #[inline]
-pub fn flow_start(thread: ThreadRole, event_id: EventId, ts_us: u64, id: u32, arg1: u32, arg3: u16) {
+pub fn flow_start(
+    thread: ThreadRole,
+    event_id: EventId,
+    ts_us: u64,
+    id: u32,
+    arg1: u32,
+    arg3: u16,
+) {
     if !enabled() {
         return;
     }

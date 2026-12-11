@@ -1,6 +1,6 @@
+use termway::display::DamageRect;
 use termway::protocol::KittyEncoder;
 use termway::protocol::KittyStreamEncoder;
-use termway::display::DamageRect;
 
 trait KittyStreamEncoderExt {
     #[allow(clippy::too_many_arguments)]
@@ -96,8 +96,7 @@ fn test_clear_all_images() {
 fn test_encode_rgba_small_image() {
     // 2x2 red RGBA image
     let rgba = vec![
-        255, 0, 0, 255,   255, 0, 0, 255,
-        255, 0, 0, 255,   255, 0, 0, 255,
+        255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255,
     ];
     let encoded = KittyEncoder::encode_rgba_image(&rgba, 2, 2, None, None);
 
@@ -140,16 +139,22 @@ fn test_encode_fullscreen_frame() {
     let encoded = KittyEncoder::encode_fullscreen_frame(&rgba, 32, 32, 80, 24, 1);
 
     // Must prepend cursor home sequence to align to top-left of terminal and specify o=z for compression
-    assert!(encoded.starts_with("\x1b[H\x1b_Ga=T,q=2,i=1,p=1,C=1,f=32,o=z,z=-2147483648,s=32,v=32,c=80,r=24"));
+    assert!(encoded
+        .starts_with("\x1b[H\x1b_Ga=T,q=2,i=1,p=1,C=1,f=32,o=z,z=-2147483648,s=32,v=32,c=80,r=24"));
     assert!(encoded.ends_with("\x1b\\"));
 
     // Extract payload between ';' and '\x1b\'
-    let semi_idx = encoded.find(';').expect("control sequence terminator ';' not found");
-    let end_idx = encoded.rfind("\x1b\\").expect("escape terminator not found");
+    let semi_idx = encoded
+        .find(';')
+        .expect("control sequence terminator ';' not found");
+    let end_idx = encoded
+        .rfind("\x1b\\")
+        .expect("escape terminator not found");
     let b64_payload = &encoded[semi_idx + 1..end_idx];
 
     let compressed = BASE64.decode(b64_payload).expect("valid base64");
-    let decompressed = miniz_oxide::inflate::decompress_to_vec_zlib(&compressed).expect("valid zlib");
+    let decompressed =
+        miniz_oxide::inflate::decompress_to_vec_zlib(&compressed).expect("valid zlib");
     assert_eq!(decompressed, rgba);
 }
 
@@ -165,7 +170,9 @@ fn test_encode_fullscreen_frame_large_chunked_roundtrip() {
     }
 
     let encoded = KittyEncoder::encode_fullscreen_frame(&rgba, 256, 256, 120, 40, 42);
-    assert!(encoded.starts_with("\x1b[H\x1b_Ga=T,q=2,i=42,p=1,C=1,f=32,o=z,z=-2147483648,s=256,v=256,c=120,r=40"));
+    assert!(encoded.starts_with(
+        "\x1b[H\x1b_Ga=T,q=2,i=42,p=1,C=1,f=32,o=z,z=-2147483648,s=256,v=256,c=120,r=40"
+    ));
     assert!(encoded.ends_with("\x1b\\"));
 
     // Verify chunking occurred and recombine base64 payload
@@ -175,12 +182,13 @@ fn test_encode_fullscreen_frame_large_chunked_roundtrip() {
         let abs_start = pos + chunk_start;
         let semi_rel = encoded[abs_start..].find(';').unwrap();
         let term_rel = encoded[abs_start..].find("\x1b\\").unwrap();
-        let payload = &encoded[abs_start + semi_rel + 1 .. abs_start + term_rel];
+        let payload = &encoded[abs_start + semi_rel + 1..abs_start + term_rel];
         recombined_b64.push_str(payload);
         pos = abs_start + term_rel + 2;
     }
     let compressed = BASE64.decode(&recombined_b64).expect("valid base64");
-    let decompressed = miniz_oxide::inflate::decompress_to_vec_zlib(&compressed).expect("valid zlib");
+    let decompressed =
+        miniz_oxide::inflate::decompress_to_vec_zlib(&compressed).expect("valid zlib");
     let mut expected_rgba = rgba.clone();
     termway::protocol::KittyStreamEncoder::quantize_rgb565(&rgba, &mut expected_rgba);
     assert_eq!(decompressed, expected_rgba);
@@ -211,7 +219,11 @@ fn test_kitty_performance_1080x720() {
         KittyEncoder::encode_fullscreen_frame_into(&rgba, w, h, 120, 40, 1, &mut b64, &mut out);
     }
     let elapsed = start.elapsed() / 5;
-    eprintln!("\n[BENCHMARK] 1080x720 Kitty zlib encode avg took: {:?}, size: {} KB", elapsed, out.len() / 1024);
+    eprintln!(
+        "\n[BENCHMARK] 1080x720 Kitty zlib encode avg took: {:?}, size: {} KB",
+        elapsed,
+        out.len() / 1024
+    );
     assert!(out.len() > 1000);
 }
 
@@ -230,8 +242,18 @@ fn test_kitty_partial_placement_structure() {
     let mut output = String::new();
 
     // Frame 0: First frame without damage must establish full-screen canvas
-    KittyStreamEncoderExt::encode_frame_into(&mut encoder, 
-        &rgba, width, height, 16, 10, 10, 10, None, false, &mut output,
+    KittyStreamEncoderExt::encode_frame_into(
+        &mut encoder,
+        &rgba,
+        width,
+        height,
+        16,
+        10,
+        10,
+        10,
+        None,
+        false,
+        &mut output,
     );
     assert!(output.starts_with("\x1b[H\x1b_Ga=T,q=2,i=1,p=1,C=1,f=32,o=z,z=-2147483648"));
 
@@ -254,7 +276,8 @@ fn test_kitty_partial_placement_structure() {
     }];
 
     // Frame 1: Initial damage bounding box immediately emits partial placement
-    let is_partial_1 = KittyStreamEncoderExt::encode_frame_into(&mut encoder, 
+    let is_partial_1 = KittyStreamEncoderExt::encode_frame_into(
+        &mut encoder,
         &rgba,
         width,
         height,
@@ -266,14 +289,25 @@ fn test_kitty_partial_placement_structure() {
         false,
         &mut output,
     );
-    assert!(is_partial_1, "Initial damage should immediately emit partial placement");
-    assert!(output.starts_with("\x1b[4;3H"), "Expected cursor at 4;3H, got: {}", &output[..20]);
+    assert!(
+        is_partial_1,
+        "Initial damage should immediately emit partial placement"
+    );
+    assert!(
+        output.starts_with("\x1b[4;3H"),
+        "Expected cursor at 4;3H, got: {}",
+        &output[..20]
+    );
     assert!(output.contains("\x1b_Ga=T,q=2,i=2,p=1,C=1,f=32,o=z,z=-2147483647"));
     assert!(output.contains("s=20,v=10,c=2,r=1"));
-    assert!(!output.contains("\x1b_Ga=d"), "Partial placement must never delete images");
+    assert!(
+        !output.contains("\x1b_Ga=d"),
+        "Partial placement must never delete images"
+    );
 
     // Frame 2: Consecutive identical damage (e.g. stationary video player) emits partial placement
-    let is_partial_2 = KittyStreamEncoderExt::encode_frame_into(&mut encoder, 
+    let is_partial_2 = KittyStreamEncoderExt::encode_frame_into(
+        &mut encoder,
         &rgba,
         width,
         height,
@@ -288,10 +322,17 @@ fn test_kitty_partial_placement_structure() {
     assert!(is_partial_2, "Stationary bbox must emit partial placement");
 
     // Cursor position for (x=20, y=30) with cell size 10x10 -> col = 20/10 + 1 = 3, row = 30/10 + 1 = 4
-    assert!(output.starts_with("\x1b[4;3H"), "Expected cursor at 4;3H, got: {}", &output[..20]);
+    assert!(
+        output.starts_with("\x1b[4;3H"),
+        "Expected cursor at 4;3H, got: {}",
+        &output[..20]
+    );
     assert!(output.contains("\x1b_Ga=T,q=2,i=2,p=1,C=1,f=32,o=z,z=-2147483647"));
     assert!(output.contains("s=20,v=10,c=2,r=1"));
-    assert!(!output.contains("\x1b_Ga=d"), "Partial placement must never delete images");
+    assert!(
+        !output.contains("\x1b_Ga=d"),
+        "Partial placement must never delete images"
+    );
 
     // Extract payload and verify pixels
     let g_idx = output.find("\x1b_G").expect("kitty header");
@@ -299,7 +340,8 @@ fn test_kitty_partial_placement_structure() {
     let end_idx = output.rfind("\x1b\\").expect("escape terminator");
     let b64_payload = &output[semi_idx + 1..end_idx];
     let compressed = BASE64.decode(b64_payload).expect("valid base64");
-    let decompressed = miniz_oxide::inflate::decompress_to_vec_zlib(&compressed).expect("valid zlib");
+    let decompressed =
+        miniz_oxide::inflate::decompress_to_vec_zlib(&compressed).expect("valid zlib");
 
     assert_eq!(decompressed.len(), (20 * 10 * 4) as usize);
     assert_eq!(decompressed[0], 200 & 0xF8);
@@ -321,8 +363,18 @@ fn test_kitty_moving_damage_overlays_and_adaptive_rebase() {
     let mut output = String::new();
 
     // Warmup frame
-    KittyStreamEncoderExt::encode_frame_into(&mut encoder, 
-        &rgba, width, height, 16, 10, 10, 10, None, false, &mut output,
+    KittyStreamEncoderExt::encode_frame_into(
+        &mut encoder,
+        &rgba,
+        width,
+        height,
+        16,
+        10,
+        10,
+        10,
+        None,
+        false,
+        &mut output,
     );
 
     // Frame 1: Damage at (20, 30)
@@ -332,8 +384,18 @@ fn test_kitty_moving_damage_overlays_and_adaptive_rebase() {
         width: 20,
         height: 10,
     }];
-    let is_p1 = KittyStreamEncoderExt::encode_frame_into(&mut encoder, 
-        &rgba, width, height, 16, 10, 10, 10, Some(&damage_1), false, &mut output,
+    let is_p1 = KittyStreamEncoderExt::encode_frame_into(
+        &mut encoder,
+        &rgba,
+        width,
+        height,
+        16,
+        10,
+        10,
+        10,
+        Some(&damage_1),
+        false,
+        &mut output,
     );
     assert!(is_p1, "Initial damage should emit partial placement");
 
@@ -345,7 +407,8 @@ fn test_kitty_moving_damage_overlays_and_adaptive_rebase() {
         height: 10,
     }];
 
-    let is_partial = KittyStreamEncoderExt::encode_frame_into(&mut encoder, 
+    let is_partial = KittyStreamEncoderExt::encode_frame_into(
+        &mut encoder,
         &rgba,
         width,
         height,
@@ -359,8 +422,14 @@ fn test_kitty_moving_damage_overlays_and_adaptive_rebase() {
     );
 
     // Moving damage within bounds grows the overlay it touches, without ghosting
-    assert!(is_partial, "Nearby moving damage should use partial placement");
-    assert!(output.contains("i=2"), "Subimage i=2 must be used for partial placement");
+    assert!(
+        is_partial,
+        "Nearby moving damage should use partial placement"
+    );
+    assert!(
+        output.contains("i=2"),
+        "Subimage i=2 must be used for partial placement"
+    );
 
     // Frame 3: Damage jumps far away across screen (e.g. cursor moves to 140, 80)
     let damage_far = [DamageRect {
@@ -369,7 +438,8 @@ fn test_kitty_moving_damage_overlays_and_adaptive_rebase() {
         width: 10,
         height: 10,
     }];
-    let is_partial_far = KittyStreamEncoderExt::encode_frame_into(&mut encoder,
+    let is_partial_far = KittyStreamEncoderExt::encode_frame_into(
+        &mut encoder,
         &rgba,
         width,
         height,
@@ -384,19 +454,45 @@ fn test_kitty_moving_damage_overlays_and_adaptive_rebase() {
     // Disjoint damage gets its own overlay; the untouched i=2 overlay is not re-sent
     assert!(is_partial_far, "Far damage must get its own overlay");
     assert!(output.starts_with("\x1b[9;15H\x1b_Ga=T,q=2,i=3,p=1,C=1,f=32,o=z,z=-2147483647"));
-    assert!(!output.contains("i=2"), "Untouched overlay i=2 must not be re-sent");
+    assert!(
+        !output.contains("i=2"),
+        "Untouched overlay i=2 must not be re-sent"
+    );
 
     // Frame 4: two disjoint thin rects hugging overlay i=2 from the right and from below: merged
     // with it they cost far more than the same damage would right after a rebase
     let damage_l = [
-        DamageRect { x: 50, y: 30, width: 100, height: 10 },
-        DamageRect { x: 20, y: 40, width: 10, height: 60 },
+        DamageRect {
+            x: 50,
+            y: 30,
+            width: 100,
+            height: 10,
+        },
+        DamageRect {
+            x: 20,
+            y: 40,
+            width: 10,
+            height: 60,
+        },
     ];
-    let is_partial_l = KittyStreamEncoderExt::encode_frame_into(&mut encoder,
-        &rgba, width, height, 16, 10, 10, 10, Some(&damage_l), false, &mut output,
+    let is_partial_l = KittyStreamEncoderExt::encode_frame_into(
+        &mut encoder,
+        &rgba,
+        width,
+        height,
+        16,
+        10,
+        10,
+        10,
+        Some(&damage_l),
+        false,
+        &mut output,
     );
     // Sparse inflation triggers adaptive rebase (full frame i=1)
-    assert!(!is_partial_l, "Sparse inflated damage must trigger adaptive full frame rebase");
+    assert!(
+        !is_partial_l,
+        "Sparse inflated damage must trigger adaptive full frame rebase"
+    );
     assert!(output.contains("\x1b[H\x1b_Ga=T,q=2,i=1,p=1,C=1,f=32,o=z,z=-2147483648"));
 }
 
@@ -413,8 +509,18 @@ fn test_kitty_subimage_neutralized_by_transparent_dummy_not_delete() {
     let mut output = String::new();
 
     // Warmup frame
-    KittyStreamEncoderExt::encode_frame_into(&mut encoder, 
-        &rgba, width, height, 16, 10, 10, 10, None, false, &mut output,
+    KittyStreamEncoderExt::encode_frame_into(
+        &mut encoder,
+        &rgba,
+        width,
+        height,
+        16,
+        10,
+        10,
+        10,
+        None,
+        false,
+        &mut output,
     );
 
     // Frame 1: Damage at (20, 30) establishes anchor
@@ -424,8 +530,18 @@ fn test_kitty_subimage_neutralized_by_transparent_dummy_not_delete() {
         width: 20,
         height: 10,
     }];
-    let is_partial = KittyStreamEncoderExt::encode_frame_into(&mut encoder, 
-        &rgba, width, height, 16, 10, 10, 10, Some(&damage_1), false, &mut output,
+    let is_partial = KittyStreamEncoderExt::encode_frame_into(
+        &mut encoder,
+        &rgba,
+        width,
+        height,
+        16,
+        10,
+        10,
+        10,
+        Some(&damage_1),
+        false,
+        &mut output,
     );
     assert!(is_partial, "Must be partial frame");
 
@@ -436,22 +552,51 @@ fn test_kitty_subimage_neutralized_by_transparent_dummy_not_delete() {
         width: 10,
         height: 10,
     }];
-    let is_partial_2 = KittyStreamEncoderExt::encode_frame_into(&mut encoder,
-        &rgba, width, height, 16, 10, 10, 10, Some(&damage_far), false, &mut output,
+    let is_partial_2 = KittyStreamEncoderExt::encode_frame_into(
+        &mut encoder,
+        &rgba,
+        width,
+        height,
+        16,
+        10,
+        10,
+        10,
+        Some(&damage_far),
+        false,
+        &mut output,
     );
     assert!(is_partial_2, "Must be partial frame");
 
     // Frame 3: Damage over most of the screen -> triggers fallback rebase
-    let damage_large = [DamageRect { x: 0, y: 0, width: 150, height: 90 }];
-    let is_partial_3 = KittyStreamEncoderExt::encode_frame_into(&mut encoder,
-        &rgba, width, height, 16, 10, 10, 10, Some(&damage_large), false, &mut output,
+    let damage_large = [DamageRect {
+        x: 0,
+        y: 0,
+        width: 150,
+        height: 90,
+    }];
+    let is_partial_3 = KittyStreamEncoderExt::encode_frame_into(
+        &mut encoder,
+        &rgba,
+        width,
+        height,
+        16,
+        10,
+        10,
+        10,
+        Some(&damage_large),
+        false,
+        &mut output,
     );
     assert!(!is_partial_3, "Must fall back to full frame");
 
     // Must neutralize every active overlay with a 1x1 transparent dummy pixel, NEVER a=d
     for id in [2, 3] {
-        let dummy = format!("\x1b[1;1H\x1b_Ga=T,q=2,i={id},p=1,C=1,f=32,s=1,v=1,c=1,r=1;AAAAAA==\x1b\\");
-        assert!(output.contains(&dummy), "Must emit 1x1 transparent dummy pixel for i={id}");
+        let dummy =
+            format!("\x1b[1;1H\x1b_Ga=T,q=2,i={id},p=1,C=1,f=32,s=1,v=1,c=1,r=1;AAAAAA==\x1b\\");
+        assert!(
+            output.contains(&dummy),
+            "Must emit 1x1 transparent dummy pixel for i={id}"
+        );
     }
     assert!(!output.contains("\x1b_Ga=d"), "Must NEVER emit a=d");
     assert!(output.contains("\x1b[H\x1b_Ga=T,q=2,i=1,p=1,C=1,f=32,o=z,z=-2147483648"));
@@ -470,8 +615,18 @@ fn test_kitty_partial_placement_fallback_on_large_damage() {
     let mut output = String::new();
 
     // Warmup full frame
-    KittyStreamEncoderExt::encode_frame_into(&mut encoder, 
-        &rgba, width, height, 10, 10, 10, 10, None, false, &mut output,
+    KittyStreamEncoderExt::encode_frame_into(
+        &mut encoder,
+        &rgba,
+        width,
+        height,
+        10,
+        10,
+        10,
+        10,
+        None,
+        false,
+        &mut output,
     );
     assert!(output.starts_with("\x1b[H"));
 
@@ -483,7 +638,8 @@ fn test_kitty_partial_placement_fallback_on_large_damage() {
         height: 90,
     }];
 
-    let is_partial = KittyStreamEncoderExt::encode_frame_into(&mut encoder, 
+    let is_partial = KittyStreamEncoderExt::encode_frame_into(
+        &mut encoder,
         &rgba,
         width,
         height,
@@ -498,7 +654,8 @@ fn test_kitty_partial_placement_fallback_on_large_damage() {
 
     // Large damage must fall back to full-screen frame
     assert!(!is_partial);
-    assert!(output.contains("\x1b[H\x1b_Ga=T,q=2,i=1,p=1,C=1,f=32,o=z,z=-2147483648,s=100,v=100,c=10,r=10"));
+    assert!(output
+        .contains("\x1b[H\x1b_Ga=T,q=2,i=1,p=1,C=1,f=32,o=z,z=-2147483648,s=100,v=100,c=10,r=10"));
 }
 
 #[test]
@@ -514,8 +671,18 @@ fn test_kitty_partial_placement_unlimited_stationary_streaming() {
     let mut output = String::new();
 
     // Initial frame
-    KittyStreamEncoderExt::encode_frame_into(&mut encoder, 
-        &rgba, width, height, 10, 10, 10, 10, None, false, &mut output,
+    KittyStreamEncoderExt::encode_frame_into(
+        &mut encoder,
+        &rgba,
+        width,
+        height,
+        10,
+        10,
+        10,
+        10,
+        None,
+        false,
+        &mut output,
     );
 
     let damage = [DamageRect {
@@ -526,13 +693,24 @@ fn test_kitty_partial_placement_unlimited_stationary_streaming() {
     }];
 
     // Warmup 1 frame to establish stationary bbox
-    let _ = KittyStreamEncoderExt::encode_frame_into(&mut encoder, 
-        &rgba, width, height, 10, 10, 10, 10, Some(&damage), false, &mut output,
+    let _ = KittyStreamEncoderExt::encode_frame_into(
+        &mut encoder,
+        &rgba,
+        width,
+        height,
+        10,
+        10,
+        10,
+        10,
+        Some(&damage),
+        false,
+        &mut output,
     );
 
     // Run 100 partial frames: stationary video streaming continues indefinitely without 60-frame consolidation drop
     for frame in 1..=100 {
-        let is_partial = KittyStreamEncoderExt::encode_frame_into(&mut encoder, 
+        let is_partial = KittyStreamEncoderExt::encode_frame_into(
+            &mut encoder,
             &rgba,
             width,
             height,
@@ -544,8 +722,15 @@ fn test_kitty_partial_placement_unlimited_stationary_streaming() {
             false,
             &mut output,
         );
-        assert!(is_partial, "Frame {} should maintain partial streaming", frame);
-        assert!(output.starts_with("\x1b[1;1H"), "Should be partial placement");
+        assert!(
+            is_partial,
+            "Frame {} should maintain partial streaming",
+            frame
+        );
+        assert!(
+            output.starts_with("\x1b[1;1H"),
+            "Should be partial placement"
+        );
         assert!(!output.contains("\x1b_Ga=d"));
     }
 }
@@ -565,8 +750,18 @@ fn test_kitty_default_mode_and_opt_out() {
     assert!(encoder.enable_partial());
 
     // Initial frame
-    KittyStreamEncoderExt::encode_frame_into(&mut encoder, 
-        &rgba, width, height, 10, 10, 10, 10, None, false, &mut output,
+    KittyStreamEncoderExt::encode_frame_into(
+        &mut encoder,
+        &rgba,
+        width,
+        height,
+        10,
+        10,
+        10,
+        10,
+        None,
+        false,
+        &mut output,
     );
 
     let damage = [DamageRect {
@@ -577,19 +772,45 @@ fn test_kitty_default_mode_and_opt_out() {
     }];
 
     // By default, small damage emits partial placement
-    let is_partial = KittyStreamEncoderExt::encode_frame_into(&mut encoder, 
-        &rgba, width, height, 10, 10, 10, 10, Some(&damage), false, &mut output,
+    let is_partial = KittyStreamEncoderExt::encode_frame_into(
+        &mut encoder,
+        &rgba,
+        width,
+        height,
+        10,
+        10,
+        10,
+        10,
+        Some(&damage),
+        false,
+        &mut output,
     );
-    assert!(is_partial, "Default mode should emit partial placement for small damage");
+    assert!(
+        is_partial,
+        "Default mode should emit partial placement for small damage"
+    );
     assert!(output.contains("i=2"));
 
     // When opt-out via set_enable_partial(false), must emit full frame i=1, p=1
     encoder.set_enable_partial(false);
     assert!(!encoder.enable_partial());
-    let is_partial_opt_out = KittyStreamEncoderExt::encode_frame_into(&mut encoder, 
-        &rgba, width, height, 10, 10, 10, 10, Some(&damage), false, &mut output,
+    let is_partial_opt_out = KittyStreamEncoderExt::encode_frame_into(
+        &mut encoder,
+        &rgba,
+        width,
+        height,
+        10,
+        10,
+        10,
+        10,
+        Some(&damage),
+        false,
+        &mut output,
     );
-    assert!(!is_partial_opt_out, "Opted-out mode must always emit full frame");
+    assert!(
+        !is_partial_opt_out,
+        "Opted-out mode must always emit full frame"
+    );
     assert!(output.contains("\x1b[H\x1b_Ga=T,q=2,i=1,p=1,C=1"));
 }
 
@@ -607,13 +828,30 @@ fn test_kitty_uncompressible_and_varying_sizes() {
         (rng >> 33) as u8
     };
 
-    for &(w, h) in &[(1, 1), (10, 10), (13, 17), (100, 100), (320, 240), (800, 600)] {
+    for &(w, h) in &[
+        (1, 1),
+        (10, 10),
+        (13, 17),
+        (100, 100),
+        (320, 240),
+        (800, 600),
+    ] {
         let mut rgba = vec![0u8; (w * h * 4) as usize];
         for b in &mut rgba {
             *b = next_u8();
         }
-        KittyStreamEncoderExt::encode_frame_into(&mut encoder, 
-            &rgba, w, h, 80, 24, 10, 20, None, false, &mut output,
+        KittyStreamEncoderExt::encode_frame_into(
+            &mut encoder,
+            &rgba,
+            w,
+            h,
+            80,
+            24,
+            10,
+            20,
+            None,
+            false,
+            &mut output,
         );
         assert!(!output.is_empty());
 
@@ -623,8 +861,18 @@ fn test_kitty_uncompressible_and_varying_sizes() {
             width: (w / 3).max(1),
             height: (h / 3).max(1),
         }];
-        KittyStreamEncoderExt::encode_frame_into(&mut encoder, 
-            &rgba, w, h, 80, 24, 10, 20, Some(&damage), false, &mut output,
+        KittyStreamEncoderExt::encode_frame_into(
+            &mut encoder,
+            &rgba,
+            w,
+            h,
+            80,
+            24,
+            10,
+            20,
+            Some(&damage),
+            false,
+            &mut output,
         );
         assert!(!output.is_empty());
     }
@@ -646,7 +894,7 @@ fn test_kitty_gui_pattern_compression_efficiency() {
             rgba[idx + 1] = 0x2c;
             rgba[idx + 2] = 0x34;
             rgba[idx + 3] = 0xff;
-            if x >= 100 && x <= 700 && y >= 100 && y <= 500 {
+            if (100..=700).contains(&x) && (100..=500).contains(&y) {
                 rgba[idx] = 0x1e;
                 rgba[idx + 1] = 0x1e;
                 rgba[idx + 2] = 0x1e;
@@ -654,11 +902,25 @@ fn test_kitty_gui_pattern_compression_efficiency() {
         }
     }
 
-    KittyStreamEncoderExt::encode_frame_into(&mut encoder, 
-        &rgba, w, h, 80, 24, 10, 20, None, false, &mut output,
+    KittyStreamEncoderExt::encode_frame_into(
+        &mut encoder,
+        &rgba,
+        w,
+        h,
+        80,
+        24,
+        10,
+        20,
+        None,
+        false,
+        &mut output,
     );
     // 800x600 uncompressed is 1.92MB. Level 2 dynamic Huffman compression should compress this to under 25KB.
-    assert!(output.len() < 25_000, "Encoded output length {} exceeded 25,000 bytes", output.len());
+    assert!(
+        output.len() < 25_000,
+        "Encoded output length {} exceeded 25,000 bytes",
+        output.len()
+    );
     assert!(output.contains("s=800,v=600,c=80,r=24"));
 }
 
@@ -694,7 +956,9 @@ fn test_quantization_compression_comparison() {
     // Unmasked compression
     let mut comp1 = Compress::new(Compression::new(2), true);
     let mut out1 = vec![0u8; raw.len()];
-    comp1.compress(&raw, &mut out1, FlushCompress::Finish).unwrap();
+    comp1
+        .compress(&raw, &mut out1, FlushCompress::Finish)
+        .unwrap();
     let size_raw = comp1.total_out() as usize;
 
     // Masked RGB565: R & 0xF8, G & 0xFC, B & 0xF8, A & 0xFF
@@ -706,7 +970,9 @@ fn test_quantization_compression_comparison() {
     }
     let mut comp2 = Compress::new(Compression::new(2), true);
     let mut out2 = vec![0u8; raw.len()];
-    comp2.compress(&masked_565, &mut out2, FlushCompress::Finish).unwrap();
+    comp2
+        .compress(&masked_565, &mut out2, FlushCompress::Finish)
+        .unwrap();
     let size_565 = comp2.total_out() as usize;
 
     // Masked RGB555: R & 0xF8, G & 0xF8, B & 0xF8, A & 0xFF
@@ -718,7 +984,9 @@ fn test_quantization_compression_comparison() {
     }
     let mut comp3 = Compress::new(Compression::new(2), true);
     let mut out3 = vec![0u8; raw.len()];
-    comp3.compress(&masked_555, &mut out3, FlushCompress::Finish).unwrap();
+    comp3
+        .compress(&masked_555, &mut out3, FlushCompress::Finish)
+        .unwrap();
     let size_555 = comp3.total_out() as usize;
 
     eprintln!(
@@ -743,8 +1011,18 @@ fn test_kitty_resize_forces_fullscreen_rebase() {
     let w1 = 100u32;
     let h1 = 100u32;
     let rgba1 = vec![50u8; (w1 * h1 * 4) as usize];
-    KittyStreamEncoderExt::encode_frame_into(&mut encoder, 
-        &rgba1, w1, h1, 10, 10, 10, 10, None, false, &mut output,
+    KittyStreamEncoderExt::encode_frame_into(
+        &mut encoder,
+        &rgba1,
+        w1,
+        h1,
+        10,
+        10,
+        10,
+        10,
+        None,
+        false,
+        &mut output,
     );
 
     // Small damage at 100x100 -> emits partial
@@ -754,8 +1032,18 @@ fn test_kitty_resize_forces_fullscreen_rebase() {
         width: 10,
         height: 10,
     }];
-    let is_p = KittyStreamEncoderExt::encode_frame_into(&mut encoder, 
-        &rgba1, w1, h1, 10, 10, 10, 10, Some(&dmg), false, &mut output,
+    let is_p = KittyStreamEncoderExt::encode_frame_into(
+        &mut encoder,
+        &rgba1,
+        w1,
+        h1,
+        10,
+        10,
+        10,
+        10,
+        Some(&dmg),
+        false,
+        &mut output,
     );
     assert!(is_p, "Small damage on same resolution should emit partial");
 
@@ -763,8 +1051,18 @@ fn test_kitty_resize_forces_fullscreen_rebase() {
     let w2 = 200u32;
     let h2 = 150u32;
     let rgba2 = vec![80u8; (w2 * h2 * 4) as usize];
-    let is_p_resized = KittyStreamEncoderExt::encode_frame_into(&mut encoder, 
-        &rgba2, w2, h2, 20, 15, 10, 10, Some(&dmg), false, &mut output,
+    let is_p_resized = KittyStreamEncoderExt::encode_frame_into(
+        &mut encoder,
+        &rgba2,
+        w2,
+        h2,
+        20,
+        15,
+        10,
+        10,
+        Some(&dmg),
+        false,
+        &mut output,
     );
     assert!(
         !is_p_resized,
@@ -794,8 +1092,18 @@ fn test_kitty_jpeg_f101_fullscreen_and_partial_placement() {
     let mut output = String::new();
 
     // 1. Initial fullscreen frame must use f=101 without o=z
-    KittyStreamEncoderExt::encode_frame_into(&mut encoder, 
-        &rgba, w, h, 16, 10, 10, 10, None, false, &mut output,
+    KittyStreamEncoderExt::encode_frame_into(
+        &mut encoder,
+        &rgba,
+        w,
+        h,
+        16,
+        10,
+        10,
+        10,
+        None,
+        false,
+        &mut output,
     );
     assert!(output.contains("f=101"), "Fullscreen header must use f=101");
     assert!(!output.contains("o=z"), "JPEG mode must not specify o=z");
@@ -818,8 +1126,18 @@ fn test_kitty_jpeg_f101_fullscreen_and_partial_placement() {
         width: 20,
         height: 10,
     }];
-    let is_p = KittyStreamEncoderExt::encode_frame_into(&mut encoder, 
-        &rgba, w, h, 16, 10, 10, 10, Some(&dmg), false, &mut output,
+    let is_p = KittyStreamEncoderExt::encode_frame_into(
+        &mut encoder,
+        &rgba,
+        w,
+        h,
+        16,
+        10,
+        10,
+        10,
+        Some(&dmg),
+        false,
+        &mut output,
     );
     assert!(is_p, "Partial frame should emit subimage");
     assert!(output.contains("f=101"), "Subimage must use f=101");
@@ -827,8 +1145,18 @@ fn test_kitty_jpeg_f101_fullscreen_and_partial_placement() {
     assert!(output.contains("i=2,p=1"));
 
     // 3. Fallback / clear_placements must preserve f=32 transparent dummy pixel
-    KittyStreamEncoderExt::encode_frame_into(&mut encoder, 
-        &rgba, w, h, 16, 10, 10, 10, None, false, &mut output,
+    KittyStreamEncoderExt::encode_frame_into(
+        &mut encoder,
+        &rgba,
+        w,
+        h,
+        16,
+        10,
+        10,
+        10,
+        None,
+        false,
+        &mut output,
     );
     assert!(
         output.contains("f=32,s=1,v=1,c=1,r=1;AAAAAA==\x1b\\"),
@@ -851,15 +1179,35 @@ fn test_kitty_jpeg_quality_configuration() {
     let rgba = vec![140u8; (w * h * 4) as usize];
     let mut out_high = String::new();
     encoder.set_use_jpeg(true);
-    KittyStreamEncoderExt::encode_frame_into(&mut encoder, 
-        &rgba, w, h, 8, 6, 10, 10, None, false, &mut out_high,
+    KittyStreamEncoderExt::encode_frame_into(
+        &mut encoder,
+        &rgba,
+        w,
+        h,
+        8,
+        6,
+        10,
+        10,
+        None,
+        false,
+        &mut out_high,
     );
 
     encoder.set_jpeg_quality(15);
     assert_eq!(encoder.jpeg_quality(), 15);
     let mut out_low = String::new();
-    KittyStreamEncoderExt::encode_frame_into(&mut encoder, 
-        &rgba, w, h, 8, 6, 10, 10, None, false, &mut out_low,
+    KittyStreamEncoderExt::encode_frame_into(
+        &mut encoder,
+        &rgba,
+        w,
+        h,
+        8,
+        6,
+        10,
+        10,
+        None,
+        false,
+        &mut out_low,
     );
 
     // Higher quality JPEG has less quantization and should be larger or equal
@@ -960,7 +1308,8 @@ fn test_kitty_pixel_level_zero_ghosting_simulation() {
                 }
 
                 let comp = BASE64.decode(&payload).expect("valid base64");
-                let decomp = miniz_oxide::inflate::decompress_to_vec_zlib(&comp).expect("valid zlib");
+                let decomp =
+                    miniz_oxide::inflate::decompress_to_vec_zlib(&comp).expect("valid zlib");
 
                 if is_base {
                     assert_eq!(decomp.len(), (self.width * self.height * 4) as usize);
@@ -978,7 +1327,8 @@ fn test_kitty_pixel_level_zero_ghosting_simulation() {
                     let px_x = (col - 1) * self.cell_w;
                     let px_y = (row - 1) * self.cell_h;
                     assert_eq!(decomp.len(), (sub_w * sub_h * 4) as usize);
-                    self.overlays.insert(image_id, (px_x, px_y, sub_w, sub_h, decomp));
+                    self.overlays
+                        .insert(image_id, (px_x, px_y, sub_w, sub_h, decomp));
                 }
             }
         }
@@ -1035,41 +1385,98 @@ fn test_kitty_pixel_level_zero_ghosting_simulation() {
         p[2] = 0;
         p[3] = 255;
     }
-    KittyStreamEncoderExt::encode_frame_into(&mut encoder, 
-        &frame, width, height, term_cols, term_rows, cell_w as u16, cell_h as u16, None, false, &mut output,
+    KittyStreamEncoderExt::encode_frame_into(
+        &mut encoder,
+        &frame,
+        width,
+        height,
+        term_cols,
+        term_rows,
+        cell_w as u16,
+        cell_h as u16,
+        None,
+        false,
+        &mut output,
     );
     sim.apply_kitty_seq(&output);
-    assert_eq!(sim.composite(), quantize_rgb565(&frame), "Frame 0 composite mismatch");
+    assert_eq!(
+        sim.composite(),
+        quantize_rgb565(&frame),
+        "Frame 0 composite mismatch"
+    );
 
     // Frame 1: Pupil at (20..30, 30..40) painted black (0, 0, 0, 255)
     for y in 30..40 {
         for x in 20..30 {
             let idx = ((y * width + x) * 4) as usize;
-            frame[idx] = 0; frame[idx + 1] = 0; frame[idx + 2] = 0; frame[idx + 3] = 255;
+            frame[idx] = 0;
+            frame[idx + 1] = 0;
+            frame[idx + 2] = 0;
+            frame[idx + 3] = 255;
         }
     }
-    let dmg1 = [DamageRect { x: 20, y: 30, width: 10, height: 10 }];
-    let is_p1 = KittyStreamEncoderExt::encode_frame_into(&mut encoder, 
-        &frame, width, height, term_cols, term_rows, cell_w as u16, cell_h as u16, Some(&dmg1), false, &mut output,
+    let dmg1 = [DamageRect {
+        x: 20,
+        y: 30,
+        width: 10,
+        height: 10,
+    }];
+    let is_p1 = KittyStreamEncoderExt::encode_frame_into(
+        &mut encoder,
+        &frame,
+        width,
+        height,
+        term_cols,
+        term_rows,
+        cell_w as u16,
+        cell_h as u16,
+        Some(&dmg1),
+        false,
+        &mut output,
     );
     assert!(is_p1, "Frame 1 must be partial");
     sim.apply_kitty_seq(&output);
-    assert_eq!(sim.composite(), quantize_rgb565(&frame), "Frame 1 zero-ghosting verification");
+    assert_eq!(
+        sim.composite(),
+        quantize_rgb565(&frame),
+        "Frame 1 zero-ghosting verification"
+    );
 
     // Frame 2: Pupil moves to (25..35, 30..40). Pos A (20..25) restored to green.
     for y in 30..40 {
         for x in 20..25 {
             let idx = ((y * width + x) * 4) as usize;
-            frame[idx] = 0; frame[idx + 1] = 180; frame[idx + 2] = 0; frame[idx + 3] = 255;
+            frame[idx] = 0;
+            frame[idx + 1] = 180;
+            frame[idx + 2] = 0;
+            frame[idx + 3] = 255;
         }
         for x in 25..35 {
             let idx = ((y * width + x) * 4) as usize;
-            frame[idx] = 0; frame[idx + 1] = 0; frame[idx + 2] = 0; frame[idx + 3] = 255;
+            frame[idx] = 0;
+            frame[idx + 1] = 0;
+            frame[idx + 2] = 0;
+            frame[idx + 3] = 255;
         }
     }
-    let dmg2 = [DamageRect { x: 20, y: 30, width: 15, height: 10 }];
-    let is_p2 = KittyStreamEncoderExt::encode_frame_into(&mut encoder, 
-        &frame, width, height, term_cols, term_rows, cell_w as u16, cell_h as u16, Some(&dmg2), false, &mut output,
+    let dmg2 = [DamageRect {
+        x: 20,
+        y: 30,
+        width: 15,
+        height: 10,
+    }];
+    let is_p2 = KittyStreamEncoderExt::encode_frame_into(
+        &mut encoder,
+        &frame,
+        width,
+        height,
+        term_cols,
+        term_rows,
+        cell_w as u16,
+        cell_h as u16,
+        Some(&dmg2),
+        false,
+        &mut output,
     );
     assert!(is_p2, "Frame 2 must be partial");
     sim.apply_kitty_seq(&output);
@@ -1083,18 +1490,39 @@ fn test_kitty_pixel_level_zero_ghosting_simulation() {
     for y in 30..40 {
         for x in 25..35 {
             let idx = ((y * width + x) * 4) as usize;
-            frame[idx] = 0; frame[idx + 1] = 180; frame[idx + 2] = 0; frame[idx + 3] = 255;
+            frame[idx] = 0;
+            frame[idx + 1] = 180;
+            frame[idx + 2] = 0;
+            frame[idx + 3] = 255;
         }
     }
     for y in 32..42 {
         for x in 28..38 {
             let idx = ((y * width + x) * 4) as usize;
-            frame[idx] = 0; frame[idx + 1] = 0; frame[idx + 2] = 0; frame[idx + 3] = 255;
+            frame[idx] = 0;
+            frame[idx + 1] = 0;
+            frame[idx + 2] = 0;
+            frame[idx + 3] = 255;
         }
     }
-    let dmg3 = [DamageRect { x: 25, y: 30, width: 13, height: 12 }];
-    let is_p3 = KittyStreamEncoderExt::encode_frame_into(&mut encoder, 
-        &frame, width, height, term_cols, term_rows, cell_w as u16, cell_h as u16, Some(&dmg3), false, &mut output,
+    let dmg3 = [DamageRect {
+        x: 25,
+        y: 30,
+        width: 13,
+        height: 12,
+    }];
+    let is_p3 = KittyStreamEncoderExt::encode_frame_into(
+        &mut encoder,
+        &frame,
+        width,
+        height,
+        term_cols,
+        term_rows,
+        cell_w as u16,
+        cell_h as u16,
+        Some(&dmg3),
+        false,
+        &mut output,
     );
     assert!(is_p3, "Frame 3 must be partial");
     sim.apply_kitty_seq(&output);
@@ -1108,12 +1536,30 @@ fn test_kitty_pixel_level_zero_ghosting_simulation() {
     for y in 80..85 {
         for x in 140..145 {
             let idx = ((y * width + x) * 4) as usize;
-            frame[idx] = 255; frame[idx + 1] = 255; frame[idx + 2] = 255; frame[idx + 3] = 255;
+            frame[idx] = 255;
+            frame[idx + 1] = 255;
+            frame[idx + 2] = 255;
+            frame[idx + 3] = 255;
         }
     }
-    let dmg4 = [DamageRect { x: 140, y: 80, width: 5, height: 5 }];
-    let is_p4 = KittyStreamEncoderExt::encode_frame_into(&mut encoder,
-        &frame, width, height, term_cols, term_rows, cell_w as u16, cell_h as u16, Some(&dmg4), false, &mut output,
+    let dmg4 = [DamageRect {
+        x: 140,
+        y: 80,
+        width: 5,
+        height: 5,
+    }];
+    let is_p4 = KittyStreamEncoderExt::encode_frame_into(
+        &mut encoder,
+        &frame,
+        width,
+        height,
+        term_cols,
+        term_rows,
+        cell_w as u16,
+        cell_h as u16,
+        Some(&dmg4),
+        false,
+        &mut output,
     );
     assert!(is_p4, "Frame 4 must be partial");
     sim.apply_kitty_seq(&output);
@@ -1124,17 +1570,34 @@ fn test_kitty_pixel_level_zero_ghosting_simulation() {
     );
 
     // Frame 5: Damage over most of the screen triggers adaptive rebase.
-    let dmg5 = [DamageRect { x: 0, y: 0, width: 150, height: 90 }];
-    let is_p5 = KittyStreamEncoderExt::encode_frame_into(&mut encoder,
-        &frame, width, height, term_cols, term_rows, cell_w as u16, cell_h as u16, Some(&dmg5), false, &mut output,
+    let dmg5 = [DamageRect {
+        x: 0,
+        y: 0,
+        width: 150,
+        height: 90,
+    }];
+    let is_p5 = KittyStreamEncoderExt::encode_frame_into(
+        &mut encoder,
+        &frame,
+        width,
+        height,
+        term_cols,
+        term_rows,
+        cell_w as u16,
+        cell_h as u16,
+        Some(&dmg5),
+        false,
+        &mut output,
     );
     assert!(!is_p5, "Frame 5 must trigger adaptive rebase to full frame");
     sim.apply_kitty_seq(&output);
-    assert!(sim.overlays.is_empty(), "Rebase must neutralize every overlay");
+    assert!(
+        sim.overlays.is_empty(),
+        "Rebase must neutralize every overlay"
+    );
     assert_eq!(
         sim.composite(),
         quantize_rgb565(&frame),
         "Frame 5 zero-ghosting: adaptive rebase must cleanly display full frame"
     );
 }
-

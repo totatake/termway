@@ -173,7 +173,11 @@ impl WindowManager {
 
     /// Returns the ID of the topmost window that is not minimized.
     pub fn top_visible_id(&self) -> Option<usize> {
-        self.windows.iter().rev().find(|w| !w.is_minimized).map(|w| w.id)
+        self.windows
+            .iter()
+            .rev()
+            .find(|w| !w.is_minimized)
+            .map(|w| w.id)
     }
 
     /// Sets the minimized flag and notifies the client of its activation state.
@@ -228,7 +232,11 @@ impl WindowManager {
             if m_win.is_maximized {
                 m_win.update_maximized_size(width, height);
             } else {
-                let top_margin = if m_win.has_ssd { TITLEBAR_HEIGHT + BORDER_WIDTH * 2 } else { 0 };
+                let top_margin = if m_win.has_ssd {
+                    TITLEBAR_HEIGHT + BORDER_WIDTH * 2
+                } else {
+                    0
+                };
                 let side_margin = if m_win.has_ssd { BORDER_WIDTH * 2 } else { 0 };
                 let max_w = (width as i32 - side_margin).max(160);
                 let max_h = (height as i32 - top_margin).max(100);

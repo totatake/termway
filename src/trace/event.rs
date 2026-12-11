@@ -170,8 +170,7 @@ impl EventId {
             | EventId::SendFrames
             | EventId::DamageScan => "compositor",
 
-            EventId::EnqueueSubmit
-            | EventId::FrameComplete => "frame",
+            EventId::EnqueueSubmit | EventId::FrameComplete => "frame",
 
             EventId::BackendEncode
             | EventId::FrameAssemble
@@ -197,9 +196,7 @@ impl EventId {
             | EventId::X11MapRequest
             | EventId::X11ConfigureNotify => "wm",
 
-            EventId::Sigwinch
-            | EventId::ResizeApplied
-            | EventId::Screenshot => "system",
+            EventId::Sigwinch | EventId::ResizeApplied | EventId::Screenshot => "system",
 
             EventId::CounterRenderLatency
             | EventId::CounterEncodeLatency

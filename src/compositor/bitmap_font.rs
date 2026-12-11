@@ -15,7 +15,12 @@ pub struct BitmapCanvas<'a> {
 
 impl<'a> BitmapCanvas<'a> {
     pub fn new(data: &'a mut [u8], stride: usize, width: i32, height: i32) -> Self {
-        Self { data, stride, width, height }
+        Self {
+            data,
+            stride,
+            width,
+            height,
+        }
     }
 
     pub fn render_char(&mut self, x: i32, y: i32, c: char, color: [u8; 4]) {
@@ -113,14 +118,30 @@ impl<'a> BitmapCanvas<'a> {
         }
     }
 
-    pub fn render_text(&mut self, start_x: i32, start_y: i32, text: &str, color: [u8; 4], max_chars: usize) {
+    pub fn render_text(
+        &mut self,
+        start_x: i32,
+        start_y: i32,
+        text: &str,
+        color: [u8; 4],
+        max_chars: usize,
+    ) {
         self.render_text_scaled(start_x, start_y, text, color, max_chars, 1);
     }
 
-    pub fn render_text_scaled(&mut self, start_x: i32, start_y: i32, text: &str, color: [u8; 4], max_chars: usize, scale: i32) {
+    pub fn render_text_scaled(
+        &mut self,
+        start_x: i32,
+        start_y: i32,
+        text: &str,
+        color: [u8; 4],
+        max_chars: usize,
+        scale: i32,
+    ) {
         self.render_text_scaled_spaced(start_x, start_y, text, color, max_chars, scale, 0);
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn render_text_scaled_spaced(
         &mut self,
         start_x: i32,
@@ -143,6 +164,7 @@ impl<'a> BitmapCanvas<'a> {
     }
 
     /// Renders scaled text with a smooth 2D gradient from top-left (`color_tl`) to bottom-right (`color_br`).
+    #[allow(clippy::too_many_arguments)]
     pub fn render_text_gradient_scaled(
         &mut self,
         start_x: i32,
@@ -185,9 +207,18 @@ impl<'a> BitmapCanvas<'a> {
                                         let tx = (local_x * 256 / total_w).clamp(0, 256);
                                         let ty = (local_y * 256 / total_h).clamp(0, 256);
                                         let t = (tx * 166 + ty * 90) / 256;
-                                        let r = ((color_tl[0] as i32 * (256 - t) + color_br[0] as i32 * t) / 256) as u8;
-                                        let g = ((color_tl[1] as i32 * (256 - t) + color_br[1] as i32 * t) / 256) as u8;
-                                        let b = ((color_tl[2] as i32 * (256 - t) + color_br[2] as i32 * t) / 256) as u8;
+                                        let r = ((color_tl[0] as i32 * (256 - t)
+                                            + color_br[0] as i32 * t)
+                                            / 256)
+                                            as u8;
+                                        let g = ((color_tl[1] as i32 * (256 - t)
+                                            + color_br[1] as i32 * t)
+                                            / 256)
+                                            as u8;
+                                        let b = ((color_tl[2] as i32 * (256 - t)
+                                            + color_br[2] as i32 * t)
+                                            / 256)
+                                            as u8;
                                         let off = row_offset + px as usize * 4;
                                         self.data[off..off + 4].copy_from_slice(&[r, g, b, 255]);
                                     }
@@ -201,6 +232,3 @@ impl<'a> BitmapCanvas<'a> {
         }
     }
 }
-
-
-

@@ -38,7 +38,11 @@ impl SixelEncoder {
         {
             if std::is_x86_feature_detected!("avx2") {
                 unsafe {
-                    Self::quantize_rgb332_avx2(rgba, &mut quantized[..total_pixels], &mut used_colors);
+                    Self::quantize_rgb332_avx2(
+                        rgba,
+                        &mut quantized[..total_pixels],
+                        &mut used_colors,
+                    );
                 }
             } else {
                 for (i, pixel) in rgba.chunks_exact(4).take(total_pixels).enumerate() {
@@ -178,8 +182,12 @@ impl SixelEncoder {
                     band_min_x[c] = x;
                     band_max_x[c] = x;
                 } else {
-                    if x < band_min_x[c] { band_min_x[c] = x; }
-                    if x > band_max_x[c] { band_max_x[c] = x; }
+                    if x < band_min_x[c] {
+                        band_min_x[c] = x;
+                    }
+                    if x > band_max_x[c] {
+                        band_max_x[c] = x;
+                    }
                 }
             }
         }
@@ -274,11 +282,31 @@ impl SixelEncoder {
             }
         } else {
             let r0 = &quantized[start_y * w..(start_y + 1) * w];
-            let r1 = if start_y + 1 < h { &quantized[(start_y + 1) * w..(start_y + 2) * w] } else { &[] };
-            let r2 = if start_y + 2 < h { &quantized[(start_y + 2) * w..(start_y + 3) * w] } else { &[] };
-            let r3 = if start_y + 3 < h { &quantized[(start_y + 3) * w..(start_y + 4) * w] } else { &[] };
-            let r4 = if start_y + 4 < h { &quantized[(start_y + 4) * w..(start_y + 5) * w] } else { &[] };
-            let r5 = if start_y + 5 < h { &quantized[(start_y + 5) * w..(start_y + 6) * w] } else { &[] };
+            let r1 = if start_y + 1 < h {
+                &quantized[(start_y + 1) * w..(start_y + 2) * w]
+            } else {
+                &[]
+            };
+            let r2 = if start_y + 2 < h {
+                &quantized[(start_y + 2) * w..(start_y + 3) * w]
+            } else {
+                &[]
+            };
+            let r3 = if start_y + 3 < h {
+                &quantized[(start_y + 3) * w..(start_y + 4) * w]
+            } else {
+                &[]
+            };
+            let r4 = if start_y + 4 < h {
+                &quantized[(start_y + 4) * w..(start_y + 5) * w]
+            } else {
+                &[]
+            };
+            let r5 = if start_y + 5 < h {
+                &quantized[(start_y + 5) * w..(start_y + 6) * w]
+            } else {
+                &[]
+            };
 
             for &c_u8 in band_colors.iter() {
                 let c = c_u8 as usize;
@@ -297,12 +325,24 @@ impl SixelEncoder {
 
                 for x in start_col..end_col {
                     let mut mask = 0u8;
-                    if r0[x] == c_u8 { mask |= 1; }
-                    if !r1.is_empty() && r1[x] == c_u8 { mask |= 2; }
-                    if !r2.is_empty() && r2[x] == c_u8 { mask |= 4; }
-                    if !r3.is_empty() && r3[x] == c_u8 { mask |= 8; }
-                    if !r4.is_empty() && r4[x] == c_u8 { mask |= 16; }
-                    if !r5.is_empty() && r5[x] == c_u8 { mask |= 32; }
+                    if r0[x] == c_u8 {
+                        mask |= 1;
+                    }
+                    if !r1.is_empty() && r1[x] == c_u8 {
+                        mask |= 2;
+                    }
+                    if !r2.is_empty() && r2[x] == c_u8 {
+                        mask |= 4;
+                    }
+                    if !r3.is_empty() && r3[x] == c_u8 {
+                        mask |= 8;
+                    }
+                    if !r4.is_empty() && r4[x] == c_u8 {
+                        mask |= 16;
+                    }
+                    if !r5.is_empty() && r5[x] == c_u8 {
+                        mask |= 32;
+                    }
 
                     let ch = mask + 63;
                     if ch == run_char {
@@ -399,8 +439,8 @@ impl SixelEncoder {
         let mask_e0 = _mm256_set1_epi32(0x0000_00E0);
         let gray_thresh = _mm256_set1_epi32(13);
         let shuf = _mm256_setr_epi8(
-            0, 4, 8, 12, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
-            0, 4, 8, 12, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+            0, 4, 8, 12, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, 0, 4, 8, 12, -1, -1, -1,
+            -1, -1, -1, -1, -1, -1, -1, -1, -1,
         );
 
         let mut i = 0usize;
@@ -413,7 +453,8 @@ impl SixelEncoder {
             let r_top = _mm256_and_si256(r8, mask_e0);
             let g_top = _mm256_and_si256(g8, mask_e0);
             let b_top = _mm256_srli_epi32(b8, 6);
-            let color_idx32 = _mm256_or_si256(_mm256_or_si256(r_top, _mm256_srli_epi32(g_top, 3)), b_top);
+            let color_idx32 =
+                _mm256_or_si256(_mm256_or_si256(r_top, _mm256_srli_epi32(g_top, 3)), b_top);
 
             let max_c = _mm256_max_epi32(r8, _mm256_max_epi32(g8, b8));
             let min_c = _mm256_min_epi32(r8, _mm256_min_epi32(g8, b8));
@@ -457,10 +498,7 @@ impl SixelEncoder {
     /// Caller must ensure AVX2 is supported by the host CPU and enabled.
     #[cfg(target_arch = "x86_64")]
     #[target_feature(enable = "avx2")]
-    pub unsafe fn quantize_rgb332_avx2_slice(
-        rgba: &[u8],
-        quantized: &mut [u8],
-    ) {
+    pub unsafe fn quantize_rgb332_avx2_slice(rgba: &[u8], quantized: &mut [u8]) {
         use std::arch::x86_64::*;
 
         let total_pixels = quantized.len().min(rgba.len() / 4);
@@ -471,8 +509,8 @@ impl SixelEncoder {
         let mask_e0 = _mm256_set1_epi32(0x0000_00E0);
         let gray_thresh = _mm256_set1_epi32(13);
         let shuf = _mm256_setr_epi8(
-            0, 4, 8, 12, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
-            0, 4, 8, 12, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+            0, 4, 8, 12, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, 0, 4, 8, 12, -1, -1, -1,
+            -1, -1, -1, -1, -1, -1, -1, -1, -1,
         );
 
         let mut i = 0usize;
@@ -485,7 +523,8 @@ impl SixelEncoder {
             let r_top = _mm256_and_si256(r8, mask_e0);
             let g_top = _mm256_and_si256(g8, mask_e0);
             let b_top = _mm256_srli_epi32(b8, 6);
-            let color_idx32 = _mm256_or_si256(_mm256_or_si256(r_top, _mm256_srli_epi32(g_top, 3)), b_top);
+            let color_idx32 =
+                _mm256_or_si256(_mm256_or_si256(r_top, _mm256_srli_epi32(g_top, 3)), b_top);
 
             let max_c = _mm256_max_epi32(r8, _mm256_max_epi32(g8, b8));
             let min_c = _mm256_min_epi32(r8, _mm256_min_epi32(g8, b8));
@@ -718,10 +757,7 @@ impl SixelEncoder {
             let diff = vsubq_u8(max_c, min_c);
             let is_gray = vcltq_u8(diff, gray_thresh);
 
-            let gray_idx = vorrq_u8(
-                vorrq_u8(g_top, vshrq_n_u8(g_top, 3)),
-                vshrq_n_u8(g_top, 6),
-            );
+            let gray_idx = vorrq_u8(vorrq_u8(g_top, vshrq_n_u8(g_top, 3)), vshrq_n_u8(g_top, 6));
             let final_idx = vbslq_u8(is_gray, gray_idx, color_idx);
             vst1q_u8(dst_ptr.add(i), final_idx);
             vst1q_u8(tmp.as_mut_ptr(), final_idx);
@@ -742,10 +778,7 @@ impl SixelEncoder {
     }
 
     #[cfg(target_arch = "aarch64")]
-    pub unsafe fn quantize_rgb332_neon_slice(
-        rgba: &[u8],
-        quantized: &mut [u8],
-    ) {
+    pub unsafe fn quantize_rgb332_neon_slice(rgba: &[u8], quantized: &mut [u8]) {
         use std::arch::aarch64::*;
 
         let total_pixels = quantized.len().min(rgba.len() / 4);
@@ -772,10 +805,7 @@ impl SixelEncoder {
             let diff = vsubq_u8(max_c, min_c);
             let is_gray = vcltq_u8(diff, gray_thresh);
 
-            let gray_idx = vorrq_u8(
-                vorrq_u8(g_top, vshrq_n_u8(g_top, 3)),
-                vshrq_n_u8(g_top, 6),
-            );
+            let gray_idx = vorrq_u8(vorrq_u8(g_top, vshrq_n_u8(g_top, 3)), vshrq_n_u8(g_top, 6));
             let final_idx = vbslq_u8(is_gray, gray_idx, color_idx);
             vst1q_u8(dst_ptr.add(i), final_idx);
 
@@ -946,9 +976,9 @@ impl SixelStreamEncoder {
         } else if let Some(rects) = damage {
             for rect in rects {
                 let start_band = (rect.y / 6) as usize;
-                let end_band = (((rect.y + rect.height + 5) / 6) as usize).min(num_bands);
-                for b in start_band..end_band {
-                    band_dirty[b] = true;
+                let end_band = ((rect.y + rect.height).div_ceil(6) as usize).min(num_bands);
+                for dirty in band_dirty.iter_mut().take(end_band).skip(start_band) {
+                    *dirty = true;
                 }
             }
         }
@@ -970,13 +1000,13 @@ impl SixelStreamEncoder {
         let w = width as usize;
         let h = height as usize;
 
-        for b in 0..num_bands {
+        for (b, &is_dirty) in band_dirty.iter().enumerate().take(num_bands) {
             let band_y = (b * 6) as u32;
             let start_y = band_y as usize;
             let max_y = std::cmp::min(start_y + 6, h);
             let has_next_band = b + 1 < num_bands;
 
-            if band_dirty[b] || self.band_cache[b].is_empty() {
+            if is_dirty || self.band_cache[b].is_empty() {
                 // Quantize only this band's pixel slice!
                 let start_pixel = start_y * w;
                 let end_pixel = max_y * w;
@@ -990,7 +1020,8 @@ impl SixelStreamEncoder {
                     }
                 } else {
                     for (i, pixel) in rgba_slice.chunks_exact(4).enumerate() {
-                        quant_slice[i] = SixelEncoder::quantize_pixel_rgb332(pixel[0], pixel[1], pixel[2]);
+                        quant_slice[i] =
+                            SixelEncoder::quantize_pixel_rgb332(pixel[0], pixel[1], pixel[2]);
                     }
                 }
                 #[cfg(target_arch = "aarch64")]
@@ -999,7 +1030,8 @@ impl SixelStreamEncoder {
                 }
                 #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
                 for (i, pixel) in rgba_slice.chunks_exact(4).enumerate() {
-                    quant_slice[i] = SixelEncoder::quantize_pixel_rgb332(pixel[0], pixel[1], pixel[2]);
+                    quant_slice[i] =
+                        SixelEncoder::quantize_pixel_rgb332(pixel[0], pixel[1], pixel[2]);
                 }
 
                 // Encode band into cache
@@ -1024,5 +1056,3 @@ impl SixelStreamEncoder {
         out.extend_from_slice(b"\x1b\\");
     }
 }
-
-

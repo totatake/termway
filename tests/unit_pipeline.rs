@@ -56,14 +56,7 @@ fn test_pip_003_in_order_delivery_and_no_drop_after_encode() {
     let num_frames = 100;
 
     for id in 1..=num_frames {
-        let _ = backend.render_pixels_with_damage_and_id(
-            &dummy_pixels,
-            800,
-            480,
-            None,
-            None,
-            id,
-        );
+        let _ = backend.render_pixels_with_damage_and_id(&dummy_pixels, 800, 480, None, None, id);
         // Small interval to let pipeline process
         std::thread::sleep(std::time::Duration::from_micros(500));
     }
@@ -94,11 +87,16 @@ fn test_pip_003_in_order_delivery_and_no_drop_after_encode() {
         dropped + rendered,
         submitted,
         "dropped ({}) + rendered ({}) must equal submitted ({})",
-        dropped, rendered, submitted
+        dropped,
+        rendered,
+        submitted
     );
 
     // Verify stream is non-empty
-    assert!(!captured.is_empty(), "Captured output stream must not be empty");
+    assert!(
+        !captured.is_empty(),
+        "Captured output stream must not be empty"
+    );
 }
 
 #[test]
@@ -106,13 +104,8 @@ fn test_pip_004_pipeline_parallel_concurrency() {
     let (pipe_write, reader_handle) = create_test_pipe_draining();
     let write_fd = pipe_write.as_raw_fd();
 
-    let mut backend = TerminalBackend::with_output_fd(
-        dummy_term_size(),
-        false,
-        false,
-        75,
-        write_fd,
-    );
+    let mut backend =
+        TerminalBackend::with_output_fd(dummy_term_size(), false, false, 75, write_fd);
 
     // Inject 10ms artificial delay into both Encode and Write threads
     backend.set_artificial_delays(10, 10);
@@ -122,14 +115,7 @@ fn test_pip_004_pipeline_parallel_concurrency() {
 
     let start = Instant::now();
     for id in 1..=num_frames {
-        let _ = backend.render_pixels_with_damage_and_id(
-            &dummy_pixels,
-            200,
-            100,
-            None,
-            None,
-            id,
-        );
+        let _ = backend.render_pixels_with_damage_and_id(&dummy_pixels, 200, 100, None, None, id);
         // Space inputs to avoid dropping
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
@@ -157,26 +143,14 @@ fn test_pip_005_shutdown_safety_and_bracket_balance() {
     let (pipe_write, reader_handle) = create_test_pipe_draining();
     let write_fd = pipe_write.as_raw_fd();
 
-    let mut backend = TerminalBackend::with_output_fd(
-        dummy_term_size(),
-        false,
-        false,
-        75,
-        write_fd,
-    );
+    let mut backend =
+        TerminalBackend::with_output_fd(dummy_term_size(), false, false, 75, write_fd);
 
     let dummy_pixels = vec![200u8; 400 * 300 * 4];
 
     // Submit a burst of frames
     for id in 1..=20 {
-        let _ = backend.render_pixels_with_damage_and_id(
-            &dummy_pixels,
-            400,
-            300,
-            None,
-            None,
-            id,
-        );
+        let _ = backend.render_pixels_with_damage_and_id(&dummy_pixels, 400, 300, None, None, id);
     }
 
     // Drop immediately while writes may be in-flight
@@ -213,24 +187,12 @@ fn test_serial_pipeline_fallback() {
     let (pipe_write, reader_handle) = create_test_pipe_draining();
     let write_fd = pipe_write.as_raw_fd();
 
-    let mut backend = TerminalBackend::with_output_fd(
-        dummy_term_size(),
-        false,
-        false,
-        75,
-        write_fd,
-    );
+    let mut backend =
+        TerminalBackend::with_output_fd(dummy_term_size(), false, false, 75, write_fd);
 
     let dummy_pixels = vec![100u8; 100 * 100 * 4];
     for id in 1..=5 {
-        let _ = backend.render_pixels_with_damage_and_id(
-            &dummy_pixels,
-            100,
-            100,
-            None,
-            None,
-            id,
-        );
+        let _ = backend.render_pixels_with_damage_and_id(&dummy_pixels, 100, 100, None, None, id);
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
 

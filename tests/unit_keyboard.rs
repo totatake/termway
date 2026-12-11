@@ -277,28 +277,52 @@ fn test_alt_super_modifiers_and_legacy_alt() {
     assert_eq!(len, 6);
     assert_eq!(
         ev.code,
-        KeyCode::ModKey { ev: 15, shift: false, ctrl: false, alt: true, logo: false }
+        KeyCode::ModKey {
+            ev: 15,
+            shift: false,
+            ctrl: false,
+            alt: true,
+            logo: false
+        }
     );
 
     let (ev, len) = KeyboardParser::parse(b"\x1b[13;9u").expect("parse Super+Enter");
     assert_eq!(len, 7);
     assert_eq!(
         ev.code,
-        KeyCode::ModKey { ev: 28, shift: false, ctrl: false, alt: false, logo: true }
+        KeyCode::ModKey {
+            ev: 28,
+            shift: false,
+            ctrl: false,
+            alt: false,
+            logo: true
+        }
     );
 
     let (ev, len) = KeyboardParser::parse(b"\x1b[57386;3u").expect("parse Alt+F11");
     assert_eq!(len, 10);
     assert_eq!(
         ev.code,
-        KeyCode::ModKey { ev: 87, shift: false, ctrl: false, alt: true, logo: false }
+        KeyCode::ModKey {
+            ev: 87,
+            shift: false,
+            ctrl: false,
+            alt: true,
+            logo: false
+        }
     );
 
     let (ev, len) = KeyboardParser::parse(b"\x1b[57387;9u").expect("parse Super+F12");
     assert_eq!(len, 10);
     assert_eq!(
         ev.code,
-        KeyCode::ModKey { ev: 88, shift: false, ctrl: false, alt: false, logo: true }
+        KeyCode::ModKey {
+            ev: 88,
+            shift: false,
+            ctrl: false,
+            alt: false,
+            logo: true
+        }
     );
 
     // CSI 1;<mods>[:<event_type>] navigation/function keys
@@ -307,7 +331,13 @@ fn test_alt_super_modifiers_and_legacy_alt() {
     assert!(ev.is_press);
     assert_eq!(
         ev.code,
-        KeyCode::ModKey { ev: 103, shift: false, ctrl: false, alt: false, logo: true }
+        KeyCode::ModKey {
+            ev: 103,
+            shift: false,
+            ctrl: false,
+            alt: false,
+            logo: true
+        }
     );
 
     let (ev, len) = KeyboardParser::parse(b"\x1b[1;3:3P").expect("parse Alt+F1 release");
@@ -315,7 +345,13 @@ fn test_alt_super_modifiers_and_legacy_alt() {
     assert!(!ev.is_press);
     assert_eq!(
         ev.code,
-        KeyCode::ModKey { ev: 59, shift: false, ctrl: false, alt: true, logo: false }
+        KeyCode::ModKey {
+            ev: 59,
+            shift: false,
+            ctrl: false,
+            alt: true,
+            logo: false
+        }
     );
 
     // CSI <num>;<mods> ~ with Alt/Super
@@ -323,7 +359,13 @@ fn test_alt_super_modifiers_and_legacy_alt() {
     assert_eq!(len, 7);
     assert_eq!(
         ev.code,
-        KeyCode::ModKey { ev: 63, shift: false, ctrl: false, alt: true, logo: false }
+        KeyCode::ModKey {
+            ev: 63,
+            shift: false,
+            ctrl: false,
+            alt: true,
+            logo: false
+        }
     );
 
     // Legacy ESC+char Alt sequences
@@ -331,21 +373,39 @@ fn test_alt_super_modifiers_and_legacy_alt() {
     assert_eq!(len, 2);
     assert_eq!(
         ev.code,
-        KeyCode::ModChar { ch: 'x', shift: false, ctrl: false, alt: true, logo: false }
+        KeyCode::ModChar {
+            ch: 'x',
+            shift: false,
+            ctrl: false,
+            alt: true,
+            logo: false
+        }
     );
 
     let (ev, len) = KeyboardParser::parse(b"\x1b\x03").expect("parse legacy Ctrl+Alt+c");
     assert_eq!(len, 2);
     assert_eq!(
         ev.code,
-        KeyCode::ModChar { ch: 'c', shift: false, ctrl: true, alt: true, logo: false }
+        KeyCode::ModChar {
+            ch: 'c',
+            shift: false,
+            ctrl: true,
+            alt: true,
+            logo: false
+        }
     );
 
     let (ev, len) = KeyboardParser::parse(b"\x1b\r").expect("parse legacy Alt+Enter");
     assert_eq!(len, 2);
     assert_eq!(
         ev.code,
-        KeyCode::ModKey { ev: 28, shift: false, ctrl: false, alt: true, logo: false }
+        KeyCode::ModKey {
+            ev: 28,
+            shift: false,
+            ctrl: false,
+            alt: true,
+            logo: false
+        }
     );
 
     // Terminal reply introducers must NOT be parsed as legacy Alt+char
@@ -356,8 +416,8 @@ fn test_alt_super_modifiers_and_legacy_alt() {
     }
 
     // Unterminated CSI >= 16 bytes must NOT fall through to legacy Alt+'['
-    let (ev, len) = KeyboardParser::parse(b"\x1b[1234567890123456").expect("consume unterminated CSI");
+    let (ev, len) =
+        KeyboardParser::parse(b"\x1b[1234567890123456").expect("consume unterminated CSI");
     assert_eq!(len, 2);
     assert_eq!(ev.code, KeyCode::Ignore);
 }
-

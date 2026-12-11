@@ -13,7 +13,7 @@ fn test_integration_framebuffer_to_kitty_pipeline() {
     for y in 0..16 {
         for x in 0..16 {
             let idx = (y * width + x) * 4;
-            fb.pixels[idx as usize] = 255;     // R
+            fb.pixels[idx as usize] = 255; // R
             fb.pixels[idx as usize + 3] = 255; // A
         }
     }
@@ -49,12 +49,7 @@ fn test_integration_mouse_to_target_coordinate_pipeline() {
     let sgr_str = "\x1b[<0;40;12M"; // Left click at col 40, row 12
 
     let (mouse_ev, _) = SgrMouseParser::parse(sgr_str).expect("parse sgr");
-    let (target_x, target_y) = term_size.map_cell_to_target(
-        mouse_ev.col,
-        mouse_ev.row,
-        1024,
-        768,
-    );
+    let (target_x, target_y) = term_size.map_cell_to_target(mouse_ev.col, mouse_ev.row, 1024, 768);
 
     // 1024x768 画面の中央付近にマッピングされること
     assert!(target_x > 450 && target_x < 550, "mapped x: {}", target_x);
@@ -104,8 +99,16 @@ fn test_wayland_compositor_mouse_coordinate_conversion() {
     let row = 30u16;
     let px = (col.saturating_sub(1)) as f64 * cell_w;
     let py = (row.saturating_sub(1)) as f64 * cell_h;
-    assert!(px > 1050.0 && px <= compositor_width as f64, "bottom-right px = {}", px);
-    assert!(py > 510.0 && py <= compositor_height as f64, "bottom-right py = {}", py);
+    assert!(
+        px > 1050.0 && px <= compositor_width as f64,
+        "bottom-right px = {}",
+        px
+    );
+    assert!(
+        py > 510.0 && py <= compositor_height as f64,
+        "bottom-right py = {}",
+        py
+    );
 }
 
 #[test]
@@ -115,7 +118,10 @@ fn test_sixel_auto_fallback_detection() {
 
     // --sixel フラグは明示的な有効化として機能する (上書き)
     let force_sixel = true;
-    assert!(force_sixel, "explicit --sixel flag should always enable Sixel");
+    assert!(
+        force_sixel,
+        "explicit --sixel flag should always enable Sixel"
+    );
 }
 
 static ENV_MUTEX: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -211,7 +217,6 @@ fn test_pixel_mouse_query_support() {
     assert!(!query_pixel_mouse_support());
 }
 
-
 #[test]
 fn test_termway_version_flag() {
     let binary = env!("CARGO_BIN_EXE_termway");
@@ -294,7 +299,11 @@ fn test_cli_argument_validation() {
         .expect("execute termway with typo flag");
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("unrecognized option '--typo-flag'"), "stderr: {}", stderr);
+    assert!(
+        stderr.contains("unrecognized option '--typo-flag'"),
+        "stderr: {}",
+        stderr
+    );
 
     // 2. Invalid width (non-numeric or < 320)
     let output = std::process::Command::new(binary)
@@ -303,7 +312,11 @@ fn test_cli_argument_validation() {
         .expect("execute termway with invalid width");
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("--width must be an integer >= 320"), "stderr: {}", stderr);
+    assert!(
+        stderr.contains("--width must be an integer >= 320"),
+        "stderr: {}",
+        stderr
+    );
 
     let output = std::process::Command::new(binary)
         .args(["--width", "100"])
@@ -311,7 +324,11 @@ fn test_cli_argument_validation() {
         .expect("execute termway with too small width");
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("--width must be an integer >= 320"), "stderr: {}", stderr);
+    assert!(
+        stderr.contains("--width must be an integer >= 320"),
+        "stderr: {}",
+        stderr
+    );
 
     let output = std::process::Command::new(binary)
         .args(["--width", "99999"])
@@ -319,7 +336,11 @@ fn test_cli_argument_validation() {
         .expect("execute termway with excessive width");
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("--width must be an integer >= 320"), "stderr: {}", stderr);
+    assert!(
+        stderr.contains("--width must be an integer >= 320"),
+        "stderr: {}",
+        stderr
+    );
 
     // 3. Invalid height (< 240 or > 4320)
     let output = std::process::Command::new(binary)
@@ -328,7 +349,11 @@ fn test_cli_argument_validation() {
         .expect("execute termway with too small height");
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("--height must be an integer >= 240"), "stderr: {}", stderr);
+    assert!(
+        stderr.contains("--height must be an integer >= 240"),
+        "stderr: {}",
+        stderr
+    );
 
     let output = std::process::Command::new(binary)
         .args(["--height", "99999"])
@@ -336,7 +361,11 @@ fn test_cli_argument_validation() {
         .expect("execute termway with excessive height");
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("--height must be an integer >= 240"), "stderr: {}", stderr);
+    assert!(
+        stderr.contains("--height must be an integer >= 240"),
+        "stderr: {}",
+        stderr
+    );
 
     // 4. Invalid fps (0 or > 240)
     let output = std::process::Command::new(binary)
@@ -345,7 +374,11 @@ fn test_cli_argument_validation() {
         .expect("execute termway with fps 0");
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("--fps must be an integer between 1 and 240"), "stderr: {}", stderr);
+    assert!(
+        stderr.contains("--fps must be an integer between 1 and 240"),
+        "stderr: {}",
+        stderr
+    );
 
     let output = std::process::Command::new(binary)
         .args(["--fps", "300"])
@@ -353,7 +386,11 @@ fn test_cli_argument_validation() {
         .expect("execute termway with fps 300");
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("--fps must be an integer between 1 and 240"), "stderr: {}", stderr);
+    assert!(
+        stderr.contains("--fps must be an integer between 1 and 240"),
+        "stderr: {}",
+        stderr
+    );
 
     // 5. Invalid cell-size (0x0 or invalid format)
     let output = std::process::Command::new(binary)
@@ -362,7 +399,11 @@ fn test_cli_argument_validation() {
         .expect("execute termway with cell-size 0x0");
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("--cell-size dimensions must be greater than zero"), "stderr: {}", stderr);
+    assert!(
+        stderr.contains("--cell-size dimensions must be greater than zero"),
+        "stderr: {}",
+        stderr
+    );
 
     // 6. Help flag should succeed and list security opt-out flags
     let output = std::process::Command::new(binary)
@@ -378,10 +419,19 @@ fn test_cli_argument_validation() {
 
     // 7. Security opt-out flags are accepted without error
     let output = std::process::Command::new(binary)
-        .args(["--no-host-keyring", "--no-osc52", "--no-polkit", "--version"])
+        .args([
+            "--no-host-keyring",
+            "--no-osc52",
+            "--no-polkit",
+            "--version",
+        ])
         .output()
         .expect("execute termway with security opt-out flags");
-    assert!(output.status.success(), "stderr: {}", String::from_utf8_lossy(&output.stderr));
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 }
 
 #[test]
@@ -391,14 +441,19 @@ fn test_cli_query_capability_report() {
         .arg("--query")
         .output()
         .expect("execute termway --query");
-    assert!(output.status.success(), "stderr: {}", String::from_utf8_lossy(&output.stderr));
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(stdout.contains("termway diagnostic capability report:"), "stdout: {}", stdout);
+    assert!(
+        stdout.contains("termway diagnostic capability report:"),
+        "stdout: {}",
+        stdout
+    );
     assert!(stdout.contains("Terminal Size"), "stdout: {}", stdout);
     assert!(stdout.contains("Graphics Protocol"), "stdout: {}", stdout);
     assert!(stdout.contains("Mouse Tracking"), "stdout: {}", stdout);
     assert!(stdout.contains("XWayland Server"), "stdout: {}", stdout);
 }
-
-
-

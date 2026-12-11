@@ -54,7 +54,11 @@ pub fn find_xwayland_binary() -> Option<std::path::PathBuf> {
             return Some(found);
         }
     }
-    for default_path in &["/usr/bin/Xwayland", "/usr/local/bin/Xwayland", "/usr/lib/xorg/Xwayland"] {
+    for default_path in &[
+        "/usr/bin/Xwayland",
+        "/usr/local/bin/Xwayland",
+        "/usr/lib/xorg/Xwayland",
+    ] {
         let p = std::path::Path::new(default_path);
         if p.is_file() {
             return Some(p.to_path_buf());
@@ -74,7 +78,11 @@ pub fn log_line(msg: impl AsRef<str>) {
     };
 
     if let Some(path) = log_path {
-        if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        if let Ok(mut file) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+        {
             let _ = writeln!(file, "{}", msg.as_ref());
         }
     }
@@ -93,7 +101,12 @@ pub fn ensure_xdg_runtime_dir() {
             } else {
                 // Check if writable by creating/checking a test file
                 let test_file = path.join(".termway_runtime_test");
-                match std::fs::OpenOptions::new().create(true).truncate(true).write(true).open(&test_file) {
+                match std::fs::OpenOptions::new()
+                    .create(true)
+                    .truncate(true)
+                    .write(true)
+                    .open(&test_file)
+                {
                     Ok(_) => {
                         let _ = std::fs::remove_file(test_file);
                         false
@@ -109,7 +122,7 @@ pub fn ensure_xdg_runtime_dir() {
         let uid = unsafe { libc::getuid() };
         let fallback_dir = format!("/tmp/termway-runtime-{}", uid);
         let path = std::path::Path::new(&fallback_dir);
-        
+
         // Check if existing path is safe (not a symlink, owned by current user)
         let is_safe = if path.exists() {
             #[cfg(unix)]
@@ -133,13 +146,22 @@ pub fn ensure_xdg_runtime_dir() {
             // Secure permissions to 0700 (owner read/write/execute only, required by Wayland specs)
             let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700));
             std::env::set_var("XDG_RUNTIME_DIR", &fallback_dir);
-            log_line(format!("[termway] Using fallback XDG_RUNTIME_DIR={}", fallback_dir));
-        } else if let Ok(tmp_dir) = tempfile::Builder::new().prefix(&format!("termway-runtime-{}-", uid)).tempdir() {
+            log_line(format!(
+                "[termway] Using fallback XDG_RUNTIME_DIR={}",
+                fallback_dir
+            ));
+        } else if let Ok(tmp_dir) = tempfile::Builder::new()
+            .prefix(&format!("termway-runtime-{}-", uid))
+            .tempdir()
+        {
             let safe_path = tmp_dir.keep();
             let _ = std::fs::set_permissions(&safe_path, std::fs::Permissions::from_mode(0o700));
             let path_str = safe_path.to_string_lossy().to_string();
             std::env::set_var("XDG_RUNTIME_DIR", &path_str);
-            log_line(format!("[termway] Using secure fallback XDG_RUNTIME_DIR={}", path_str));
+            log_line(format!(
+                "[termway] Using secure fallback XDG_RUNTIME_DIR={}",
+                path_str
+            ));
         }
     }
 
@@ -180,4 +202,3 @@ pub fn free_x11_display_candidates() -> Vec<u32> {
         })
         .collect()
 }
-

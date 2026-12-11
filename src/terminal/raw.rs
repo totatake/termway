@@ -153,7 +153,12 @@ impl RawModeGuard {
             if flags >= 0 {
                 libc::fcntl(self.stdin_fd, libc::F_SETFL, flags | libc::O_NONBLOCK);
                 let mut buf = [0u8; 1024];
-                while libc::read(self.stdin_fd, buf.as_mut_ptr() as *mut libc::c_void, buf.len()) > 0 {}
+                while libc::read(
+                    self.stdin_fd,
+                    buf.as_mut_ptr() as *mut libc::c_void,
+                    buf.len(),
+                ) > 0
+                {}
                 libc::fcntl(self.stdin_fd, libc::F_SETFL, flags);
             }
             libc::tcflush(self.stdin_fd, libc::TCIFLUSH);

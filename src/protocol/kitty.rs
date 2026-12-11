@@ -4,9 +4,9 @@ use base64::Engine;
 /// Kitty Graphics Protocol escape sequence generator.
 pub struct KittyEncoder;
 
-use std::io::Write;
 #[cfg(feature = "zlib-ng")]
 use flate2::{Compress, Compression, FlushCompress, Status};
+use std::io::Write;
 
 #[cfg(not(feature = "zlib-ng"))]
 use miniz_oxide::deflate::core::{
@@ -22,7 +22,10 @@ pub const IMAGE_ID_SUBIMAGE: u32 = 2;
 /// Partial-update overlays are disjoint images with ids
 /// `IMAGE_ID_SUBIMAGE..IMAGE_ID_SUBIMAGE + MAX_OVERLAYS`.
 const MAX_OVERLAYS: usize = 8;
-const _: () = assert!(MAX_OVERLAYS <= 8, "overlay slots are tracked in u8 bitmasks");
+const _: () = assert!(
+    MAX_OVERLAYS <= 8,
+    "overlay slots are tracked in u8 bitmasks"
+);
 
 /// Overlay area in terminal cells: columns `c0..c1`, rows `r0..r1` (0-based, exclusive ends).
 #[derive(Clone, Copy)]
@@ -77,10 +80,10 @@ impl CellRect {
 
 /// Bit `k` set for every occupied overlay slot.
 fn slot_mask(overlays: &[Option<CellRect>; MAX_OVERLAYS]) -> u8 {
-    overlays
-        .iter()
-        .enumerate()
-        .fold(0u8, |mask, (k, o)| if o.is_some() { mask | (1 << k) } else { mask })
+    overlays.iter().enumerate().fold(
+        0u8,
+        |mask, (k, o)| if o.is_some() { mask | (1 << k) } else { mask },
+    )
 }
 
 /// Merges a frame's damage into `overlays` (slot `k` is image id `IMAGE_ID_SUBIMAGE + k`) and
@@ -171,7 +174,8 @@ impl Default for KittyStreamEncoder {
         let compressor = Compress::new(Compression::new(2), true);
         #[cfg(not(feature = "zlib-ng"))]
         let compressor = {
-            let flags = create_comp_flags_from_zip_params(1, 1, CompressionStrategy::Default as i32);
+            let flags =
+                create_comp_flags_from_zip_params(1, 1, CompressionStrategy::Default as i32);
             CompressorOxide::new(flags)
         };
         let enable_partial = std::env::var("TERMWAY_KITTY_PARTIAL")
@@ -235,12 +239,11 @@ impl KittyStreamEncoder {
             loop {
                 let before_in = compressor.total_in();
                 let before_out = compressor.total_out();
-                let status = compressor
-                    .compress(
-                        &input[in_pos..],
-                        &mut compressed_buf[out_pos..],
-                        FlushCompress::Finish,
-                    );
+                let status = compressor.compress(
+                    &input[in_pos..],
+                    &mut compressed_buf[out_pos..],
+                    FlushCompress::Finish,
+                );
                 let bytes_in = (compressor.total_in() - before_in) as usize;
                 let bytes_out = (compressor.total_out() - before_out) as usize;
                 in_pos += bytes_in;
@@ -559,10 +562,26 @@ impl KittyStreamEncoder {
             let max_overlays = if self.use_jpeg { 1 } else { MAX_OVERLAYS };
             let had_overlays = self.overlays.iter().any(Option::is_some);
             let mut overlays = self.overlays;
-            let dirty = merge_damage(&mut overlays, rects, max_overlays, cw, ch, term_cols, term_rows);
+            let dirty = merge_damage(
+                &mut overlays,
+                rects,
+                max_overlays,
+                cw,
+                ch,
+                term_cols,
+                term_rows,
+            );
             // The same damage merged with no overlay: what it costs right after a rebase.
             let mut fresh = [None; MAX_OVERLAYS];
-            merge_damage(&mut fresh, rects, max_overlays, cw, ch, term_cols, term_rows);
+            merge_damage(
+                &mut fresh,
+                rects,
+                max_overlays,
+                cw,
+                ch,
+                term_cols,
+                term_rows,
+            );
 
             let area = |o: &CellRect| {
                 let (_, _, w, h) = o.px(cw, ch, width, height);
@@ -692,7 +711,8 @@ impl KittyStreamEncoder {
 
             self.sub_image_buf.clear();
             if self.sub_image_buf.capacity() < sub_len {
-                self.sub_image_buf.reserve(sub_len - self.sub_image_buf.capacity());
+                self.sub_image_buf
+                    .reserve(sub_len - self.sub_image_buf.capacity());
             }
             self.sub_image_buf.resize(sub_len, 0);
 
@@ -766,7 +786,9 @@ impl KittyStreamEncoder {
             let curr_len = output.len();
             let b64_len = base64::encoded_len(raw_chunk.len(), true).expect("base64 len overflow");
             output.resize(curr_len + b64_len, 0);
-            BASE64.encode_slice(raw_chunk, &mut output[curr_len..]).expect("encode_slice failed");
+            BASE64
+                .encode_slice(raw_chunk, &mut output[curr_len..])
+                .expect("encode_slice failed");
             output.extend_from_slice(b"\x1b\\");
 
             offset = next_offset;
@@ -819,13 +841,18 @@ impl KittyStreamEncoder {
             // 1. Zero-allocation 16-bit color (RGB565 equivalent) masking to maximize zlib LZ77 compression
             self.quantized_buf.clear();
             if self.quantized_buf.capacity() < rgba.len() {
-                self.quantized_buf.reserve(rgba.len() - self.quantized_buf.capacity());
+                self.quantized_buf
+                    .reserve(rgba.len() - self.quantized_buf.capacity());
             }
             self.quantized_buf.resize(rgba.len(), 0);
             Self::quantize_rgb565(rgba, &mut self.quantized_buf);
 
             // 2. Zero-allocation RFC 1950 zlib compression (level 1)
-            Self::compress_raw(&mut self.compressor, &mut self.compressed_buf, &self.quantized_buf);
+            Self::compress_raw(
+                &mut self.compressor,
+                &mut self.compressed_buf,
+                &self.quantized_buf,
+            );
         }
         let out_pos = self.compressed_buf.len();
 
@@ -874,7 +901,9 @@ impl KittyStreamEncoder {
             let curr_len = output.len();
             let b64_len = base64::encoded_len(raw_chunk.len(), true).expect("base64 len overflow");
             output.resize(curr_len + b64_len, 0);
-            BASE64.encode_slice(raw_chunk, &mut output[curr_len..]).expect("encode_slice failed");
+            BASE64
+                .encode_slice(raw_chunk, &mut output[curr_len..])
+                .expect("encode_slice failed");
             output.extend_from_slice(b"\x1b\\");
 
             offset = next_offset;
@@ -913,7 +942,13 @@ impl KittyEncoder {
         let mut output = Vec::new();
         THREAD_KITTY_STREAM.with(|stream| {
             stream.borrow_mut().encode_fullscreen_frame_into(
-                rgba, width, height, term_cols, term_rows, image_id, &mut output,
+                rgba,
+                width,
+                height,
+                term_cols,
+                term_rows,
+                image_id,
+                &mut output,
             );
         });
         unsafe { String::from_utf8_unchecked(output) }
@@ -967,7 +1002,13 @@ impl KittyEncoder {
         THREAD_KITTY_STREAM.with(|stream| {
             let mut byte_buf = std::mem::take(output).into_bytes();
             stream.borrow_mut().encode_fullscreen_frame_into(
-                rgba, width, height, term_cols, term_rows, image_id, &mut byte_buf,
+                rgba,
+                width,
+                height,
+                term_cols,
+                term_rows,
+                image_id,
+                &mut byte_buf,
             );
             *output = unsafe { String::from_utf8_unchecked(byte_buf) };
         });

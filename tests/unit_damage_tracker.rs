@@ -22,7 +22,10 @@ fn test_damage_tracker_no_change() {
 
     // Second check with unchanged data
     let damage2 = tracker.track_damage(&frame);
-    assert!(damage2.is_empty(), "Should report no damage when pixels are identical");
+    assert!(
+        damage2.is_empty(),
+        "Should report no damage when pixels are identical"
+    );
 }
 
 #[test]
@@ -109,9 +112,7 @@ fn test_damage_tracker_rgb565_noise_filtering() {
     let mut frame = vec![0u8; 64 * 64 * 4];
 
     // Establish baseline frame
-    for b in &mut frame {
-        *b = 100; // 100 & 0xF8 = 96
-    }
+    frame.fill(100); // 100 & 0xF8 = 96
     let _ = tracker.track_damage(&frame);
 
     // Perturb lowest bits: 100 (0b01100100) -> 102 (0b01100110)
@@ -121,12 +122,19 @@ fn test_damage_tracker_rgb565_noise_filtering() {
     frame[2] = 103; // B: 103 & 0xF8 = 96
 
     let damage = tracker.track_damage(&frame);
-    assert!(damage.is_empty(), "Noise in lower bits masked by RGB565 must not trigger damage");
+    assert!(
+        damage.is_empty(),
+        "Noise in lower bits masked by RGB565 must not trigger damage"
+    );
 
     // But perturbation in high bits must trigger damage
     frame[0] = 120; // 120 & 0xF8 = 120 != 96
     let damage_high = tracker.track_damage(&frame);
-    assert_eq!(damage_high.len(), 1, "Significant color change must trigger damage");
+    assert_eq!(
+        damage_high.len(),
+        1,
+        "Significant color change must trigger damage"
+    );
 }
 
 #[test]
@@ -137,22 +145,29 @@ fn test_damage_tracker_symmetric_pattern_collision_resistance() {
     let _ = tracker.track_damage(&frame1);
 
     // Frame with symmetric two-pixel modification in tile 0 at row 1 and row 2
-    frame1[(1 * 64 + 1) * 4] = 200;
+    frame1[(64 + 1) * 4] = 200;
     frame1[(2 * 64 + 1) * 4] = 200;
     let damage1 = tracker.track_damage(&frame1);
-    assert_eq!(damage1.len(), 1, "Must detect damage on symmetric pixel changes");
+    assert_eq!(
+        damage1.len(),
+        1,
+        "Must detect damage on symmetric pixel changes"
+    );
 
     // Frame with inverted rows
     let mut frame2 = vec![0u8; 64 * 64 * 4];
-    frame2[(1 * 64 + 2) * 4] = 200;
+    frame2[(64 + 2) * 4] = 200;
     frame2[(2 * 64 + 2) * 4] = 200;
     let damage2 = tracker.track_damage(&frame2);
-    assert_eq!(damage2.len(), 1, "Must detect damage on symmetric column shift");
+    assert_eq!(
+        damage2.len(),
+        1,
+        "Must detect damage on symmetric column shift"
+    );
 }
 
 #[test]
 fn test_damage_tracker_adjacent_and_sparse_coalescing() {
-
     // 320x320 with 32px tile size -> 10x10 = 100 tiles
     let mut tracker = DamageTracker::new(320, 320, 32);
     let mut frame = vec![0u8; 320 * 320 * 4];
@@ -172,8 +187,10 @@ fn test_damage_tracker_adjacent_and_sparse_coalescing() {
     // Here, the 2x2 contiguous tiles should be merged into a single 64x64 rect,
     // and the bottom-right tile remains a separate 32x32 rect (total 2 rects, NOT inflated to full screen).
     assert_eq!(damage.len(), 2, "Expected 2 coalesced damage rectangles");
-    assert!(damage.iter().any(|r| r.x == 0 && r.y == 0 && r.width == 64 && r.height == 64));
-    assert!(damage.iter().any(|r| r.x == 288 && r.y == 288 && r.width == 32 && r.height == 32));
+    assert!(damage
+        .iter()
+        .any(|r| r.x == 0 && r.y == 0 && r.width == 64 && r.height == 64));
+    assert!(damage
+        .iter()
+        .any(|r| r.x == 288 && r.y == 288 && r.width == 32 && r.height == 32));
 }
-
-

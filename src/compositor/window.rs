@@ -100,7 +100,8 @@ impl ManagedWindow {
         size: Size<i32, Logical>,
         has_ssd: bool,
     ) -> Self {
-        let title = get_wayland_title(&surface).unwrap_or_else(|| "Wayland Application".to_string());
+        let title =
+            get_wayland_title(&surface).unwrap_or_else(|| "Wayland Application".to_string());
         let wl_surf = Some(surface.wl_surface().clone());
         Self {
             id,
@@ -121,9 +122,18 @@ impl ManagedWindow {
         }
     }
 
-    pub fn new_x11(id: usize, surface: X11Surface, loc: Point<i32, Logical>, size: Size<i32, Logical>) -> Self {
+    pub fn new_x11(
+        id: usize,
+        surface: X11Surface,
+        loc: Point<i32, Logical>,
+        size: Size<i32, Logical>,
+    ) -> Self {
         let t = surface.title();
-        let title = if t.is_empty() { "X11 Application".to_string() } else { t };
+        let title = if t.is_empty() {
+            "X11 Application".to_string()
+        } else {
+            t
+        };
         let has_ssd = !surface.is_decorated();
         let wl_surf = surface.wl_surface();
         Self {
@@ -175,7 +185,12 @@ impl ManagedWindow {
     }
 
     #[allow(dead_code)]
-    pub fn new_dummy(id: usize, title: String, loc: Point<i32, Logical>, size: Size<i32, Logical>) -> Self {
+    pub fn new_dummy(
+        id: usize,
+        title: String,
+        loc: Point<i32, Logical>,
+        size: Size<i32, Logical>,
+    ) -> Self {
         Self {
             id,
             title,
@@ -211,7 +226,6 @@ impl ManagedWindow {
             .cloned()
     }
 
-
     /// Returns the client-reported visible window geometry (`xdg_surface.set_window_geometry`)
     /// relative to the surface origin `(0, 0)`, clamped to `self.size`.
     /// CSD clients like Firefox/GTK3 surround floating windows with a ~26px transparent shadow
@@ -240,11 +254,16 @@ impl ManagedWindow {
     pub fn frame_geometry(&self) -> Rectangle<i32, Logical> {
         if self.has_ssd {
             Rectangle::new(
-                (self.loc.x - BORDER_WIDTH, self.loc.y - TITLEBAR_HEIGHT - BORDER_WIDTH).into(),
+                (
+                    self.loc.x - BORDER_WIDTH,
+                    self.loc.y - TITLEBAR_HEIGHT - BORDER_WIDTH,
+                )
+                    .into(),
                 (
                     self.size.w + BORDER_WIDTH * 2,
                     self.size.h + TITLEBAR_HEIGHT + BORDER_WIDTH * 2,
-                ).into(),
+                )
+                    .into(),
             )
         } else if let Some(geo) = self.xdg_surface_geometry() {
             Rectangle::new(
@@ -288,7 +307,11 @@ impl ManagedWindow {
     pub fn titlebar_geometry(&self) -> Rectangle<i32, Logical> {
         if self.has_ssd {
             Rectangle::new(
-                (self.loc.x - BORDER_WIDTH, self.loc.y - TITLEBAR_HEIGHT - BORDER_WIDTH).into(),
+                (
+                    self.loc.x - BORDER_WIDTH,
+                    self.loc.y - TITLEBAR_HEIGHT - BORDER_WIDTH,
+                )
+                    .into(),
                 (self.size.w + BORDER_WIDTH * 2, TITLEBAR_HEIGHT).into(),
             )
         } else {
@@ -336,7 +359,7 @@ impl ManagedWindow {
         }
         let tb = self.titlebar_geometry();
         let close_w = BUTTON_SIZE + 6; // 22px
-        let hit_w = BUTTON_SIZE + 4;  // 20px: covers tb.size.w - 42 to tb.size.w - 22
+        let hit_w = BUTTON_SIZE + 4; // 20px: covers tb.size.w - 42 to tb.size.w - 22
         let btn_x = tb.loc.x + tb.size.w - close_w - hit_w;
         Rectangle::new((btn_x, tb.loc.y).into(), (hit_w, TITLEBAR_HEIGHT).into())
     }
@@ -359,8 +382,8 @@ impl ManagedWindow {
         }
         let tb = self.titlebar_geometry();
         let close_w = BUTTON_SIZE + 6; // 22px
-        let max_w = BUTTON_SIZE + 4;   // 20px
-        let hit_w = BUTTON_SIZE + 4;   // 20px: covers tb.size.w - 62 to tb.size.w - 42
+        let max_w = BUTTON_SIZE + 4; // 20px
+        let hit_w = BUTTON_SIZE + 4; // 20px: covers tb.size.w - 62 to tb.size.w - 42
         let btn_x = tb.loc.x + tb.size.w - close_w - max_w - hit_w;
         Rectangle::new((btn_x, tb.loc.y).into(), (hit_w, TITLEBAR_HEIGHT).into())
     }
@@ -385,7 +408,11 @@ impl ManagedWindow {
         let fg = self.frame_geometry();
         let hit_size = 28;
         Rectangle::new(
-            (fg.loc.x + fg.size.w - hit_size, fg.loc.y + fg.size.h - hit_size).into(),
+            (
+                fg.loc.x + fg.size.w - hit_size,
+                fg.loc.y + fg.size.h - hit_size,
+            )
+                .into(),
             (hit_size, hit_size).into(),
         )
     }
@@ -403,7 +430,11 @@ impl ManagedWindow {
     ///   grabbing even with cell-quantized mouse tracking.
     /// - Inner penetration is limited to a thin 4px band (plus SSD bottom-right grip) so that
     ///   SSD titlebar dragging, buttons, and client content remain fully responsive.
-    pub fn resize_edge_at_margin(&self, p: Point<i32, Logical>, hit_margin: i32) -> Option<ResizeEdge> {
+    pub fn resize_edge_at_margin(
+        &self,
+        p: Point<i32, Logical>,
+        hit_margin: i32,
+    ) -> Option<ResizeEdge> {
         if self.is_maximized || self.is_minimized {
             return None;
         }
@@ -442,11 +473,16 @@ impl ManagedWindow {
         let inner_top = if self.has_ssd { BORDER_WIDTH } else { 2 };
         let inner = Rectangle::new(
             (fg.loc.x + INNER_HIT, fg.loc.y + inner_top).into(),
-            ((fg.size.w - INNER_HIT * 2).max(0), (fg.size.h - inner_top - INNER_HIT).max(0)).into(),
+            (
+                (fg.size.w - INNER_HIT * 2).max(0),
+                (fg.size.h - inner_top - INNER_HIT).max(0),
+            )
+                .into(),
         );
 
         // Check if inside the SSD 28x28 bottom-right triangle grip area
-        let in_ssd_grip = self.has_ssd && p.x >= fg.loc.x + fg.size.w - 28 && p.y >= fg.loc.y + fg.size.h - 28;
+        let in_ssd_grip =
+            self.has_ssd && p.x >= fg.loc.x + fg.size.w - 28 && p.y >= fg.loc.y + fg.size.h - 28;
 
         if inner.contains(p) && !in_ssd_grip {
             return None;
@@ -524,10 +560,7 @@ impl ManagedWindow {
     pub fn set_loc(&mut self, new_loc: Point<i32, Logical>) {
         self.loc = new_loc;
         if let WindowSurface::X11(win) = &self.surface {
-            let rect = Rectangle::new(
-                self.loc,
-                self.size,
-            );
+            let rect = Rectangle::new(self.loc, self.size);
             let _ = win.configure(rect);
         }
     }
@@ -541,7 +574,10 @@ impl ManagedWindow {
         let h = new_h.max(min_h);
         let (shadow_w, shadow_h) = if !self.has_ssd {
             if let Some(geo) = self.xdg_surface_geometry() {
-                ((self.size.w - geo.size.w).max(0), (self.size.h - geo.size.h).max(0))
+                (
+                    (self.size.w - geo.size.w).max(0),
+                    (self.size.h - geo.size.h).max(0),
+                )
             } else {
                 (0, 0)
             }
@@ -575,7 +611,10 @@ impl ManagedWindow {
         let h = new_h.max(min_h);
         let (shadow_w, shadow_h) = if !self.has_ssd {
             if let Some(geo) = self.xdg_surface_geometry() {
-                ((self.size.w - geo.size.w).max(0), (self.size.h - geo.size.h).max(0))
+                (
+                    (self.size.w - geo.size.w).max(0),
+                    (self.size.h - geo.size.h).max(0),
+                )
             } else {
                 (0, 0)
             }
@@ -594,10 +633,7 @@ impl ManagedWindow {
                 win.send_configure();
             }
             WindowSurface::X11(win) => {
-                let rect = Rectangle::new(
-                    (self.loc.x, self.loc.y).into(),
-                    (w, h).into(),
-                );
+                let rect = Rectangle::new((self.loc.x, self.loc.y).into(), (w, h).into());
                 let _ = win.configure(rect);
             }
             WindowSurface::Dummy => {}
@@ -605,7 +641,11 @@ impl ManagedWindow {
     }
 
     /// Computes the default 80% centered geometry for a window within the given screen dimensions
-    pub fn default_80pct_geometry(screen_w: u32, screen_h: u32, has_ssd: bool) -> Rectangle<i32, Logical> {
+    pub fn default_80pct_geometry(
+        screen_w: u32,
+        screen_h: u32,
+        has_ssd: bool,
+    ) -> Rectangle<i32, Logical> {
         let max_w = if has_ssd {
             (screen_w as i32 - BORDER_WIDTH * 2).max(100)
         } else {
@@ -621,13 +661,25 @@ impl ManagedWindow {
         let h = ((screen_h as i32 * 8) / 10).clamp(240.min(max_h), max_h);
 
         let total_frame_w = if has_ssd { w + BORDER_WIDTH * 2 } else { w };
-        let total_frame_h = if has_ssd { h + TITLEBAR_HEIGHT + BORDER_WIDTH * 2 } else { h };
+        let total_frame_h = if has_ssd {
+            h + TITLEBAR_HEIGHT + BORDER_WIDTH * 2
+        } else {
+            h
+        };
 
         let frame_x = ((screen_w as i32 - total_frame_w) / 2).max(0);
         let frame_y = ((screen_h as i32 - total_frame_h) / 2).max(0);
 
-        let loc_x = if has_ssd { frame_x + BORDER_WIDTH } else { frame_x };
-        let loc_y = if has_ssd { frame_y + TITLEBAR_HEIGHT + BORDER_WIDTH } else { frame_y };
+        let loc_x = if has_ssd {
+            frame_x + BORDER_WIDTH
+        } else {
+            frame_x
+        };
+        let loc_y = if has_ssd {
+            frame_y + TITLEBAR_HEIGHT + BORDER_WIDTH
+        } else {
+            frame_y
+        };
 
         Rectangle::new(Point::from((loc_x, loc_y)), Size::from((w, h)))
     }
@@ -724,7 +776,11 @@ impl ManagedWindow {
         self.size = (new_w, new_h).into();
 
         // When display resolution changes while maximized, update saved_geometry to 80% centered on the new resolution
-        self.saved_geometry = Some(Self::default_80pct_geometry(screen_w, screen_h, self.has_ssd));
+        self.saved_geometry = Some(Self::default_80pct_geometry(
+            screen_w,
+            screen_h,
+            self.has_ssd,
+        ));
 
         match &self.surface {
             WindowSurface::Wayland(win) => {
@@ -751,14 +807,16 @@ impl ManagedWindow {
         self.is_maximized = false;
         self.pending_unmaximize = true;
         self.unmaximize_in_flight_count = 0;
-        let raw_geo = self.saved_geometry.take().unwrap_or_else(|| {
-            Self::default_80pct_geometry(screen_w, screen_h, self.has_ssd)
-        });
-        let target_geo = if raw_geo.size.w >= screen_w as i32 - 10 || raw_geo.size.h >= screen_h as i32 - 40 {
-            Self::default_80pct_geometry(screen_w, screen_h, self.has_ssd)
-        } else {
-            raw_geo
-        };
+        let raw_geo = self
+            .saved_geometry
+            .take()
+            .unwrap_or_else(|| Self::default_80pct_geometry(screen_w, screen_h, self.has_ssd));
+        let target_geo =
+            if raw_geo.size.w >= screen_w as i32 - 10 || raw_geo.size.h >= screen_h as i32 - 40 {
+                Self::default_80pct_geometry(screen_w, screen_h, self.has_ssd)
+            } else {
+                raw_geo
+            };
 
         self.loc = target_geo.loc;
         self.size = target_geo.size;
@@ -806,4 +864,3 @@ impl ManagedWindow {
         }
     }
 }
-

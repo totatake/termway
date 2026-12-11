@@ -1,8 +1,8 @@
 //! Chrome Trace Event JSON serialization and file writer.
 
+use super::event::{EventId, Phase, TraceEvent};
 use std::fmt::Write as FmtWrite;
 use std::io::{self, Write};
-use super::event::{EventId, Phase, TraceEvent};
 
 /// Formats args for a given trace event into a valid JSON object string fragment.
 fn format_args(ev: &TraceEvent) -> Option<String> {
@@ -15,10 +15,7 @@ fn format_args(ev: &TraceEvent) -> Option<String> {
             "\"frame_id\":{},\"rects\":{},\"damaged_px\":{},\"clear\":{}",
             ev.id, ev.arg1, ev.arg2, ev.arg3
         )),
-        EventId::EnqueueSubmit => Some(format!(
-            "\"rects\":{},\"clear\":{}",
-            ev.arg1, ev.arg3
-        )),
+        EventId::EnqueueSubmit => Some(format!("\"rects\":{},\"clear\":{}", ev.arg1, ev.arg3)),
         EventId::BackendDrop => Some(format!(
             "\"dropped_frame\":{},\"by_frame\":{},\"pending_age_us\":{}",
             ev.id, ev.arg1, ev.arg2
@@ -35,38 +32,27 @@ fn format_args(ev: &TraceEvent) -> Option<String> {
             "\"frame_id\":{},\"bytes\":{},\"tiocoutq\":{}",
             ev.id, ev.arg1, ev.arg2
         )),
-        EventId::EncodeStall => Some(format!(
-            "\"stall_us\":{},\"frame_id\":{}",
-            ev.dur_us, ev.id
-        )),
-        EventId::WriteIdle => Some(format!(
-            "\"idle_us\":{}",
-            ev.dur_us
-        )),
+        EventId::EncodeStall => Some(format!("\"stall_us\":{},\"frame_id\":{}", ev.dur_us, ev.id)),
+        EventId::WriteIdle => Some(format!("\"idle_us\":{}", ev.dur_us)),
         EventId::InputMouse => Some(format!(
             "\"button\":{},\"x\":{},\"y\":{}",
-            ev.arg1, (ev.arg2 >> 16) as u16, (ev.arg2 & 0xFFFF) as u16
+            ev.arg1,
+            (ev.arg2 >> 16) as u16,
+            (ev.arg2 & 0xFFFF) as u16
         )),
         EventId::InputMotionCoalesce => Some(format!(
             "\"count\":{},\"x\":{},\"y\":{}",
-            ev.arg1, (ev.arg2 >> 16) as u16, (ev.arg2 & 0xFFFF) as u16
+            ev.arg1,
+            (ev.arg2 >> 16) as u16,
+            (ev.arg2 & 0xFFFF) as u16
         )),
         EventId::WindowMap | EventId::WindowConfigure => Some(format!(
             "\"win_id\":{},\"w\":{},\"h\":{},\"maximized\":{}",
             ev.id, ev.arg1, ev.arg2, ev.arg3
         )),
-        EventId::WindowRaise | EventId::WindowClose => Some(format!(
-            "\"win_id\":{}",
-            ev.id
-        )),
-        EventId::ClientCommit => Some(format!(
-            "\"win_id\":{},\"surface_id\":{}",
-            ev.id, ev.arg1
-        )),
-        EventId::ResizeApplied => Some(format!(
-            "\"w\":{},\"h\":{}",
-            ev.arg1, ev.arg2
-        )),
+        EventId::WindowRaise | EventId::WindowClose => Some(format!("\"win_id\":{}", ev.id)),
+        EventId::ClientCommit => Some(format!("\"win_id\":{},\"surface_id\":{}", ev.id, ev.arg1)),
+        EventId::ResizeApplied => Some(format!("\"w\":{},\"h\":{}", ev.arg1, ev.arg2)),
         EventId::X11MapRequest | EventId::X11ConfigureNotify => Some(format!(
             "\"window_id\":{},\"w\":{},\"h\":{}",
             ev.id, ev.arg1, ev.arg2
@@ -80,7 +66,10 @@ fn format_args(ev: &TraceEvent) -> Option<String> {
         _ if ev.phase == Phase::Counter => Some(format!("\"value\":{}", ev.arg1)),
         _ => {
             if ev.arg1 > 0 || ev.arg2 > 0 || ev.arg3 > 0 {
-                Some(format!("\"arg1\":{},\"arg2\":{},\"arg3\":{}", ev.arg1, ev.arg2, ev.arg3))
+                Some(format!(
+                    "\"arg1\":{},\"arg2\":{},\"arg3\":{}",
+                    ev.arg1, ev.arg2, ev.arg3
+                ))
             } else {
                 None
             }

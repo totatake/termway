@@ -49,7 +49,10 @@ impl TerminalSize {
         let env_cell_size = std::env::var("TERMWAY_CELL_SIZE").ok().and_then(|s| {
             let parts: Vec<&str> = s.split('x').collect();
             if parts.len() == 2 {
-                if let (Ok(w), Ok(h)) = (parts[0].trim().parse::<u16>(), parts[1].trim().parse::<u16>()) {
+                if let (Ok(w), Ok(h)) = (
+                    parts[0].trim().parse::<u16>(),
+                    parts[1].trim().parse::<u16>(),
+                ) {
                     return Some((w, h));
                 }
             }
@@ -97,7 +100,10 @@ impl TerminalSize {
         let env_cell_size = std::env::var("TERMWAY_CELL_SIZE").ok().and_then(|s| {
             let parts: Vec<&str> = s.split('x').collect();
             if parts.len() == 2 {
-                if let (Ok(w), Ok(h)) = (parts[0].trim().parse::<u16>(), parts[1].trim().parse::<u16>()) {
+                if let (Ok(w), Ok(h)) = (
+                    parts[0].trim().parse::<u16>(),
+                    parts[1].trim().parse::<u16>(),
+                ) {
                     return Some((w, h));
                 }
             }
@@ -130,7 +136,13 @@ impl TerminalSize {
     }
 
     /// Map cell coordinates to a target X11 / virtual display resolution.
-    pub fn map_cell_to_target(&self, col: u16, row: u16, target_w: u32, target_h: u32) -> (i32, i32) {
+    pub fn map_cell_to_target(
+        &self,
+        col: u16,
+        row: u16,
+        target_w: u32,
+        target_h: u32,
+    ) -> (i32, i32) {
         let (px, py) = self.cell_to_pixel(col, row);
         if self.width_px == 0 || self.height_px == 0 {
             return (0, 0);

@@ -1,16 +1,16 @@
-pub mod state;
-pub mod window_manager;
-mod handlers;
-pub mod renderer;
-pub mod xwayland;
-pub mod window;
 pub mod bitmap_font;
 pub mod decoration;
-pub mod input;
 pub mod env;
-pub mod taskbar;
+mod handlers;
+pub mod input;
 pub mod profile;
+pub mod renderer;
 pub mod screenshot;
+pub mod state;
+pub mod taskbar;
+pub mod window;
+pub mod window_manager;
+pub mod xwayland;
 
 pub use self::env::{
     ensure_xdg_runtime_dir, free_x11_display_candidates, log_line, setup_signals,
@@ -19,11 +19,11 @@ pub use self::env::{
 pub use self::profile::{CompositorMetrics, LatencyHistogram};
 pub use self::taskbar::{Taskbar, TaskbarChip};
 
+use crate::terminal::winsize::WINCH_RECEIVED;
 use std::io::{self, Read};
 use std::process::{Child, Command};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
-use crate::terminal::winsize::WINCH_RECEIVED;
 
 use smithay::reexports::{
     wayland_protocols::xdg::shell::server::xdg_toplevel,
@@ -81,8 +81,8 @@ impl Default for EngineConfig {
             .filter(|&f| (1..=240).contains(&f))
             .unwrap_or(30);
 
-        let trace = std::env::var("TERMWAY_TRACE").is_ok()
-            || std::env::var("TERMWAY_TRACE_FILE").is_ok();
+        let trace =
+            std::env::var("TERMWAY_TRACE").is_ok() || std::env::var("TERMWAY_TRACE_FILE").is_ok();
         let trace_file = std::env::var("TERMWAY_TRACE_FILE").ok();
         let trace_buffer = std::env::var("TERMWAY_TRACE_BUFFER")
             .ok()
@@ -164,20 +164,40 @@ impl TermwayCompositor {
             || config.trace_file.is_some()
             || std::env::var("TERMWAY_TRACE").is_ok()
             || std::env::var("TERMWAY_TRACE_FILE").is_ok();
-        let input_enabled = !config.trace_no_input && std::env::var("TERMWAY_TRACE_NO_INPUT").is_err();
-        let buffer_cap = config.trace_buffer
-            .or_else(|| std::env::var("TERMWAY_TRACE_BUFFER").ok().and_then(|s| crate::trace::parse_buffer_capacity(&s)))
+        let input_enabled =
+            !config.trace_no_input && std::env::var("TERMWAY_TRACE_NO_INPUT").is_err();
+        let buffer_cap = config
+            .trace_buffer
+            .or_else(|| {
+                std::env::var("TERMWAY_TRACE_BUFFER")
+                    .ok()
+                    .and_then(|s| crate::trace::parse_buffer_capacity(&s))
+            })
             .unwrap_or(65536);
-        let trace_file = config.trace_file.clone()
+        let trace_file = config
+            .trace_file
+            .clone()
             .or_else(|| std::env::var("TERMWAY_TRACE_FILE").ok())
-            .or_else(|| if trace_enabled { Some("/tmp/termway_trace.json".to_string()) } else { None });
-        let trace_flush_secs = config.trace_flush_secs
-            .or_else(|| std::env::var("TERMWAY_TRACE_FLUSH_SECS").ok().and_then(|s| s.parse::<u64>().ok()))
+            .or_else(|| {
+                if trace_enabled {
+                    Some("/tmp/termway_trace.json".to_string())
+                } else {
+                    None
+                }
+            });
+        let trace_flush_secs = config
+            .trace_flush_secs
+            .or_else(|| {
+                std::env::var("TERMWAY_TRACE_FLUSH_SECS")
+                    .ok()
+                    .and_then(|s| s.parse::<u64>().ok())
+            })
             .unwrap_or(0);
 
         crate::trace::set_trace_file_path(trace_file.clone());
         crate::trace::init(trace_enabled, input_enabled, buffer_cap);
-        let mut term_size = TerminalSize::query().unwrap_or_else(|_| TerminalSize::fallback(80, 24));
+        let mut term_size =
+            TerminalSize::query().unwrap_or_else(|_| TerminalSize::fallback(80, 24));
         let cell_size_queried = config.cell_size.is_some();
         if let Some((cw, ch)) = config.cell_size {
             term_size.cell_width_px = cw;
@@ -191,7 +211,10 @@ impl TermwayCompositor {
         } else {
             term_size.width_px as u32
         };
-        let width = config.width.unwrap_or(effective_w).clamp(320, MAX_DISPLAY_WIDTH);
+        let width = config
+            .width
+            .unwrap_or(effective_w)
+            .clamp(320, MAX_DISPLAY_WIDTH);
         // The bottom row is kept for the taskbar (and, with Sixel, to avoid scrolling);
         // without the WM and with Kitty graphics (C=1, cursor never moves) it is usable too.
         let avail_rows = if config.enable_wm || config.use_sixel {
@@ -228,7 +251,9 @@ impl TermwayCompositor {
                 if !runtime_dir.is_empty() {
                     let sock_path = std::path::Path::new(&runtime_dir).join(&name);
                     if let Ok(meta) = std::fs::symlink_metadata(&sock_path) {
-                        if meta.file_type().is_symlink() || std::os::unix::net::UnixStream::connect(&sock_path).is_ok() {
+                        if meta.file_type().is_symlink()
+                            || std::os::unix::net::UnixStream::connect(&sock_path).is_ok()
+                        {
                             id += 1;
                             if id > 32 {
                                 return Err(TermwayError::NoFreeWaylandSocket);
@@ -249,11 +274,17 @@ impl TermwayCompositor {
 
         log_line("[termway] Headless Wayland Compositor (Smithay)");
         log_line(format!("[termway] Socket: WAYLAND_DISPLAY={}", socket_name));
-        log_line(format!("[termway] Resolution: {}x{} (@{:.2}x)", width, height, config.scale));
+        log_line(format!(
+            "[termway] Resolution: {}x{} (@{:.2}x)",
+            width, height, config.scale
+        ));
 
         // 2. Initialize Compositor State
-        let pixel_mouse = config.pixel_mouse.unwrap_or_else(crate::terminal::query_pixel_mouse_support);
-        let mut state = TermwayState::with_scale(&dh, width, height, config.enable_wm, config.scale);
+        let pixel_mouse = config
+            .pixel_mouse
+            .unwrap_or_else(crate::terminal::query_pixel_mouse_support);
+        let mut state =
+            TermwayState::with_scale(&dh, width, height, config.enable_wm, config.scale);
         state.pixel_mouse = pixel_mouse;
         state.enable_osc52 = !config.no_osc52 && std::env::var("TERMWAY_NO_OSC52").is_err();
         if pixel_mouse {
@@ -266,7 +297,9 @@ impl TermwayCompositor {
             size: (width as i32, height as i32).into(),
             refresh: refresh_mhz,
         };
-        state.output.change_current_state(Some(mode), None, None, None);
+        state
+            .output
+            .change_current_state(Some(mode), None, None, None);
         state.output.set_preferred(mode);
 
         // 3. Initialize Pixman Offscreen Renderer
@@ -303,10 +336,13 @@ impl TermwayCompositor {
         let mut wrap_dir_guard = None;
         let mut saved_path: Option<Option<String>> = None;
         if let Some(xwayland_real) = find_xwayland_binary() {
-            let wrap_parent = (!runtime_dir.is_empty() && std::path::Path::new(&runtime_dir).is_dir())
-                .then(|| std::path::Path::new(&runtime_dir));
+            let wrap_parent = (!runtime_dir.is_empty()
+                && std::path::Path::new(&runtime_dir).is_dir())
+            .then(|| std::path::Path::new(&runtime_dir));
             let temp_res = match wrap_parent {
-                Some(dir) => tempfile::Builder::new().prefix("termway_wrap_").tempdir_in(dir),
+                Some(dir) => tempfile::Builder::new()
+                    .prefix("termway_wrap_")
+                    .tempdir_in(dir),
                 None => tempfile::Builder::new().prefix("termway_wrap_").tempdir(),
             };
             if let Ok(temp_dir) = temp_res {
@@ -318,7 +354,10 @@ impl TermwayCompositor {
                     shell_q(&xwayland_real.to_string_lossy())
                 );
                 if std::fs::write(&wrapper_path, wrapper_script).is_ok() {
-                    let _ = std::fs::set_permissions(&wrapper_path, std::os::unix::fs::PermissionsExt::from_mode(0o700));
+                    let _ = std::fs::set_permissions(
+                        &wrapper_path,
+                        std::os::unix::fs::PermissionsExt::from_mode(0o700),
+                    );
                     let prev_path = std::env::var("PATH").ok();
                     let new_path = match &prev_path {
                         Some(p) if !p.is_empty() => format!("{}:{}", temp_dir.path().display(), p),
@@ -371,7 +410,10 @@ impl TermwayCompositor {
             Ok((xwayland, client)) => {
                 let disp_num = xwayland.display_number();
                 let disp_str = format!(":{}", disp_num);
-                log_line(format!("[termway] XWayland initialized on DISPLAY={}", disp_str));
+                log_line(format!(
+                    "[termway] XWayland initialized on DISPLAY={}",
+                    disp_str
+                ));
                 std::env::set_var("DISPLAY", &disp_str);
                 (Some((xwayland, client)), Some(disp_str))
             }
@@ -398,7 +440,10 @@ impl TermwayCompositor {
             "KITTY-ZLIB"
         };
         let x11_str = x11_display.as_deref().unwrap_or("off");
-        state.splash_info = format!("{} | {} | X11{} | {}x{}", proto_name, socket_name, x11_str, width, height);
+        state.splash_info = format!(
+            "{} | {} | X11{} | {}x{}",
+            proto_name, socket_name, x11_str, width, height
+        );
         state.splash_command = if let Some(first) = config.command.first() {
             if first == "python3" && config.command.len() > 2 {
                 String::from("termway-demo")
@@ -418,42 +463,43 @@ impl TermwayCompositor {
             None => (None, None),
         };
 
-            let damage_tracker = crate::display::DamageTracker::new(renderer.width(), renderer.height(), 32);
+        let damage_tracker =
+            crate::display::DamageTracker::new(renderer.width(), renderer.height(), 32);
 
-            Ok(Self {
-                display,
-                listener,
-                state,
-                renderer,
-                backend,
-                client_child: None,
-                client_log_file: None,
-                has_opened_windows: false,
-                spawn_time: None,
-                pending_command,
-                xwayland_source,
-                _xwayland_client,
-                socket_name,
-                x11_display,
-                session,
-                no_polkit: config.no_polkit || std::env::var("TERMWAY_NO_POLKIT").is_ok(),
-                cell_size_queried,
-                wrap_dir: wrap_dir_guard,
-                term_cols: term_size.cols.max(1),
-                term_rows: term_size.rows.max(1),
-                taskbar: Taskbar::new(),
-                input_buffer: Vec::with_capacity(1024),
-                damage_tracker,
-                prev_taskbar: None,
-                target_frame_duration: std::time::Duration::from_nanos(
-                    1_000_000_000 / (config.fps.clamp(1, 240) as u64),
-                ),
-                profile_enabled: config.profile || std::env::var("TERMWAY_PROFILE").is_ok(),
-                metrics: CompositorMetrics::new(),
-                trace_file,
-                trace_flush_secs,
-                last_trace_flush: None,
-            })
+        Ok(Self {
+            display,
+            listener,
+            state,
+            renderer,
+            backend,
+            client_child: None,
+            client_log_file: None,
+            has_opened_windows: false,
+            spawn_time: None,
+            pending_command,
+            xwayland_source,
+            _xwayland_client,
+            socket_name,
+            x11_display,
+            session,
+            no_polkit: config.no_polkit || std::env::var("TERMWAY_NO_POLKIT").is_ok(),
+            cell_size_queried,
+            wrap_dir: wrap_dir_guard,
+            term_cols: term_size.cols.max(1),
+            term_rows: term_size.rows.max(1),
+            taskbar: Taskbar::new(),
+            input_buffer: Vec::with_capacity(1024),
+            damage_tracker,
+            prev_taskbar: None,
+            target_frame_duration: std::time::Duration::from_nanos(
+                1_000_000_000 / (config.fps.clamp(1, 240) as u64),
+            ),
+            profile_enabled: config.profile || std::env::var("TERMWAY_PROFILE").is_ok(),
+            metrics: CompositorMetrics::new(),
+            trace_file,
+            trace_flush_secs,
+            last_trace_flush: None,
+        })
     }
 
     pub fn socket_name(&self) -> &str {
@@ -495,16 +541,21 @@ impl TermwayCompositor {
             token: None,
         };
 
-        if let (Some(xwayland), Some(client)) = (self.xwayland_source.take(), self._xwayland_client.clone()) {
+        if let (Some(xwayland), Some(client)) =
+            (self.xwayland_source.take(), self._xwayland_client.clone())
+        {
             let handle = loop_handle.clone();
-            if let Ok(token) = loop_handle.insert_source(xwayland, move |event, _, state| {
-                match event {
+            if let Ok(token) =
+                loop_handle.insert_source(xwayland, move |event, _, state| match event {
                     smithay::xwayland::XWaylandEvent::Ready {
                         x11_socket,
                         display_number,
                     } => {
                         let disp_str = format!(":{}", display_number);
-                        log_line(format!("[termway] XWayland ready on {}, starting XWM...", disp_str));
+                        log_line(format!(
+                            "[termway] XWayland ready on {}, starting XWM...",
+                            disp_str
+                        ));
                         if let Ok(wm) = smithay::xwayland::xwm::X11Wm::start_wm(
                             handle.clone(),
                             x11_socket,
@@ -515,7 +566,10 @@ impl TermwayCompositor {
                             log_line("[termway] XWM started successfully.");
                             match x11rb::rust_connection::RustConnection::connect(Some(&disp_str)) {
                                 Ok((conn, _)) => state.x11_shape_conn = Some(conn),
-                                Err(e) => log_line(format!("[termway] X11 shape connection failed: {}", e)),
+                                Err(e) => log_line(format!(
+                                    "[termway] X11 shape connection failed: {}",
+                                    e
+                                )),
                             }
                         } else {
                             state.xwayland_ready = true;
@@ -524,11 +578,14 @@ impl TermwayCompositor {
                     }
                     smithay::xwayland::XWaylandEvent::Error => {
                         state.xwayland_ready = false;
-                        state.xwayland_error = Some("XWayland failed to start (check permissions on /tmp/.X11-unix)".to_string());
+                        state.xwayland_error = Some(
+                            "XWayland failed to start (check permissions on /tmp/.X11-unix)"
+                                .to_string(),
+                        );
                         log_line("[termway] XWayland encountered an error.");
                     }
-                }
-            }) {
+                })
+            {
                 _xwayland_token_guard.token = Some(token);
             }
         } else {
@@ -546,10 +603,10 @@ impl TermwayCompositor {
                 break;
             }
             loop_count += 1;
-            
+
             // Dispatch calloop (processes XWM and other registered sources) with 0 timeout
             let _ = event_loop.dispatch(Some(std::time::Duration::ZERO), &mut self.state);
-            
+
             if WINCH_RECEIVED.swap(false, std::sync::atomic::Ordering::Relaxed) {
                 crate::trace::instant(
                     crate::trace::ThreadRole::Main,
@@ -571,7 +628,7 @@ impl TermwayCompositor {
                     self.apply_terminal_size(new_size);
                 }
             }
-            
+
             if let Some(ref err) = self.state.xwayland_error {
                 return Err(TermwayError::XWayland(err.clone()));
             }
@@ -581,8 +638,12 @@ impl TermwayCompositor {
             if loop_count >= 5 && xwayland_is_ready {
                 // Start Polkit Authentication Agent once Wayland and XWayland are fully ready
                 if !self.no_polkit && !self.session.is_polkit_initialized() {
-                    self.session.update_activation_environment(Some(&self.socket_name), self.x11_display.as_deref());
-                    self.session.start_polkit(Some(&self.socket_name), self.x11_display.as_deref());
+                    self.session.update_activation_environment(
+                        Some(&self.socket_name),
+                        self.x11_display.as_deref(),
+                    );
+                    self.session
+                        .start_polkit(Some(&self.socket_name), self.x11_display.as_deref());
                     // Allow the agent to register with D-Bus and polkitd only if an agent was actually found and started
                     if self.session.is_polkit_running() {
                         std::thread::sleep(std::time::Duration::from_millis(300));
@@ -640,7 +701,10 @@ impl TermwayCompositor {
                             self.spawn_time = Some(std::time::Instant::now());
                         }
                         Err(e) => {
-                            log_line(format!("[termway] Failed to spawn client {:?}: {}", cmd_args, e));
+                            log_line(format!(
+                                "[termway] Failed to spawn client {:?}: {}",
+                                cmd_args, e
+                            ));
                             return Err(TermwayError::ClientSpawn {
                                 command: cmd_args[0].clone(),
                                 source: e,
@@ -652,14 +716,13 @@ impl TermwayCompositor {
 
             // Clean up destroyed windows/surfaces
             let prev_count = self.state.wm.windows.len();
-            self.state.wm.windows.retain(|w| {
-                match &w.surface {
-                    WindowSurface::Wayland(t) => {
-                        t.alive() && smithay::reexports::wayland_server::Resource::is_alive(t.wl_surface())
-                    }
-                    WindowSurface::X11(x) => x.alive(),
-                    WindowSurface::Dummy => true,
+            self.state.wm.windows.retain(|w| match &w.surface {
+                WindowSurface::Wayland(t) => {
+                    t.alive()
+                        && smithay::reexports::wayland_server::Resource::is_alive(t.wl_surface())
                 }
+                WindowSurface::X11(x) => x.alive(),
+                WindowSurface::Dummy => true,
             });
             if self.state.wm.windows.len() != prev_count {
                 if let Some(top) = self.state.wm.windows.last_mut() {
@@ -684,16 +747,37 @@ impl TermwayCompositor {
             };
 
             let is_unmanaged_real_x11 = |w: &smithay::xwayland::X11Surface| -> bool {
-                let is_managed = self.state.wm.windows.iter().any(|mw| matches!(&mw.surface, WindowSurface::X11(x) if x == w));
+                let is_managed = self
+                    .state
+                    .wm
+                    .windows
+                    .iter()
+                    .any(|mw| matches!(&mw.surface, WindowSurface::X11(x) if x == w));
                 let geo = w.geometry();
                 !is_managed && geo.size.w > 1 && geo.size.h > 1
             };
 
             let active_window_count = self.state.wm.windows.len()
-                + self.state.x11_windows.iter().filter(|w| is_unmanaged_real_x11(w)).count();
+                + self
+                    .state
+                    .x11_windows
+                    .iter()
+                    .filter(|w| is_unmanaged_real_x11(w))
+                    .count();
 
-            let client_window_count = self.state.wm.windows.iter().filter(|w| !w.is_polkit(polkit_pid)).count()
-                + self.state.x11_windows.iter().filter(|w| !is_x11_polkit(w) && is_unmanaged_real_x11(w)).count();
+            let client_window_count = self
+                .state
+                .wm
+                .windows
+                .iter()
+                .filter(|w| !w.is_polkit(polkit_pid))
+                .count()
+                + self
+                    .state
+                    .x11_windows
+                    .iter()
+                    .filter(|w| !is_x11_polkit(w) && is_unmanaged_real_x11(w))
+                    .count();
 
             if client_window_count > 0 {
                 self.has_opened_windows = true;
@@ -722,7 +806,9 @@ impl TermwayCompositor {
                         }
                     } else {
                         // Client child has finished and all windows are closed
-                        log_line("[termway] All windows closed and client exited, exiting compositor.");
+                        log_line(
+                            "[termway] All windows closed and client exited, exiting compositor.",
+                        );
                         break;
                     }
                 } else {
@@ -769,11 +855,15 @@ impl TermwayCompositor {
                                     .as_ref()
                                     .and_then(|f| std::fs::read_to_string(f.path()).ok())
                                     .unwrap_or_default();
-                                let preview = err_msg.lines().take(5).collect::<Vec<_>>().join("\n  ");
+                                let preview =
+                                    err_msg.lines().take(5).collect::<Vec<_>>().join("\n  ");
                                 let mut msg = if preview.is_empty() {
                                     "Client process exited and grace period expired with no window opened.".to_string()
                                 } else {
-                                    format!("Client process exited and no window was opened:\n  {}", preview)
+                                    format!(
+                                        "Client process exited and no window was opened:\n  {}",
+                                        preview
+                                    )
                                 };
                                 if !self.session.is_polkit_running() {
                                     msg.push_str(
@@ -842,7 +932,8 @@ impl TermwayCompositor {
             let poll_timeout = if self.state.dirty {
                 // If frame interval has passed (with 500us sub-millisecond tolerance to avoid double-polling),
                 // render immediately with 0 timeout.
-                if elapsed_since_render + std::time::Duration::from_micros(500) >= self.target_frame_duration
+                if elapsed_since_render + std::time::Duration::from_micros(500)
+                    >= self.target_frame_duration
                     || self.state.needs_clear
                     || self.backend.needs_clear
                 {
@@ -865,7 +956,9 @@ impl TermwayCompositor {
                         if revents.contains(nix::poll::PollFlags::POLLNVAL) {
                             stdin_eof = true;
                         } else if revents.intersects(
-                            nix::poll::PollFlags::POLLIN | nix::poll::PollFlags::POLLHUP | nix::poll::PollFlags::POLLERR,
+                            nix::poll::PollFlags::POLLIN
+                                | nix::poll::PollFlags::POLLHUP
+                                | nix::poll::PollFlags::POLLERR,
                         ) {
                             // A vanished terminal (closed PTY, killed Zellij session) makes poll() return
                             // POLLHUP at once forever: without handling EOF here the loop spins at full CPU.
@@ -886,7 +979,10 @@ impl TermwayCompositor {
                                     self.input_buffer.extend_from_slice(&chunk[..n]);
                                 }
                                 Err(e) => {
-                                    if !matches!(e.kind(), io::ErrorKind::Interrupted | io::ErrorKind::WouldBlock) {
+                                    if !matches!(
+                                        e.kind(),
+                                        io::ErrorKind::Interrupted | io::ErrorKind::WouldBlock
+                                    ) {
                                         stdin_eof = true;
                                     }
                                 }
@@ -908,10 +1004,14 @@ impl TermwayCompositor {
 
             if stdin_eof {
                 if stdin_is_tty {
-                    log_line("[termway] Terminal closed (stdin hangup or EOF), terminating main loop.");
+                    log_line(
+                        "[termway] Terminal closed (stdin hangup or EOF), terminating main loop.",
+                    );
                     break;
                 }
-                log_line("[termway] Non-TTY stdin reached EOF; no further terminal input will be read.");
+                log_line(
+                    "[termway] Non-TTY stdin reached EOF; no further terminal input will be read.",
+                );
                 stdin_closed = true;
             }
 
@@ -933,7 +1033,8 @@ impl TermwayCompositor {
             // Allow a 500us sub-millisecond tolerance so integer millisecond timer wakeup jitter
             // does not trigger an extra redundant poll cycle.
             let should_render = self.state.dirty
-                && (last_render_time.elapsed() + std::time::Duration::from_micros(500) >= self.target_frame_duration
+                && (last_render_time.elapsed() + std::time::Duration::from_micros(500)
+                    >= self.target_frame_duration
                     || self.state.needs_clear
                     || self.backend.needs_clear);
 
@@ -952,8 +1053,16 @@ impl TermwayCompositor {
                     self.term_cols,
                 );
                 let t_r0 = std::time::Instant::now();
-                let fid = if crate::trace::enabled() { crate::trace::frame::alloc_frame_id() } else { 0 };
-                let r_start_us = if crate::trace::enabled() { crate::trace::now_us() } else { 0 };
+                let fid = if crate::trace::enabled() {
+                    crate::trace::frame::alloc_frame_id()
+                } else {
+                    0
+                };
+                let r_start_us = if crate::trace::enabled() {
+                    crate::trace::now_us()
+                } else {
+                    0
+                };
                 let render_res = self.renderer.render(&self.state);
                 let r_dur = t_r0.elapsed();
 
@@ -967,7 +1076,9 @@ impl TermwayCompositor {
                             send_frames_surface_tree(&surface, time);
                         }
                         if let WindowSurface::Wayland(ref toplevel) = window.surface {
-                            for (popup, _) in smithay::desktop::PopupManager::popups_for_surface(toplevel.wl_surface()) {
+                            for (popup, _) in smithay::desktop::PopupManager::popups_for_surface(
+                                toplevel.wl_surface(),
+                            ) {
                                 send_frames_surface_tree(popup.wl_surface(), time);
                             }
                         }
@@ -1066,7 +1177,10 @@ impl TermwayCompositor {
                 }
                 screenshot::save_screenshot(&mut self.renderer, &self.state);
                 if crate::trace::enabled() {
-                    let base_path = self.trace_file.as_deref().unwrap_or("/tmp/termway_trace.json");
+                    let base_path = self
+                        .trace_file
+                        .as_deref()
+                        .unwrap_or("/tmp/termway_trace.json");
                     let _ = crate::trace::writer::dump_snapshot(base_path);
                 }
             }
@@ -1081,7 +1195,10 @@ impl TermwayCompositor {
                 let _ = std::fs::write(&state_file, json);
                 log_line(format!("[test] Dumped GUI state to {}", state_file));
                 if crate::trace::enabled() {
-                    let base_path = self.trace_file.as_deref().unwrap_or("/tmp/termway_trace.json");
+                    let base_path = self
+                        .trace_file
+                        .as_deref()
+                        .unwrap_or("/tmp/termway_trace.json");
                     let _ = crate::trace::writer::dump_snapshot(base_path);
                 }
             }
@@ -1091,7 +1208,10 @@ impl TermwayCompositor {
                 let now = std::time::Instant::now();
                 if let Some(last) = self.last_trace_flush {
                     if now.duration_since(last).as_secs() >= self.trace_flush_secs {
-                        let base_path = self.trace_file.as_deref().unwrap_or("/tmp/termway_trace.json");
+                        let base_path = self
+                            .trace_file
+                            .as_deref()
+                            .unwrap_or("/tmp/termway_trace.json");
                         let _ = crate::trace::writer::dump_snapshot(base_path);
                         self.last_trace_flush = Some(now);
                     }
@@ -1102,9 +1222,13 @@ impl TermwayCompositor {
         }
 
         if self.profile_enabled {
-            self.metrics.print_summary(&self.backend, self.state.start_time);
+            self.metrics
+                .print_summary(&self.backend, self.state.start_time);
         } else if crate::trace::enabled() {
-            let trace_path = self.trace_file.as_deref().unwrap_or("/tmp/termway_trace.json");
+            let trace_path = self
+                .trace_file
+                .as_deref()
+                .unwrap_or("/tmp/termway_trace.json");
             let _ = crate::trace::writer::dump_to_file(trace_path);
         }
 
@@ -1152,23 +1276,29 @@ impl TermwayCompositor {
         self.damage_tracker.resize(phys_w, phys_h);
         self.backend.resize(new_size);
 
-        let refresh_mhz = (1_000_000_000u64 / self.target_frame_duration.as_nanos().max(1) as u64 * 1000) as i32;
+        let refresh_mhz =
+            (1_000_000_000u64 / self.target_frame_duration.as_nanos().max(1) as u64 * 1000) as i32;
         let new_mode = smithay::output::Mode {
             size: (phys_w as i32, phys_h as i32).into(),
             refresh: refresh_mhz,
         };
-        self.state.output.change_current_state(Some(new_mode), None, None, None);
+        self.state
+            .output
+            .change_current_state(Some(new_mode), None, None, None);
         self.state.output.set_preferred(new_mode);
 
         if self.state.enable_wm {
-            self.state.wm.update_layout_for_resize(self.state.width, self.state.height);
+            self.state
+                .wm
+                .update_layout_for_resize(self.state.width, self.state.height);
         } else {
             for m_win in &mut self.state.wm.windows {
                 if let WindowSurface::Wayland(ref window) = m_win.surface {
                     window.with_pending_state(|state| {
                         state.states.set(xdg_toplevel::State::Activated);
                         state.states.set(xdg_toplevel::State::Maximized);
-                        state.size = Some((self.state.width as i32, self.state.height as i32).into());
+                        state.size =
+                            Some((self.state.width as i32, self.state.height as i32).into());
                     });
                     window.send_configure();
                 }
@@ -1230,15 +1360,26 @@ impl TermwayCompositor {
                         let inner = &input_str[start + 4..start + end_offset];
                         let parts: Vec<&str> = inner.split(';').collect();
                         if parts.len() == 2 {
-                            if let (Ok(h), Ok(w)) = (parts[0].parse::<u16>(), parts[1].parse::<u16>()) {
+                            if let (Ok(h), Ok(w)) =
+                                (parts[0].parse::<u16>(), parts[1].parse::<u16>())
+                            {
                                 if w > 0 && h > 0 {
-                                    log_line(format!("[termway] Terminal reported cell size: {}x{}px", w, h));
+                                    log_line(format!(
+                                        "[termway] Terminal reported cell size: {}x{}px",
+                                        w, h
+                                    ));
                                     self.cell_size_queried = true;
                                     let mut new_size = self.backend.term_size();
                                     new_size.cell_width_px = w;
                                     new_size.cell_height_px = h;
-                                    new_size.width_px = new_size.cols.saturating_mul(w).min(MAX_DISPLAY_WIDTH as u16);
-                                    new_size.height_px = new_size.rows.saturating_mul(h).min(MAX_DISPLAY_HEIGHT as u16);
+                                    new_size.width_px = new_size
+                                        .cols
+                                        .saturating_mul(w)
+                                        .min(MAX_DISPLAY_WIDTH as u16);
+                                    new_size.height_px = new_size
+                                        .rows
+                                        .saturating_mul(h)
+                                        .min(MAX_DISPLAY_HEIGHT as u16);
                                     self.apply_terminal_size(new_size);
                                 }
                             }
@@ -1256,9 +1397,14 @@ impl TermwayCompositor {
                         let inner = &input_str[start + 4..start + end_offset];
                         let parts: Vec<&str> = inner.split(';').collect();
                         if parts.len() == 2 {
-                            if let (Ok(h), Ok(w)) = (parts[0].parse::<u16>(), parts[1].parse::<u16>()) {
+                            if let (Ok(h), Ok(w)) =
+                                (parts[0].parse::<u16>(), parts[1].parse::<u16>())
+                            {
                                 if w > 0 && h > 0 {
-                                    log_line(format!("[termway] Terminal reported window size: {}x{}px", w, h));
+                                    log_line(format!(
+                                        "[termway] Terminal reported window size: {}x{}px",
+                                        w, h
+                                    ));
                                     if !self.cell_size_queried {
                                         let mut new_size = self.backend.term_size();
                                         if let Some(res) = w.checked_div(new_size.cols) {
@@ -1267,8 +1413,14 @@ impl TermwayCompositor {
                                         if let Some(res) = h.checked_div(new_size.rows) {
                                             new_size.cell_height_px = res.max(1);
                                         }
-                                        new_size.width_px = new_size.cols.saturating_mul(new_size.cell_width_px).min(MAX_DISPLAY_WIDTH as u16);
-                                        new_size.height_px = new_size.rows.saturating_mul(new_size.cell_height_px).min(MAX_DISPLAY_HEIGHT as u16);
+                                        new_size.width_px = new_size
+                                            .cols
+                                            .saturating_mul(new_size.cell_width_px)
+                                            .min(MAX_DISPLAY_WIDTH as u16);
+                                        new_size.height_px = new_size
+                                            .rows
+                                            .saturating_mul(new_size.cell_height_px)
+                                            .min(MAX_DISPLAY_HEIGHT as u16);
                                         self.apply_terminal_size(new_size);
                                     }
                                 }
@@ -1309,7 +1461,9 @@ impl TermwayCompositor {
                         let mut utf8_batch = String::new();
                         utf8_batch.push(first_ch);
                         self.input_buffer.drain(..consumed);
-                        while let Some((next_ev, next_consumed)) = KeyboardParser::parse(&self.input_buffer) {
+                        while let Some((next_ev, next_consumed)) =
+                            KeyboardParser::parse(&self.input_buffer)
+                        {
                             if let KeyCode::Char(next_ch) = next_ev.code {
                                 if !next_ch.is_ascii() {
                                     utf8_batch.push(next_ch);
@@ -1349,7 +1503,10 @@ impl TermwayCompositor {
     }
 
     fn handle_bracketed_paste(&mut self, text: String) {
-        log_line(format!("[termway] Bracketed paste received ({} bytes)", text.len()));
+        log_line(format!(
+            "[termway] Bracketed paste received ({} bytes)",
+            text.len()
+        ));
         let bytes = text.into_bytes();
         self.state.clipboard_text = bytes.clone();
         self.state.primary_selection_text = bytes.clone();
@@ -1491,7 +1648,8 @@ impl Drop for TermwayCompositor {
         if self.socket_name != "wayland-0" {
             if let Ok(runtime_dir) = std::env::var("XDG_RUNTIME_DIR") {
                 let sock_path = std::path::Path::new(&runtime_dir).join(&self.socket_name);
-                let lock_path = std::path::Path::new(&runtime_dir).join(format!("{}.lock", self.socket_name));
+                let lock_path =
+                    std::path::Path::new(&runtime_dir).join(format!("{}.lock", self.socket_name));
                 let _ = std::fs::remove_file(sock_path);
                 let _ = std::fs::remove_file(lock_path);
             }

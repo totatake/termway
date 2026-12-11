@@ -67,14 +67,17 @@ fn parse_keys(control: &str) -> HashMap<String, String> {
         .split(',')
         .filter(|kv| !kv.is_empty())
         .map(|kv| {
-            let (k, v) = kv.split_once('=').unwrap_or_else(|| panic!("bad key {kv:?}"));
+            let (k, v) = kv
+                .split_once('=')
+                .unwrap_or_else(|| panic!("bad key {kv:?}"));
             (k.to_string(), v.to_string())
         })
         .collect()
 }
 
 fn key_u32(keys: &HashMap<String, String>, k: &str) -> Option<u32> {
-    keys.get(k).map(|v| v.parse().unwrap_or_else(|_| panic!("bad {k}={v}")))
+    keys.get(k)
+        .map(|v| v.parse().unwrap_or_else(|_| panic!("bad {k}={v}")))
 }
 
 impl KittyScreen {
@@ -126,14 +129,18 @@ impl KittyScreen {
     }
 
     fn check_guard(&self) {
-        let Some((before, serial)) = &self.guard else { return };
+        let Some((before, serial)) = &self.guard else {
+            return;
+        };
         if *serial != self.base_serial {
             return;
         }
         let now = self.overlay_cells();
         if let Some(i) = before.iter().zip(&now).position(|(b, n)| *b && !*n) {
             let (r, c) = (i as u32 / self.cols, i as u32 % self.cols);
-            panic!("mid-stream: cell (col {c}, row {r}) covered at frame start shows the stale base");
+            panic!(
+                "mid-stream: cell (col {c}, row {r}) covered at frame start shows the stale base"
+            );
         }
     }
 
@@ -150,8 +157,14 @@ impl KittyScreen {
                     let params = std::str::from_utf8(&out[i + 2..j]).unwrap();
                     if out[j] == b'H' {
                         let mut it = params.split(';');
-                        let r = it.next().filter(|s| !s.is_empty()).map_or(1, |s| s.parse().unwrap());
-                        let c = it.next().filter(|s| !s.is_empty()).map_or(1, |s| s.parse().unwrap());
+                        let r = it
+                            .next()
+                            .filter(|s| !s.is_empty())
+                            .map_or(1, |s| s.parse().unwrap());
+                        let c = it
+                            .next()
+                            .filter(|s| !s.is_empty())
+                            .map_or(1, |s| s.parse().unwrap());
                         self.cur_row = r;
                         self.cur_col = c;
                     }
@@ -173,7 +186,10 @@ impl KittyScreen {
                 other => panic!("unexpected escape introducer {other:#x} at offset {i}"),
             }
         }
-        assert!(self.pending.is_none(), "chunked transmission left open at end of frame");
+        assert!(
+            self.pending.is_none(),
+            "chunked transmission left open at end of frame"
+        );
     }
 
     fn apc(&mut self, body: &str) {
@@ -192,11 +208,18 @@ impl KittyScreen {
         }
 
         if keys.contains_key("i") {
-            assert_eq!(keys.get("q").map(String::as_str), Some("2"), "command with image id needs q=2: {control}");
+            assert_eq!(
+                keys.get("q").map(String::as_str),
+                Some("2"),
+                "command with image id needs q=2: {control}"
+            );
         }
         let action = keys.get("a").map_or("t", String::as_str);
         if action == "d" {
-            assert!(self.allow_delete, "the encoder must never delete images: {control}");
+            assert!(
+                self.allow_delete,
+                "the encoder must never delete images: {control}"
+            );
             match keys.get("d").map_or("a", String::as_str) {
                 "a" | "A" => self.placements.clear(),
                 "i" | "I" => {
@@ -219,7 +242,10 @@ impl KittyScreen {
 
     fn finish(&mut self, keys: HashMap<String, String>, data: Vec<u8>) {
         let action = keys.get("a").map_or("t", String::as_str).to_string();
-        assert!(action == "T" || action == "t", "unsupported action a={action}");
+        assert!(
+            action == "T" || action == "t",
+            "unsupported action a={action}"
+        );
         let raw = if keys.get("o").is_some_and(|o| o == "z") {
             miniz_oxide::inflate::decompress_to_vec_zlib(&data).expect("valid zlib")
         } else {
@@ -229,7 +255,10 @@ impl KittyScreen {
         let h = key_u32(&keys, "v").expect("v");
         let rgba = match key_u32(&keys, "f").unwrap_or(32) {
             32 => raw,
-            24 => raw.chunks_exact(3).flat_map(|p| [p[0], p[1], p[2], 255]).collect(),
+            24 => raw
+                .chunks_exact(3)
+                .flat_map(|p| [p[0], p[1], p[2], 255])
+                .collect(),
             f => panic!("unsupported format f={f}"),
         };
         assert_eq!(rgba.len(), (w * h * 4) as usize, "payload size mismatch");
@@ -238,7 +267,15 @@ impl KittyScreen {
             self.base_serial += 1;
         }
         let visible = rgba.chunks_exact(4).any(|p| p[3] != 0);
-        self.images.insert(id, Image { w, h, rgba, visible });
+        self.images.insert(
+            id,
+            Image {
+                w,
+                h,
+                rgba,
+                visible,
+            },
+        );
         // Re-transmitting an id replaces the image and drops its old placements.
         self.placements.remove(&id);
         if action == "T" {
@@ -247,7 +284,13 @@ impl KittyScreen {
             let z = keys.get("z").map_or(0, |z| z.parse().unwrap());
             self.placements.insert(
                 id,
-                Placement { col: self.cur_col, row: self.cur_row, cols, rows, z },
+                Placement {
+                    col: self.cur_col,
+                    row: self.cur_row,
+                    cols,
+                    rows,
+                    z,
+                },
             );
         }
     }
@@ -316,8 +359,14 @@ impl KittyScreen {
             let got = &canvas[((y * cw) * 4) as usize..((y * cw + width) * 4) as usize];
             let want = &expected[((y * width) * 4) as usize..(((y + 1) * width) * 4) as usize];
             if got != want {
-                let x = got.chunks_exact(4).zip(want.chunks_exact(4)).position(|(a, b)| a != b).unwrap();
-                panic!("{ctx}: visible pixel ({x},{y}) differs from source (ghosting or lost update)");
+                let x = got
+                    .chunks_exact(4)
+                    .zip(want.chunks_exact(4))
+                    .position(|(a, b)| a != b)
+                    .unwrap();
+                panic!(
+                    "{ctx}: visible pixel ({x},{y}) differs from source (ghosting or lost update)"
+                );
             }
         }
     }
@@ -334,7 +383,10 @@ impl Lcg {
         Self(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15).wrapping_add(1))
     }
     fn next(&mut self) -> u32 {
-        self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        self.0 = self
+            .0
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
         (self.0 >> 33) as u32
     }
 }
@@ -386,19 +438,37 @@ impl Desktop {
     }
 
     fn initial(w: u32, h: u32) -> Self {
-        let mut d = Desktop { w, h, px: vec![0; (w * h * 4) as usize] };
+        let mut d = Desktop {
+            w,
+            h,
+            px: vec![0; (w * h * 4) as usize],
+        };
         d.fill(0, 0, w, h, [40, 44, 52]);
         // Window A: light editor
         d.fill(100, 100, 1100, 23, [60, 60, 70]);
         d.fill(100, 123, 1100, 677, [250, 250, 250]);
         for l in 0..28 {
-            d.text_line(110, 130 + l * CH, 100, 10 + l as u64, [20, 20, 20], [250, 250, 250]);
+            d.text_line(
+                110,
+                130 + l * CH,
+                100,
+                10 + l as u64,
+                [20, 20, 20],
+                [250, 250, 250],
+            );
         }
         // Window B: dark terminal
         d.fill(1300, 150, 1150, 23, [60, 60, 70]);
         d.fill(1300, 173, 1150, 877, [30, 30, 30]);
         for l in 0..37 {
-            d.text_line(1310, 180 + l * CH, 113, 500 + l as u64, [200, 200, 200], [30, 30, 30]);
+            d.text_line(
+                1310,
+                180 + l * CH,
+                113,
+                500 + l as u64,
+                [200, 200, 200],
+                [30, 30, 30],
+            );
         }
         // Panel
         d.fill(0, h - 30, w, 30, [20, 20, 25]);
@@ -463,26 +533,50 @@ impl Scenario {
                 } else {
                     let (x, y) = (d.w - 12 * CW, d.h - 27);
                     for k in 0..8 {
-                        d.glyph(x + k * CW, y, 70_000 + f64_ * 8 + k as u64, [230, 230, 230], [20, 20, 25]);
+                        d.glyph(
+                            x + k * CW,
+                            y,
+                            70_000 + f64_ * 8 + k as u64,
+                            [230, 230, 230],
+                            [20, 20, 25],
+                        );
                     }
                 }
             }
             Scenario::Typing => {
                 let col = (f % 90) as u32;
                 let line = (f / 90) as u32;
-                d.glyph(110 + col * CW, 130 + (20 + line) * CH, 90_000 + f64_, [20, 20, 20], [250, 250, 250]);
+                d.glyph(
+                    110 + col * CW,
+                    130 + (20 + line) * CH,
+                    90_000 + f64_,
+                    [20, 20, 20],
+                    [250, 250, 250],
+                );
             }
             Scenario::TwoWindows => {
                 let mut r = Lcg::new(f64_ + 7);
                 for _ in 0..6 {
                     let c = r.next() % 20;
                     let l = r.next() % 5;
-                    d.glyph(150 + c * CW, 200 + l * CH, r.next() as u64, [20, 20, 20], [250, 250, 250]);
+                    d.glyph(
+                        150 + c * CW,
+                        200 + l * CH,
+                        r.next() as u64,
+                        [20, 20, 20],
+                        [250, 250, 250],
+                    );
                 }
                 for _ in 0..6 {
                     let c = r.next() % 15;
                     let l = r.next() % 4;
-                    d.glyph(2200 + c * CW, 900 + l * CH, r.next() as u64, [200, 200, 200], [30, 30, 30]);
+                    d.glyph(
+                        2200 + c * CW,
+                        900 + l * CH,
+                        r.next() as u64,
+                        [200, 200, 200],
+                        [30, 30, 30],
+                    );
                 }
             }
             Scenario::Scroll => {
@@ -494,11 +588,24 @@ impl Scenario {
                     let len = ((x1 - x0) * 4) as usize;
                     d.px.copy_within(src..src + len, dst);
                 }
-                d.text_line(x0, y1 - CH, 113, 3_000 + f64_, [200, 200, 200], [30, 30, 30]);
+                d.text_line(
+                    x0,
+                    y1 - CH,
+                    113,
+                    3_000 + f64_,
+                    [200, 200, 200],
+                    [30, 30, 30],
+                );
             }
             Scenario::SmallSameSpot => {
                 for k in 0..4 {
-                    d.glyph(1200 + k * CW, 600, 40_000 + f64_ * 4 + k as u64, [20, 20, 20], [250, 250, 250]);
+                    d.glyph(
+                        1200 + k * CW,
+                        600,
+                        40_000 + f64_ * 4 + k as u64,
+                        [20, 20, 20],
+                        [250, 250, 250],
+                    );
                 }
             }
             Scenario::MovingPointer => {
@@ -525,7 +632,11 @@ impl Scenario {
                 }
                 for y in 0..PH {
                     for x in 0..=(y.min(PW - 1)) {
-                        let c = if x == 0 || x == y.min(PW - 1) || y == PH - 1 { [0, 0, 0] } else { [255, 255, 255] };
+                        let c = if x == 0 || x == y.min(PW - 1) || y == PH - 1 {
+                            [0, 0, 0]
+                        } else {
+                            [255, 255, 255]
+                        };
                         d.put(nx + x, ny + y, c);
                     }
                 }
@@ -533,7 +644,14 @@ impl Scenario {
             Scenario::TextLineAndScrollbar => {
                 // Last line of window B plus its full-height scrollbar column: an L that
                 // DamageTracker reports as separate rects.
-                d.text_line(1310, 180 + 36 * CH, 112, 5_000 + f64_, [200, 200, 200], [30, 30, 30]);
+                d.text_line(
+                    1310,
+                    180 + 36 * CH,
+                    112,
+                    5_000 + f64_,
+                    [200, 200, 200],
+                    [30, 30, 30],
+                );
                 for y in 173..1050 {
                     let v = 40 + ((y + f as u32 * 7) % 64) as u8 * 2;
                     d.fill(2438, y, 10, 1, [v, v, v]);
@@ -544,7 +662,13 @@ impl Scenario {
                     for i in 0..4 {
                         for k in 0..2 {
                             let seed = 20_000 + f64_ * 32 + (j * 8 + i * 2 + k) as u64;
-                            d.glyph(150 + i * 620 + k * CW, 120 + j * 300, seed, [20, 20, 20], [250, 250, 250]);
+                            d.glyph(
+                                150 + i * 620 + k * CW,
+                                120 + j * 300,
+                                seed,
+                                [20, 20, 20],
+                                [250, 250, 250],
+                            );
                         }
                     }
                 }
@@ -574,7 +698,11 @@ fn new_encoder(jpeg: bool) -> KittyStreamEncoder {
 /// The encoder must never delete images (Ghostty use-after-free) nor edit frames (Zellij).
 fn assert_no_delete_or_frame_edit(out: &[u8], ctx: &str) {
     for bad in [b"a=d", b"a=f"] {
-        assert!(!out.windows(3).any(|w| w == bad), "{ctx}: encoder emitted {}", String::from_utf8_lossy(bad));
+        assert!(
+            !out.windows(3).any(|w| w == bad),
+            "{ctx}: encoder emitted {}",
+            String::from_utf8_lossy(bad)
+        );
     }
 }
 
@@ -588,13 +716,20 @@ fn scenario_name(s: Scenario, jpeg: bool) -> String {
 
 /// Runs `frames` frames of a scenario after an initial full frame (not counted in the stats).
 /// With `screen`, replays every frame's output and checks the composed picture.
-fn run_scenario(s: Scenario, jpeg: bool, frames: usize, mut screen: Option<&mut KittyScreen>) -> Stats {
+fn run_scenario(
+    s: Scenario,
+    jpeg: bool,
+    frames: usize,
+    mut screen: Option<&mut KittyScreen>,
+) -> Stats {
     let mut d = Desktop::initial(W, H);
     let mut tracker = DamageTracker::new(W, H, 32);
     let _ = tracker.track_damage(&d.px);
     let mut enc = new_encoder(jpeg);
     let mut out = Vec::new();
-    enc.encode_frame_into(&d.px, W, H, COLS, ROWS, CW as u16, CH as u16, None, false, &mut out);
+    enc.encode_frame_into(
+        &d.px, W, H, COLS, ROWS, CW as u16, CH as u16, None, false, &mut out,
+    );
     if let Some(scr) = screen.as_deref_mut() {
         scr.feed(&out);
         scr.assert_matches(&d.px, W, H, &format!("{} frame iniziale", s.name()));
@@ -605,8 +740,18 @@ fn run_scenario(s: Scenario, jpeg: bool, frames: usize, mut screen: Option<&mut 
         s.step(&mut d, f, &mut save_under);
         let damage = tracker.track_damage(&d.px);
         let t = Instant::now();
-        let partial =
-            enc.encode_frame_into(&d.px, W, H, COLS, ROWS, CW as u16, CH as u16, Some(&damage), false, &mut out);
+        let partial = enc.encode_frame_into(
+            &d.px,
+            W,
+            H,
+            COLS,
+            ROWS,
+            CW as u16,
+            CH as u16,
+            Some(&damage),
+            false,
+            &mut out,
+        );
         st.encode += t.elapsed();
         st.frames += 1;
         st.bytes += out.len();
@@ -642,7 +787,13 @@ fn test_kitty_partial_scenarios_reconstruct_exactly() {
 fn test_kitty_partial_repeated_sparse_damage_never_rebases() {
     for (s, jpeg) in REPEATED_SPARSE {
         let st = run_scenario(s, jpeg, 40, None);
-        assert_eq!(st.rebase, 0, "{}: {} rebases in 40 frames", scenario_name(s, jpeg), st.rebase);
+        assert_eq!(
+            st.rebase,
+            0,
+            "{}: {} rebases in 40 frames",
+            scenario_name(s, jpeg),
+            st.rebase
+        );
     }
 }
 
@@ -655,7 +806,12 @@ fn scribble(d: &mut Desktop, x: u32, y: u32, w: u32, h: u32, seed: u64) -> Damag
             d.put(xx, yy, [v, 255 - v, v / 2]);
         }
     }
-    DamageRect { x, y, width: w, height: h }
+    DamageRect {
+        x,
+        y,
+        width: w,
+        height: h,
+    }
 }
 
 /// An overlay absorbed into one with a higher slot frees its slot; a new overlay in the same frame
@@ -664,12 +820,18 @@ fn scribble(d: &mut Desktop, x: u32, y: u32, w: u32, h: u32, seed: u64) -> Damag
 fn test_kitty_absorbed_overlay_slot_is_not_reused_mid_frame() {
     let (cols, rows) = (80u16, 30u16);
     let (w, h) = (cols as u32 * CW, rows as u32 * CH);
-    let mut d = Desktop { w, h, px: vec![0; (w * h * 4) as usize] };
+    let mut d = Desktop {
+        w,
+        h,
+        px: vec![0; (w * h * 4) as usize],
+    };
     d.fill(0, 0, w, h, [40, 44, 52]);
     let mut enc = new_encoder(false);
     let mut scr = KittyScreen::new(cols, rows, CW, CH);
     let mut out = Vec::new();
-    enc.encode_frame_into(&d.px, w, h, cols, rows, CW as u16, CH as u16, None, false, &mut out);
+    enc.encode_frame_into(
+        &d.px, w, h, cols, rows, CW as u16, CH as u16, None, false, &mut out,
+    );
     scr.feed(&out);
     // A: cells 0..2 x 0..1 (slot 0); B: cells 2..4 x 1..3 (slot 1), touching A only at a corner.
     // Then a rect touching B whose union with B touches A (absorbed into slot 1) plus a far rect.
@@ -684,8 +846,18 @@ fn test_kitty_absorbed_overlay_slot_is_not_reused_mid_frame() {
             .enumerate()
             .map(|(k, &(x, y, rw, rh))| scribble(&mut d, x, y, rw, rh, (f * 10 + k) as u64))
             .collect();
-        let partial =
-            enc.encode_frame_into(&d.px, w, h, cols, rows, CW as u16, CH as u16, Some(&damage), false, &mut out);
+        let partial = enc.encode_frame_into(
+            &d.px,
+            w,
+            h,
+            cols,
+            rows,
+            CW as u16,
+            CH as u16,
+            Some(&damage),
+            false,
+            &mut out,
+        );
         assert!(partial, "frame {f} must be partial");
         assert_no_delete_or_frame_edit(&out, &format!("frame {f}"));
         scr.feed_frame(&out);
@@ -699,14 +871,20 @@ fn test_kitty_absorbed_overlay_slot_is_not_reused_mid_frame() {
 fn test_kitty_partial_random_damage_reconstructs_exactly() {
     let (cols, rows) = (80u16, 30u16);
     let (w, h) = (cols as u32 * CW, rows as u32 * CH);
-    let mut d = Desktop { w, h, px: vec![0; (w * h * 4) as usize] };
+    let mut d = Desktop {
+        w,
+        h,
+        px: vec![0; (w * h * 4) as usize],
+    };
     d.fill(0, 0, w, h, [40, 44, 52]);
     let mut enc = new_encoder(false);
     let mut scr = KittyScreen::new(cols, rows, CW, CH);
     let mut out = Vec::new();
     let mut r = Lcg::new(12345);
     let mut partial = 0;
-    enc.encode_frame_into(&d.px, w, h, cols, rows, CW as u16, CH as u16, None, false, &mut out);
+    enc.encode_frame_into(
+        &d.px, w, h, cols, rows, CW as u16, CH as u16, None, false, &mut out,
+    );
     scr.feed(&out);
     for f in 0..600 {
         let mut damage = Vec::new();
@@ -719,19 +897,43 @@ fn test_kitty_partial_random_damage_reconstructs_exactly() {
             let mut g = Lcg::new(r.next() as u64);
             for yy in y..y + rh {
                 for xx in x..x + rw {
-                    let v = if g.next().is_multiple_of(3) { [255 - c[0], c[1], 255 - c[2]] } else { c };
+                    let v = if g.next().is_multiple_of(3) {
+                        [255 - c[0], c[1], 255 - c[2]]
+                    } else {
+                        c
+                    };
                     d.put(xx, yy, v);
                 }
             }
-            damage.push(DamageRect { x, y, width: rw, height: rh });
+            damage.push(DamageRect {
+                x,
+                y,
+                width: rw,
+                height: rh,
+            });
         }
         let needs_clear = f % 97 == 96;
         if needs_clear {
             // What the backend prepends on needs_clear (src/backend/terminal.rs).
             scr.feed_prefix_with_delete(b"\x1b[2J\x1b[H\x1b_Ga=d,d=i,i=2,q=2\x1b\\");
         }
-        let dmg = if needs_clear { None } else { Some(damage.as_slice()) };
-        if enc.encode_frame_into(&d.px, w, h, cols, rows, CW as u16, CH as u16, dmg, needs_clear, &mut out) {
+        let dmg = if needs_clear {
+            None
+        } else {
+            Some(damage.as_slice())
+        };
+        if enc.encode_frame_into(
+            &d.px,
+            w,
+            h,
+            cols,
+            rows,
+            CW as u16,
+            CH as u16,
+            dmg,
+            needs_clear,
+            &mut out,
+        ) {
             partial += 1;
         }
         assert_no_delete_or_frame_edit(&out, &format!("random frame {f}"));
@@ -748,7 +950,15 @@ fn bench_kitty_partial_scenarios() {
     const RUNS: usize = 3;
     println!(
         "BENCH {:<29} {:>6} {:>12} {:>10} {:>7} {:>6} {:>5} {:>11} {:>10}",
-        "scenario", "frames", "bytes_tot", "bytes/fr", "partial", "rebase", "skip", "enc_ms_tot", "enc_us/fr"
+        "scenario",
+        "frames",
+        "bytes_tot",
+        "bytes/fr",
+        "partial",
+        "rebase",
+        "skip",
+        "enc_ms_tot",
+        "enc_us/fr"
     );
     let jpeg_runs = REPEATED_SPARSE.iter().filter(|(_, jpeg)| *jpeg).copied();
     for (s, jpeg) in SCENARIOS.iter().map(|&s| (s, false)).chain(jpeg_runs) {
@@ -781,14 +991,52 @@ fn test_kitty_jpeg_partial_keeps_single_cumulative_overlay() {
     enc.set_enable_partial(true);
     enc.set_use_jpeg(true);
     let mut out = Vec::new();
-    enc.encode_frame_into(&rgba, w, h, cols, rows, CW as u16, CH as u16, None, false, &mut out);
-    let d1 = [DamageRect { x: 20, y: 30, width: 20, height: 10 }];
-    assert!(enc.encode_frame_into(&rgba, w, h, cols, rows, CW as u16, CH as u16, Some(&d1), false, &mut out));
+    enc.encode_frame_into(
+        &rgba, w, h, cols, rows, CW as u16, CH as u16, None, false, &mut out,
+    );
+    let d1 = [DamageRect {
+        x: 20,
+        y: 30,
+        width: 20,
+        height: 10,
+    }];
+    assert!(enc.encode_frame_into(
+        &rgba,
+        w,
+        h,
+        cols,
+        rows,
+        CW as u16,
+        CH as u16,
+        Some(&d1),
+        false,
+        &mut out
+    ));
     // Disjoint damage: grows the one overlay (cols 2..7) instead of opening i=3
-    let d2 = [DamageRect { x: 60, y: 30, width: 10, height: 10 }];
-    assert!(enc.encode_frame_into(&rgba, w, h, cols, rows, CW as u16, CH as u16, Some(&d2), false, &mut out));
+    let d2 = [DamageRect {
+        x: 60,
+        y: 30,
+        width: 10,
+        height: 10,
+    }];
+    assert!(enc.encode_frame_into(
+        &rgba,
+        w,
+        h,
+        cols,
+        rows,
+        CW as u16,
+        CH as u16,
+        Some(&d2),
+        false,
+        &mut out
+    ));
     let s = String::from_utf8(out).unwrap();
-    assert!(s.starts_with("\x1b[2;3H\x1b_Ga=T,q=2,i=2,p=1,C=1,f=101,"), "{}", &s[..60]);
+    assert!(
+        s.starts_with("\x1b[2;3H\x1b_Ga=T,q=2,i=2,p=1,C=1,f=101,"),
+        "{}",
+        &s[..60]
+    );
     assert!(s.contains("s=50,v=23,c=5,r=1"));
     assert!(!s.contains("i=3"));
 }

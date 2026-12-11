@@ -39,7 +39,11 @@ impl fmt::Display for TermwayError {
             Self::DbusSession(msg) => write!(f, "{}", msg),
             Self::Renderer(msg) => write!(f, "Renderer error: {}", msg),
             Self::ClientSpawn { command, source } => {
-                write!(f, "Failed to execute client command '{}': {}", command, source)
+                write!(
+                    f,
+                    "Failed to execute client command '{}': {}",
+                    command, source
+                )
             }
             Self::ClientFailed(msg) => write!(f, "{}", msg),
             Self::ConfigParse(err) => write!(f, "Invalid numeric argument: {}", err),
@@ -87,4 +91,3 @@ impl From<smithay::reexports::wayland_server::backend::InitError> for TermwayErr
         Self::Io(std::io::Error::other(err))
     }
 }
-

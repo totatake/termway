@@ -54,14 +54,24 @@ fn test_cursor_image_does_not_override_decoration_hover_and_never_locks_pointer(
     let dh = display.handle();
     let mut state = TermwayState::new(&dh, 800, 600, true);
 
-    let win = ManagedWindow::new_dummy(1, "W".into(), Point::from((100, 100)), Size::from((400, 300)));
+    let win = ManagedWindow::new_dummy(
+        1,
+        "W".into(),
+        Point::from((100, 100)),
+        Size::from((400, 300)),
+    );
     state.wm.windows.push(win);
     let mut child = None;
 
     // Hover over the left resize border -> compositor owns the cursor
     let hover_left = MouseEvent {
-        button: MouseButton::None, action: MouseAction::Move,
-        col: 100, row: 201, shift: false, meta: false, ctrl: false,
+        button: MouseButton::None,
+        action: MouseAction::Move,
+        col: 100,
+        row: 201,
+        shift: false,
+        meta: false,
+        ctrl: false,
     };
     dispatch_mouse_event(&mut state, 800, 600, 800, 600, &hover_left, &mut child);
     assert_eq!(state.current_cursor_shape, "ew-resize");
@@ -75,8 +85,13 @@ fn test_cursor_image_does_not_override_decoration_hover_and_never_locks_pointer(
 
     // Moving to the desktop background clears the flag; client cursors apply again
     let hover_bg = MouseEvent {
-        button: MouseButton::None, action: MouseAction::Move,
-        col: 21, row: 21, shift: false, meta: false, ctrl: false,
+        button: MouseButton::None,
+        action: MouseAction::Move,
+        col: 21,
+        row: 21,
+        shift: false,
+        meta: false,
+        ctrl: false,
     };
     dispatch_mouse_event(&mut state, 800, 600, 800, 600, &hover_bg, &mut child);
     assert!(!state.pointer_on_decoration);
@@ -101,7 +116,6 @@ fn test_xwayland_state_and_shell() {
     assert!(state.xwayland_error.is_some());
 }
 
-
 #[test]
 fn test_output_and_data_device() {
     let display = Display::<TermwayState>::new().expect("Failed to create Wayland Display");
@@ -109,14 +123,17 @@ fn test_output_and_data_device() {
 
     let state = TermwayState::new(&dh, 1024, 768, true);
     assert_eq!(state.output.name(), "termway-0");
-    assert_eq!(state.output.current_mode().unwrap().size, (1024, 768).into());
+    assert_eq!(
+        state.output.current_mode().unwrap().size,
+        (1024, 768).into()
+    );
 }
 
 #[test]
 fn test_window_geometry_and_decorations() {
     use smithay::utils::{Point, Size};
-    use termway::compositor::window::{ManagedWindow, TITLEBAR_HEIGHT, BORDER_WIDTH, BUTTON_SIZE};
     use termway::compositor::decoration::DecorationRenderer;
+    use termway::compositor::window::{ManagedWindow, BORDER_WIDTH, BUTTON_SIZE, TITLEBAR_HEIGHT};
 
     let loc = Point::from((50, 60));
     let size = Size::from((200, 150));
@@ -127,12 +144,7 @@ fn test_window_geometry_and_decorations() {
     let fg_w = 200 + BORDER_WIDTH * 2;
     let fg_h = 150 + TITLEBAR_HEIGHT + BORDER_WIDTH * 2;
 
-    let dummy_window = ManagedWindow::new_dummy(
-        1,
-        "Test Window".to_string(),
-        loc,
-        size,
-    );
+    let dummy_window = ManagedWindow::new_dummy(1, "Test Window".to_string(), loc, size);
 
     let fg = dummy_window.frame_geometry();
     assert_eq!(fg.loc.x, fg_x);
@@ -153,12 +165,7 @@ fn test_window_geometry_and_decorations() {
     assert!(fg.contains(Point::from((resize_grip.loc.x + 5, resize_grip.loc.y + 5))));
 
     // Test decoration drawing on pixman image buffer
-    let mut image = pixman::Image::new(
-        pixman::FormatCode::A8B8G8R8,
-        300,
-        300,
-        true,
-    ).unwrap();
+    let mut image = pixman::Image::new(pixman::FormatCode::A8B8G8R8, 300, 300, true).unwrap();
 
     let deco = DecorationRenderer::new();
     deco.draw_decorations(&mut image, 300, 300, &dummy_window, 1.0);
@@ -167,8 +174,8 @@ fn test_window_geometry_and_decorations() {
 #[test]
 fn test_csd_window_no_double_decorations() {
     use smithay::utils::{Point, Size};
-    use termway::compositor::window::ManagedWindow;
     use termway::compositor::decoration::DecorationRenderer;
+    use termway::compositor::window::ManagedWindow;
 
     let loc = Point::from((50, 60));
     let size = Size::from((200, 150));
@@ -198,12 +205,7 @@ fn test_csd_window_no_double_decorations() {
     assert_eq!(grip.size.h, 0);
 
     // Drawing decorations on CSD window should be a no-op
-    let mut image = pixman::Image::new(
-        pixman::FormatCode::A8B8G8R8,
-        300,
-        300,
-        true,
-    ).unwrap();
+    let mut image = pixman::Image::new(pixman::FormatCode::A8B8G8R8, 300, 300, true).unwrap();
     let deco = DecorationRenderer::new();
     deco.draw_decorations(&mut image, 300, 300, &csd_window, 1.0);
 }
@@ -218,9 +220,24 @@ fn test_state_raise_window() {
 
     let mut state = TermwayState::new(&dh, 800, 600, true);
 
-    let win1 = ManagedWindow::new_dummy(1, "Window 1".into(), Point::from((10, 10)), Size::from((200, 150)));
-    let win2 = ManagedWindow::new_dummy(2, "Window 2".into(), Point::from((50, 50)), Size::from((200, 150)));
-    let win3 = ManagedWindow::new_dummy(3, "Window 3".into(), Point::from((90, 90)), Size::from((200, 150)));
+    let win1 = ManagedWindow::new_dummy(
+        1,
+        "Window 1".into(),
+        Point::from((10, 10)),
+        Size::from((200, 150)),
+    );
+    let win2 = ManagedWindow::new_dummy(
+        2,
+        "Window 2".into(),
+        Point::from((50, 50)),
+        Size::from((200, 150)),
+    );
+    let win3 = ManagedWindow::new_dummy(
+        3,
+        "Window 3".into(),
+        Point::from((90, 90)),
+        Size::from((200, 150)),
+    );
 
     state.wm.windows.push(win1);
     state.wm.windows.push(win2);
@@ -257,7 +274,12 @@ fn test_window_clamping_logic() {
     let screen_w = 800;
     let screen_h = 600;
 
-    let win = ManagedWindow::new_dummy(1, "Test Window".into(), Point::from((50, 50)), Size::from((700, 500)));
+    let win = ManagedWindow::new_dummy(
+        1,
+        "Test Window".into(),
+        Point::from((50, 50)),
+        Size::from((700, 500)),
+    );
 
     // Verify ManagedWindow::clamp_content_loc helper directly
     // With partial-offscreen drag support, window can move negative down to 48 - border - size.w = -653
@@ -322,28 +344,67 @@ fn test_window_8_direction_resize_hit_testing() {
     // Left = 99, Right = 501, Top = 77, Bottom = 401
 
     // Top-Left corner: (99, 77)
-    assert_eq!(win.resize_edge_at(Point::from((99, 77))), Some(ResizeEdge::TopLeft));
+    assert_eq!(
+        win.resize_edge_at(Point::from((99, 77))),
+        Some(ResizeEdge::TopLeft)
+    );
     // Top-Right corner: just below the titlebar button strip on the right edge
-    assert_eq!(win.resize_edge_at(Point::from((500, 104))), Some(ResizeEdge::TopRight));
+    assert_eq!(
+        win.resize_edge_at(Point::from((500, 104))),
+        Some(ResizeEdge::TopRight)
+    );
     // The [×]/[□]/[-] button strip and the invisible margin above/right of it must never be a resize zone
-    for (x, y) in [(500, 77), (503, 75), (508, 70), (490, 80), (480, 98), (459, 90), (439, 85)] {
-        assert_eq!(win.resize_edge_at(Point::from((x, y))), None, "({x},{y}) must not resize");
+    for (x, y) in [
+        (500, 77),
+        (503, 75),
+        (508, 70),
+        (490, 80),
+        (480, 98),
+        (459, 90),
+        (439, 85),
+    ] {
+        assert_eq!(
+            win.resize_edge_at(Point::from((x, y))),
+            None,
+            "({x},{y}) must not resize"
+        );
     }
     // Bottom-Left corner: (99, 401)
-    assert_eq!(win.resize_edge_at(Point::from((99, 401))), Some(ResizeEdge::BottomLeft));
+    assert_eq!(
+        win.resize_edge_at(Point::from((99, 401))),
+        Some(ResizeEdge::BottomLeft)
+    );
     // Bottom-Right corner: (500, 400) or inside grip (485, 385)
-    assert_eq!(win.resize_edge_at(Point::from((500, 400))), Some(ResizeEdge::BottomRight));
-    assert_eq!(win.resize_edge_at(Point::from((485, 385))), Some(ResizeEdge::BottomRight));
+    assert_eq!(
+        win.resize_edge_at(Point::from((500, 400))),
+        Some(ResizeEdge::BottomRight)
+    );
+    assert_eq!(
+        win.resize_edge_at(Point::from((485, 385))),
+        Some(ResizeEdge::BottomRight)
+    );
 
     // Edges (away from corners):
     // Left edge (x = 99, y = 200)
-    assert_eq!(win.resize_edge_at(Point::from((99, 200))), Some(ResizeEdge::Left));
+    assert_eq!(
+        win.resize_edge_at(Point::from((99, 200))),
+        Some(ResizeEdge::Left)
+    );
     // Right edge (x = 501, y = 200)
-    assert_eq!(win.resize_edge_at(Point::from((501, 200))), Some(ResizeEdge::Right));
+    assert_eq!(
+        win.resize_edge_at(Point::from((501, 200))),
+        Some(ResizeEdge::Right)
+    );
     // Top edge (x = 200, y = 77)
-    assert_eq!(win.resize_edge_at(Point::from((200, 77))), Some(ResizeEdge::Top));
+    assert_eq!(
+        win.resize_edge_at(Point::from((200, 77))),
+        Some(ResizeEdge::Top)
+    );
     // Bottom edge (x = 200, y = 401)
-    assert_eq!(win.resize_edge_at(Point::from((200, 401))), Some(ResizeEdge::Bottom));
+    assert_eq!(
+        win.resize_edge_at(Point::from((200, 401))),
+        Some(ResizeEdge::Bottom)
+    );
 
     // Content center: should return None
     assert_eq!(win.resize_edge_at(Point::from((200, 200))), None);
@@ -366,8 +427,13 @@ fn test_window_8_direction_resize_hit_testing() {
         Size::from((400, 300)),
     );
     assert_eq!(default_win.frame_geometry().loc.y, 42);
-    assert_eq!(default_win.resize_edge_at_margin(Point::from((200, 45)), 18), None);
-    assert!(default_win.titlebar_geometry().contains(Point::from((200, 45))));
+    assert_eq!(
+        default_win.resize_edge_at_margin(Point::from((200, 45)), 18),
+        None
+    );
+    assert!(default_win
+        .titlebar_geometry()
+        .contains(Point::from((200, 45))));
     assert_eq!(
         default_win.resize_edge_at_margin(Point::from((200, 27)), 18),
         Some(ResizeEdge::Top)
@@ -382,14 +448,38 @@ fn test_window_8_direction_resize_hit_testing() {
     );
     csd_win.has_ssd = false;
     // Outer border grabs:
-    assert_eq!(csd_win.resize_edge_at(Point::from((98, 200))), Some(ResizeEdge::Left));
-    assert_eq!(csd_win.resize_edge_at(Point::from((502, 200))), Some(ResizeEdge::Right));
-    assert_eq!(csd_win.resize_edge_at(Point::from((200, 98))), Some(ResizeEdge::Top));
-    assert_eq!(csd_win.resize_edge_at(Point::from((200, 402))), Some(ResizeEdge::Bottom));
-    assert_eq!(csd_win.resize_edge_at(Point::from((98, 98))), Some(ResizeEdge::TopLeft));
-    assert_eq!(csd_win.resize_edge_at(Point::from((502, 98))), Some(ResizeEdge::TopRight));
-    assert_eq!(csd_win.resize_edge_at(Point::from((98, 402))), Some(ResizeEdge::BottomLeft));
-    assert_eq!(csd_win.resize_edge_at(Point::from((502, 402))), Some(ResizeEdge::BottomRight));
+    assert_eq!(
+        csd_win.resize_edge_at(Point::from((98, 200))),
+        Some(ResizeEdge::Left)
+    );
+    assert_eq!(
+        csd_win.resize_edge_at(Point::from((502, 200))),
+        Some(ResizeEdge::Right)
+    );
+    assert_eq!(
+        csd_win.resize_edge_at(Point::from((200, 98))),
+        Some(ResizeEdge::Top)
+    );
+    assert_eq!(
+        csd_win.resize_edge_at(Point::from((200, 402))),
+        Some(ResizeEdge::Bottom)
+    );
+    assert_eq!(
+        csd_win.resize_edge_at(Point::from((98, 98))),
+        Some(ResizeEdge::TopLeft)
+    );
+    assert_eq!(
+        csd_win.resize_edge_at(Point::from((502, 98))),
+        Some(ResizeEdge::TopRight)
+    );
+    assert_eq!(
+        csd_win.resize_edge_at(Point::from((98, 402))),
+        Some(ResizeEdge::BottomLeft)
+    );
+    assert_eq!(
+        csd_win.resize_edge_at(Point::from((502, 402))),
+        Some(ResizeEdge::BottomRight)
+    );
     // Inside content center: returns None
     assert_eq!(csd_win.resize_edge_at(Point::from((200, 200))), None);
 
@@ -412,7 +502,13 @@ fn test_window_8_direction_resize_execution() {
     let start_geo = win.content_geometry();
 
     // Helper simulating resize drag calculation
-    let simulate_resize = |edge: ResizeEdge, dx: i32, dy: i32| -> (Point<i32, smithay::utils::Logical>, Size<i32, smithay::utils::Logical>) {
+    let simulate_resize = |edge: ResizeEdge,
+                           dx: i32,
+                           dy: i32|
+     -> (
+        Point<i32, smithay::utils::Logical>,
+        Size<i32, smithay::utils::Logical>,
+    ) {
         const MIN_W: i32 = 100;
         const MIN_H: i32 = 60;
         let (start_x, start_y) = (start_geo.loc.x, start_geo.loc.y);
@@ -553,7 +649,8 @@ fn test_compositor_clipboard_selection_and_send() {
 
     let mut file = std::fs::File::from(read_fd);
     let mut read_data = String::new();
-    file.read_to_string(&mut read_data).expect("Failed to read from pipe");
+    file.read_to_string(&mut read_data)
+        .expect("Failed to read from pipe");
     assert_eq!(read_data, sample_text);
 }
 
@@ -596,7 +693,8 @@ fn test_compositor_primary_selection_and_send() {
 
     let mut file = std::fs::File::from(read_fd);
     let mut read_data = String::new();
-    file.read_to_string(&mut read_data).expect("Failed to read from pipe");
+    file.read_to_string(&mut read_data)
+        .expect("Failed to read from pipe");
     assert_eq!(read_data, sample_text);
 }
 
@@ -666,15 +764,16 @@ fn test_compositor_mouse_wheel_dispatch() {
 
 #[test]
 fn test_compositor_wayland_pointer_motion_axis_frame_separation() {
-    use std::sync::Arc;
     use smithay::reexports::wayland_server::ListeningSocket;
+    use std::sync::Arc;
     use termway::compositor::input::dispatch_mouse_event;
     use termway::compositor::state::ClientState;
     use termway::protocol::{MouseAction, MouseButton, MouseEvent};
 
     let dir = tempfile::tempdir().expect("Failed to create tempdir");
     let sock_path = dir.path().join("wayland-test-frame-separation");
-    let listener = ListeningSocket::bind_absolute(sock_path.clone()).expect("Failed to bind socket");
+    let listener =
+        ListeningSocket::bind_absolute(sock_path.clone()).expect("Failed to bind socket");
 
     let display = Display::<TermwayState>::new().expect("Failed to create Wayland Display");
     let mut dh = display.handle();
@@ -683,9 +782,12 @@ fn test_compositor_wayland_pointer_motion_axis_frame_separation() {
     state.dirty = false;
 
     // Connect client stream
-    let _client_stream = std::os::unix::net::UnixStream::connect(&sock_path).expect("Failed to connect client");
+    let _client_stream =
+        std::os::unix::net::UnixStream::connect(&sock_path).expect("Failed to connect client");
     let stream = listener.accept().unwrap().expect("Server accept failed");
-    let _client = dh.insert_client(stream, Arc::new(ClientState::default())).unwrap();
+    let _client = dh
+        .insert_client(stream, Arc::new(ClientState::default()))
+        .unwrap();
 
     // Dispatch a wheel event: this should call pointer.motion, pointer.frame, pointer.axis, pointer.frame
     let wheel_down = MouseEvent {
@@ -775,7 +877,12 @@ fn test_compositor_cursor_shape_synchronization() {
     assert_eq!(state.current_cursor_shape, "default");
 
     // Add a window at (100, 100), size (400, 300) with SSD
-    let mut win = ManagedWindow::new_dummy(1, "Test Win".into(), Point::from((100, 100)), Size::from((400, 300)));
+    let mut win = ManagedWindow::new_dummy(
+        1,
+        "Test Win".into(),
+        Point::from((100, 100)),
+        Size::from((400, 300)),
+    );
     win.has_ssd = true;
     state.wm.windows.push(win);
 
@@ -989,8 +1096,18 @@ fn test_window_minimize_and_restore() {
 
     let mut state = TermwayState::new(&dh, 800, 600, true);
 
-    let win1 = ManagedWindow::new_dummy(1, "App 1".into(), Point::from((10, 10)), Size::from((200, 150)));
-    let win2 = ManagedWindow::new_dummy(2, "App 2".into(), Point::from((50, 50)), Size::from((200, 150)));
+    let win1 = ManagedWindow::new_dummy(
+        1,
+        "App 1".into(),
+        Point::from((10, 10)),
+        Size::from((200, 150)),
+    );
+    let win2 = ManagedWindow::new_dummy(
+        2,
+        "App 2".into(),
+        Point::from((50, 50)),
+        Size::from((200, 150)),
+    );
     state.wm.windows.push(win1);
     state.wm.windows.push(win2);
 
@@ -1018,8 +1135,8 @@ fn test_window_minimize_and_restore() {
 #[test]
 fn test_minimized_window_renderer_suppression() {
     use smithay::utils::{Point, Size};
-    use termway::compositor::window::ManagedWindow;
     use termway::compositor::renderer::TermwayRenderer;
+    use termway::compositor::window::ManagedWindow;
 
     let display = Display::<TermwayState>::new().expect("Failed to create Wayland Display");
     let dh = display.handle();
@@ -1027,7 +1144,12 @@ fn test_minimized_window_renderer_suppression() {
     let mut state = TermwayState::new(&dh, 800, 600, true);
     let mut renderer = TermwayRenderer::new(800, 600).expect("Failed to create TermwayRenderer");
 
-    let win = ManagedWindow::new_dummy(1, "Test App".into(), Point::from((50, 50)), Size::from((300, 200)));
+    let win = ManagedWindow::new_dummy(
+        1,
+        "Test App".into(),
+        Point::from((50, 50)),
+        Size::from((300, 200)),
+    );
     state.wm.windows.push(win);
 
     // Initial render when not minimized succeeds
@@ -1059,7 +1181,12 @@ fn test_csd_and_ssd_unmaximize_80pct_centered() {
 
     // 1. CSD window (like Firefox) initialized maximized
     let saved_geo = ManagedWindow::default_80pct_geometry(screen_w, screen_h, false);
-    let mut win_csd = ManagedWindow::new_dummy(1, "Firefox".into(), Point::from((0, 0)), Size::from((screen_w as i32, screen_h as i32)));
+    let mut win_csd = ManagedWindow::new_dummy(
+        1,
+        "Firefox".into(),
+        Point::from((0, 0)),
+        Size::from((screen_w as i32, screen_h as i32)),
+    );
     win_csd.has_ssd = false;
     win_csd.is_maximized = true;
     win_csd.saved_geometry = Some(saved_geo);
@@ -1075,7 +1202,12 @@ fn test_csd_and_ssd_unmaximize_80pct_centered() {
 
     // 2. SSD window initialized maximized
     let saved_geo_ssd = ManagedWindow::default_80pct_geometry(screen_w, screen_h, true);
-    let mut win_ssd = ManagedWindow::new_dummy(2, "Gnome-Terminal".into(), Point::from((0, 0)), Size::from((screen_w as i32, screen_h as i32)));
+    let mut win_ssd = ManagedWindow::new_dummy(
+        2,
+        "Gnome-Terminal".into(),
+        Point::from((0, 0)),
+        Size::from((screen_w as i32, screen_h as i32)),
+    );
     win_ssd.has_ssd = true;
     win_ssd.is_maximized = true;
     win_ssd.saved_geometry = Some(saved_geo_ssd);
@@ -1109,7 +1241,12 @@ fn test_unmaximized_window_clean_background_outside_bounds() {
     let mut renderer = TermwayRenderer::new(800, 600).expect("Failed to create TermwayRenderer");
 
     // Create a window that was maximized, then unmaximized to 80% centered
-    let mut win = ManagedWindow::new_dummy(1, "xeyes".into(), Point::from((0, 0)), Size::from((800, 600)));
+    let mut win = ManagedWindow::new_dummy(
+        1,
+        "xeyes".into(),
+        Point::from((0, 0)),
+        Size::from((800, 600)),
+    );
     win.has_ssd = true;
     win.is_maximized = true;
     win.saved_geometry = Some(ManagedWindow::default_80pct_geometry(800, 600, true));
@@ -1126,17 +1263,44 @@ fn test_unmaximized_window_clean_background_outside_bounds() {
 
     let get_pixel = |x: usize, y: usize| -> (u8, u8, u8, u8) {
         let idx = (y * 800 + x) * 4;
-        (pixels[idx], pixels[idx + 1], pixels[idx + 2], pixels[idx + 3])
+        (
+            pixels[idx],
+            pixels[idx + 1],
+            pixels[idx + 2],
+            pixels[idx + 3],
+        )
     };
 
     // Outside the window bounds, the background must be cleanly dark gray (#14141a)
     // Dark gray: R ~20, G ~20, B ~25, A = 255
     let check_background = |x: usize, y: usize| {
         let (r, g, b, a) = get_pixel(x, y);
-        assert!((15..=25).contains(&r), "pixel at ({}, {}) R channel expected ~20, got {}", x, y, r);
-        assert!((15..=25).contains(&g), "pixel at ({}, {}) G channel expected ~20, got {}", x, y, g);
-        assert!((20..=30).contains(&b), "pixel at ({}, {}) B channel expected ~25, got {}", x, y, b);
-        assert_eq!(a, 255, "pixel at ({}, {}) A channel expected 255, got {}", x, y, a);
+        assert!(
+            (15..=25).contains(&r),
+            "pixel at ({}, {}) R channel expected ~20, got {}",
+            x,
+            y,
+            r
+        );
+        assert!(
+            (15..=25).contains(&g),
+            "pixel at ({}, {}) G channel expected ~20, got {}",
+            x,
+            y,
+            g
+        );
+        assert!(
+            (20..=30).contains(&b),
+            "pixel at ({}, {}) B channel expected ~25, got {}",
+            x,
+            y,
+            b
+        );
+        assert_eq!(
+            a, 255,
+            "pixel at ({}, {}) A channel expected 255, got {}",
+            x, y, a
+        );
     };
 
     // Test top-left margin (outside frame)
@@ -1166,7 +1330,12 @@ fn test_unmaximize_pending_preserves_target_size_and_requests_clear() {
     let dh = display.handle();
 
     let mut state = TermwayState::new(&dh, 1000, 600, true);
-    let mut win = ManagedWindow::new_dummy(1, "xeyes".into(), Point::from((0, 0)), Size::from((1000, 600)));
+    let mut win = ManagedWindow::new_dummy(
+        1,
+        "xeyes".into(),
+        Point::from((0, 0)),
+        Size::from((1000, 600)),
+    );
     win.has_ssd = true;
     win.is_maximized = true;
 
@@ -1191,11 +1360,16 @@ fn test_unmaximize_pending_preserves_target_size_and_requests_clear() {
 
 #[test]
 fn test_dynamic_resize_updates_maximized_and_floating_windows() {
-    use termway::compositor::window::{ManagedWindow, BORDER_WIDTH, TITLEBAR_HEIGHT};
     use smithay::utils::{Point, Size};
+    use termway::compositor::window::{ManagedWindow, BORDER_WIDTH, TITLEBAR_HEIGHT};
 
     // 1. Maximized CSD window expands to full screen
-    let mut win_csd = ManagedWindow::new_dummy(1, "CSD Win".into(), Point::from((0, 0)), Size::from((800, 600)));
+    let mut win_csd = ManagedWindow::new_dummy(
+        1,
+        "CSD Win".into(),
+        Point::from((0, 0)),
+        Size::from((800, 600)),
+    );
     win_csd.has_ssd = false;
     win_csd.is_maximized = true;
 
@@ -1215,7 +1389,12 @@ fn test_dynamic_resize_updates_maximized_and_floating_windows() {
     assert_eq!(win_csd.loc.y, (720 - win_csd.size.h) / 2);
 
     // 2. Maximized SSD window expands to full screen within server-decorated margins
-    let mut win_ssd = ManagedWindow::new_dummy(2, "SSD Win".into(), Point::from((0, 0)), Size::from((800, 600)));
+    let mut win_ssd = ManagedWindow::new_dummy(
+        2,
+        "SSD Win".into(),
+        Point::from((0, 0)),
+        Size::from((800, 600)),
+    );
     win_ssd.has_ssd = true;
     win_ssd.is_maximized = true;
 
@@ -1245,12 +1424,27 @@ fn test_splash_screen_rendering() {
         width as usize,
         height as usize,
         true,
-    ).unwrap();
+    )
+    .unwrap();
 
     let deco = DecorationRenderer::new();
     // Render splash at initial timestamp and later timestamp (for spinner/pulse animation)
-    deco.draw_splash(&mut image, width, height, 0, "KITTY-ZLIB | wayland-1 | X11:0 | 640x480", "gvim");
-    deco.draw_splash(&mut image, width, height, 500, "KITTY-ZLIB | wayland-1 | X11:0 | 640x480", "gvim");
+    deco.draw_splash(
+        &mut image,
+        width,
+        height,
+        0,
+        "KITTY-ZLIB | wayland-1 | X11:0 | 640x480",
+        "gvim",
+    );
+    deco.draw_splash(
+        &mut image,
+        width,
+        height,
+        500,
+        "KITTY-ZLIB | wayland-1 | X11:0 | 640x480",
+        "gvim",
+    );
 
     // Verify buffer data is non-empty / altered from zero
     let data_ptr = unsafe { image.data() };
@@ -1258,7 +1452,10 @@ fn test_splash_screen_rendering() {
         std::slice::from_raw_parts(data_ptr as *const u8, (height as usize) * image.stride())
     };
     let non_zero_count = slice.iter().filter(|&&b| b > 0).count();
-    assert!(non_zero_count > 1000, "Splash card must render pixels into buffer");
+    assert!(
+        non_zero_count > 1000,
+        "Splash card must render pixels into buffer"
+    );
 }
 
 #[test]
@@ -1285,7 +1482,12 @@ fn test_splash_screen_dismissal() {
 
     // Reset and test automatic dismissal when a window opens
     state.show_splash = true;
-    let win = ManagedWindow::new_dummy(1, "App".into(), Point::from((50, 50)), Size::from((400, 300)));
+    let win = ManagedWindow::new_dummy(
+        1,
+        "App".into(),
+        Point::from((50, 50)),
+        Size::from((400, 300)),
+    );
     state.wm.windows.push(win);
     state.dismiss_splash();
 
@@ -1303,10 +1505,12 @@ fn test_minimize_restore_redraw_without_full_clear() {
     let dh = display.handle();
     let mut state = TermwayState::new(&dh, 800, 600, true);
     state.show_splash = false;
-    state
-        .wm
-        .windows
-        .push(ManagedWindow::new_dummy(1, "App".into(), Point::from((50, 50)), Size::from((400, 300))));
+    state.wm.windows.push(ManagedWindow::new_dummy(
+        1,
+        "App".into(),
+        Point::from((50, 50)),
+        Size::from((400, 300)),
+    ));
 
     // The renderer repaints the whole frame and the damage tracker diffs it, so window-manager
     // changes only need a dirty frame, not a full terminal clear and rebase.
@@ -1337,9 +1541,19 @@ fn test_window_manager_domain_standalone() {
     assert_eq!(id1, 1);
     assert_eq!(id2, 2);
 
-    wm.windows.push(ManagedWindow::new_dummy(id1, "Win1".into(), Point::from((0, 0)), Size::from((200, 150))));
+    wm.windows.push(ManagedWindow::new_dummy(
+        id1,
+        "Win1".into(),
+        Point::from((0, 0)),
+        Size::from((200, 150)),
+    ));
     wm.deactivate_all();
-    wm.windows.push(ManagedWindow::new_dummy(id2, "Win2".into(), Point::from((20, 20)), Size::from((200, 150))));
+    wm.windows.push(ManagedWindow::new_dummy(
+        id2,
+        "Win2".into(),
+        Point::from((20, 20)),
+        Size::from((200, 150)),
+    ));
 
     assert_eq!(wm.top_visible_id(), Some(2));
     assert!(wm.bring_to_top(1));
@@ -1357,7 +1571,10 @@ fn test_termway_error_variants_and_display() {
     use termway::TermwayError;
 
     let err_sock = TermwayError::NoFreeWaylandSocket;
-    assert_eq!(err_sock.to_string(), "Failed to find free wayland socket name");
+    assert_eq!(
+        err_sock.to_string(),
+        "Failed to find free wayland socket name"
+    );
     assert!(err_sock.source().is_none());
 
     let io_err = std::io::Error::new(std::io::ErrorKind::NotFound, "missing binary");
@@ -1377,7 +1594,10 @@ fn test_free_x11_display_candidates_never_returns_host_displays() {
     use termway::compositor::TermwayCompositor;
 
     let candidates = TermwayCompositor::free_x11_display_candidates();
-    assert!(!candidates.is_empty(), "Should find free X11 display candidates in 10..=64");
+    assert!(
+        !candidates.is_empty(),
+        "Should find free X11 display candidates in 10..=64"
+    );
     for &d in &candidates {
         assert!(
             (10..=64).contains(&d),
@@ -1403,7 +1623,12 @@ fn test_foreground_window_occludes_background_ssd_decorations() {
     let mut renderer = TermwayRenderer::new(800, 600).expect("Failed to create TermwayRenderer");
 
     // Background SSD window (like xeyes) at (400, 100), size 200x150.
-    let mut bg_xeyes = ManagedWindow::new_dummy(1, "xeyes".into(), Point::from((400, 100)), Size::from((200, 150)));
+    let mut bg_xeyes = ManagedWindow::new_dummy(
+        1,
+        "xeyes".into(),
+        Point::from((400, 100)),
+        Size::from((200, 150)),
+    );
     bg_xeyes.has_ssd = true;
     bg_xeyes.active = false;
     let bg_frame = bg_xeyes.frame_geometry();
@@ -1411,7 +1636,12 @@ fn test_foreground_window_occludes_background_ssd_decorations() {
 
     // Foreground CSD window (like gnome-terminal) at (50, 50), size 450x400 (x=50..500, y=50..450).
     // This overlaps the left half of xeyes's titlebar and border (x=bg_frame.loc.x..500).
-    let mut fg_term = ManagedWindow::new_dummy(2, "gnome-terminal".into(), Point::from((50, 50)), Size::from((450, 400)));
+    let mut fg_term = ManagedWindow::new_dummy(
+        2,
+        "gnome-terminal".into(),
+        Point::from((50, 50)),
+        Size::from((450, 400)),
+    );
     fg_term.has_ssd = false;
     fg_term.active = true;
 
@@ -1505,7 +1735,12 @@ fn test_utf8_japanese_input_xkb_keymap_and_text_input_v3() {
             .iter()
             .find(|s| s.mapped_char == Some(expected_ch))
             .cloned()
-            .unwrap_or_else(|| panic!("Character {:?} was not mapped to any UnicodeKeySlot", expected_ch));
+            .unwrap_or_else(|| {
+                panic!(
+                    "Character {:?} was not mapped to any UnicodeKeySlot",
+                    expected_ch
+                )
+            });
         let kc = Keycode::new(slot.keycode);
         let actual_utf8 = keyboard.with_xkb_state(&mut state, |context| {
             let xkb = context.xkb().lock().unwrap();
@@ -1535,7 +1770,11 @@ fn test_utf8_xkb_keymap_multi_batch_slot_rollover() {
 
     let mut state = TermwayState::new(&dh, 800, 600, true);
     let total_slots = state.unicode_key_slots.len();
-    assert!(total_slots >= 32, "Expected at least 32 slots, got {}", total_slots);
+    assert!(
+        total_slots >= 32,
+        "Expected at least 32 slots, got {}",
+        total_slots
+    );
 
     // Build a test payload with more distinct non-ASCII characters than total available slots (e.g. 80 chars)
     // to force multiple batch flushes and slot cursor rollover.
@@ -1560,7 +1799,10 @@ fn test_utf8_xkb_keymap_multi_batch_slot_rollover() {
     let last_chars = &chars[chars.len() - remaining_batch_count..];
     for &ch in last_chars {
         assert!(
-            state.unicode_key_slots.iter().any(|s| s.mapped_char == Some(ch)),
+            state
+                .unicode_key_slots
+                .iter()
+                .any(|s| s.mapped_char == Some(ch)),
             "Expected trailing batch character {:?} to remain in active Unicode key slots",
             ch
         );
@@ -1638,7 +1880,9 @@ fn test_renderer_with_fractional_scale() {
     win.active = true;
     state.wm.windows.push(win);
 
-    let pixels = renderer.render(&state).expect("Render with scale should succeed");
+    let pixels = renderer
+        .render(&state)
+        .expect("Render with scale should succeed");
     assert_eq!(pixels.len(), 600 * 400 * 4);
 }
 
@@ -1656,14 +1900,24 @@ fn test_compositor_window_title_synchronization() {
 
     // Add first window ("Text Editor")
     let win1_id = state.wm.alloc_id();
-    let win1 = ManagedWindow::new_dummy(win1_id, "Text Editor".into(), Point::from((50, 50)), Size::from((400, 300)));
+    let win1 = ManagedWindow::new_dummy(
+        win1_id,
+        "Text Editor".into(),
+        Point::from((50, 50)),
+        Size::from((400, 300)),
+    );
     state.wm.windows.push(win1);
     state.update_active_window_title();
     assert_eq!(state.current_terminal_title, "termway: Text Editor");
 
     // Add second window ("Web Browser")
     let win2_id = state.wm.alloc_id();
-    let win2 = ManagedWindow::new_dummy(win2_id, "Web Browser".into(), Point::from((80, 80)), Size::from((500, 400)));
+    let win2 = ManagedWindow::new_dummy(
+        win2_id,
+        "Web Browser".into(),
+        Point::from((80, 80)),
+        Size::from((500, 400)),
+    );
     state.wm.windows.push(win2);
     state.update_active_window_title();
     assert_eq!(state.current_terminal_title, "termway: Web Browser");
@@ -1738,12 +1992,19 @@ fn test_pending_selection_reads_cleared_on_empty_selection() {
     state.enable_osc52 = true;
     let seat = state.seat.clone();
 
-    state.pending_selection_reads.push((false, "text/plain".to_string()));
-    state.pending_selection_reads.push((true, "UTF8_STRING".to_string()));
+    state
+        .pending_selection_reads
+        .push((false, "text/plain".to_string()));
+    state
+        .pending_selection_reads
+        .push((true, "UTF8_STRING".to_string()));
 
     // Clearing clipboard selection drops only clipboard pending read, preserving primary
     state.new_selection(SelectionTarget::Clipboard, None, seat.clone());
-    assert_eq!(state.pending_selection_reads, vec![(true, "UTF8_STRING".to_string())]);
+    assert_eq!(
+        state.pending_selection_reads,
+        vec![(true, "UTF8_STRING".to_string())]
+    );
 
     // Clearing primary selection drops primary pending read as well
     state.new_selection(SelectionTarget::Primary, None, seat);
@@ -1763,7 +2024,12 @@ fn test_no_wm_hover_and_minimize_guard() {
     let mut state = TermwayState::new(&dh, 800, 600, false);
     state.enable_cursor_shape = true;
 
-    let mut win = ManagedWindow::new_dummy(1, "NoWM App".into(), Point::from((0, 0)), Size::from((800, 600)));
+    let mut win = ManagedWindow::new_dummy(
+        1,
+        "NoWM App".into(),
+        Point::from((0, 0)),
+        Size::from((800, 600)),
+    );
     win.has_ssd = false;
     state.wm.windows.push(win);
 
@@ -1798,7 +2064,10 @@ fn test_find_xwayland_skips_nested_termway_wrapper() {
     use std::time::{SystemTime, UNIX_EPOCH};
     use termway::compositor::env::find_xwayland_in_path;
 
-    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
     let base = std::env::temp_dir().join(format!("termway_xwayland_path_test_{nanos}"));
     let wrap_dir = base.join("termway_wrap_parent");
     let real_dir = base.join("real_bin");

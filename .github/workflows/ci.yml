@@ -20,6 +20,8 @@ jobs:
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
 
       - name: Install system dependencies
         run: |
@@ -33,18 +35,25 @@ jobs:
             libpixman-1-dev \
             libxkbcommon-dev \
             libwayland-dev \
-            xwayland \
-            xvfb \
-            openbox
+            xwayland
 
       - name: Cache Cargo dependencies
         uses: Swatinem/rust-cache@v2
 
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Run Clippy
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Check miniz_oxide fallback build
+        run: cargo check --no-default-features --locked
+
       - name: Build
-        run: cargo build --verbose
+        run: cargo build --verbose --locked
 
       - name: Run tests
-        run: cargo test --verbose
+        run: cargo test --verbose --locked
 
   test-aarch64:
     name: Test aarch64 (Cross & QEMU NEON)
@@ -92,7 +101,27 @@ jobs:
             --test unit_damage_tracker \
             --test unit_compositor \
             --test unit_sixel_encoder \
+            --test unit_jpeg_simd \
+            --test unit_pipeline \
+            --test unit_trace \
+            --test unit_vectored \
+            --test unit_secret_bridge \
             --test unit_keyboard \
             --test unit_terminal \
             --test unit_sgr_mouse \
             --verbose
+
+  security-audit:
+    name: Security Audit & License Policy
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Run cargo-audit
+        uses: rustsec/audit-check@v2
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Run cargo-deny
+        uses: EmbarkStudios/cargo-deny-action@v2

@@ -1,9 +1,9 @@
-use pixman::Image;
 use super::bitmap_font::BitmapCanvas;
 use super::window::{ManagedWindow, BORDER_WIDTH, BUTTON_SIZE, TITLEBAR_HEIGHT};
+use pixman::Image;
 
 pub struct WindowTheme {
-    pub active_titlebar_bg: [u8; 4],   // RGBA (Openbox/Fluxbox dark steel blue)
+    pub active_titlebar_bg: [u8; 4], // RGBA (Openbox/Fluxbox dark steel blue)
     pub inactive_titlebar_bg: [u8; 4], // RGBA (dim dark gray)
     pub active_border: [u8; 4],
     pub inactive_border: [u8; 4],
@@ -27,8 +27,8 @@ impl Default for WindowTheme {
             inactive_text_color: [140, 145, 155, 255], // Muted text
             close_button_bg: [190, 55, 55, 255],       // Openbox/Fluxbox red button
             close_icon_color: [255, 255, 255, 255],
-            button_bg: [52, 65, 88, 255],              // Dark slate button bg
-            button_icon_color: [230, 235, 245, 255],   // Bright icon
+            button_bg: [52, 65, 88, 255], // Dark slate button bg
+            button_icon_color: [230, 235, 245, 255], // Bright icon
             resize_grip_color: [110, 125, 145, 255],
         }
     }
@@ -69,7 +69,8 @@ impl DecorationRenderer {
             std::slice::from_raw_parts_mut(ptr, (target_h as usize) * stride)
         };
 
-        let mut canvas = DecorationCanvas::new(data, stride, target_w as i32, target_h as i32, scale);
+        let mut canvas =
+            DecorationCanvas::new(data, stride, target_w as i32, target_h as i32, scale);
 
         let frame = window.frame_geometry();
         let titlebar = window.titlebar_geometry();
@@ -224,7 +225,8 @@ impl DecorationRenderer {
             std::slice::from_raw_parts_mut(data_ptr as *mut u8, (screen_h as usize) * stride)
         };
 
-        let mut canvas = DecorationCanvas::new(slice, stride, screen_w as i32, screen_h as i32, 1.0);
+        let mut canvas =
+            DecorationCanvas::new(slice, stride, screen_w as i32, screen_h as i32, 1.0);
 
         // 1. Choose optimal large scale for the hero "TERMWAY" logo (5x on standard/large screens, 4x or 3x on compact)
         let logo_scale = if screen_w >= 560 && screen_h >= 280 {
@@ -239,7 +241,7 @@ impl DecorationRenderer {
         let brand_str = "TERMWAY";
         let char_px = 8 * logo_scale;
         let letter_spacing = logo_scale; // 5px between letters at 5x scale
-        let gap_px = 4 * logo_scale;     // 20px gap between ">_" and "TERMWAY"
+        let gap_px = 4 * logo_scale; // 20px gap between ">_" and "TERMWAY"
 
         let prompt_w = (prompt_str.len() as i32 * (char_px + letter_spacing)) - letter_spacing;
         let brand_w = (brand_str.len() as i32 * (char_px + letter_spacing)) - letter_spacing;
@@ -265,8 +267,8 @@ impl DecorationRenderer {
             logo_x,
             start_y,
             prompt_str,
-            [70, 230, 255, 255],  // Top-left bright cyan
-            [35, 130, 240, 255],  // Bottom-right royal blue
+            [70, 230, 255, 255], // Top-left bright cyan
+            [35, 130, 240, 255], // Bottom-right royal blue
             4,
             logo_scale,
             letter_spacing,
@@ -297,17 +299,17 @@ impl DecorationRenderer {
 
         // 4. Subtitle below logo
         let sub_y = start_y + logo_h + 14;
-        let sub = concat!("v", env!("CARGO_PKG_VERSION"), "  //  ZERO-COPY TERMINAL GUI COMPOSITOR");
+        let sub = concat!(
+            "v",
+            env!("CARGO_PKG_VERSION"),
+            "  //  ZERO-COPY TERMINAL GUI COMPOSITOR"
+        );
         let sub_w = (sub.len() as i32) * 8;
         let sub_x = ((screen_w as i32 - sub_w) / 2).max(12);
         let max_screen_chars = ((screen_w as i32 - 24).max(0) / 8) as usize;
-        canvas.inner.render_text(
-            sub_x,
-            sub_y,
-            sub,
-            [115, 155, 205, 255],
-            max_screen_chars,
-        );
+        canvas
+            .inner
+            .render_text(sub_x, sub_y, sub, [115, 155, 205, 255], max_screen_chars);
 
         // 5. Sleek Horizon Gradient Divider & Animated Scanner Beam (no boxy frame)
         let bar_y = sub_y + 20;
@@ -359,7 +361,9 @@ impl DecorationRenderer {
         let text_bright = [205, 228, 252, 255];
 
         // Kernel Line 1
-        canvas.inner.render_text(log_x, log_y, "[  OK  ]", ok_color, 8);
+        canvas
+            .inner
+            .render_text(log_x, log_y, "[  OK  ]", ok_color, 8);
         canvas.inner.render_text(
             log_x + 72,
             log_y,
@@ -374,7 +378,9 @@ impl DecorationRenderer {
         } else {
             info
         };
-        canvas.inner.render_text(log_x, log_y + 18, "[  OK  ]", ok_color, 8);
+        canvas
+            .inner
+            .render_text(log_x, log_y + 18, "[  OK  ]", ok_color, 8);
         canvas.inner.render_text(
             log_x + 72,
             log_y + 18,
@@ -384,7 +390,9 @@ impl DecorationRenderer {
         );
 
         // Kernel Line 3
-        canvas.inner.render_text(log_x, log_y + 36, "[  OK  ]", ok_color, 8);
+        canvas
+            .inner
+            .render_text(log_x, log_y + 36, "[  OK  ]", ok_color, 8);
         canvas.inner.render_text(
             log_x + 72,
             log_y + 36,
@@ -396,12 +404,18 @@ impl DecorationRenderer {
         // Kernel Line 4 (Active process launch with spinner & blinking cursor)
         let spinner_frames = ["|", "/", "-", "\\"];
         let spinner = spinner_frames[((elapsed_millis / 100) % 4) as usize];
-        let blink_on = (elapsed_millis / 250) % 2 == 0;
+        let blink_on = (elapsed_millis / 250).is_multiple_of(2);
         let cursor_str = if blink_on { "_" } else { " " };
-        let cmd_display = if command_name.is_empty() { "gui-client" } else { command_name };
+        let cmd_display = if command_name.is_empty() {
+            "gui-client"
+        } else {
+            command_name
+        };
 
         let status_tag = format!("[  {}   ]", spinner);
-        canvas.inner.render_text(log_x, log_y + 54, &status_tag, [90, 195, 255, 255], 8);
+        canvas
+            .inner
+            .render_text(log_x, log_y + 54, &status_tag, [90, 195, 255, 255], 8);
         let exec_msg = format!("Spawning client: {} {}", cmd_display, cursor_str);
         canvas.inner.render_text(
             log_x + 72,

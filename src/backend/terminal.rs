@@ -79,7 +79,6 @@ pub struct BackendMetrics {
 
 impl Default for BackendMetrics {
     fn default() -> Self {
-        const INIT_BUCKET: AtomicU64 = AtomicU64::new(0);
         Self {
             jobs_submitted: AtomicU64::new(0),
             jobs_rendered: AtomicU64::new(0),
@@ -87,10 +86,10 @@ impl Default for BackendMetrics {
             frames_dropped: AtomicU64::new(0),
             total_encode_us: AtomicU64::new(0),
             max_encode_us: AtomicU64::new(0),
-            encode_buckets: [INIT_BUCKET; 64],
+            encode_buckets: std::array::from_fn(|_| AtomicU64::new(0)),
             total_write_us: AtomicU64::new(0),
             max_write_us: AtomicU64::new(0),
-            write_buckets: [INIT_BUCKET; 64],
+            write_buckets: std::array::from_fn(|_| AtomicU64::new(0)),
             total_bytes_written: AtomicU64::new(0),
 
             frames_written: AtomicU64::new(0),
@@ -129,12 +128,20 @@ impl BackendMetrics {
     }
 
     pub fn percentile_encode(&self, p: f64) -> f64 {
-        Self::calc_percentile(&self.encode_buckets, self.jobs_rendered.load(Ordering::Relaxed), p)
+        Self::calc_percentile(
+            &self.encode_buckets,
+            self.jobs_rendered.load(Ordering::Relaxed),
+            p,
+        )
     }
 
     pub fn percentile_write(&self, p: f64) -> f64 {
         let count = self.frames_written.load(Ordering::Relaxed);
-        let total = if count > 0 { count } else { self.jobs_rendered.load(Ordering::Relaxed) };
+        let total = if count > 0 {
+            count
+        } else {
+            self.jobs_rendered.load(Ordering::Relaxed)
+        };
         Self::calc_percentile(&self.write_buckets, total, p)
     }
 
@@ -175,6 +182,12 @@ pub struct EncodedFrame {
     pub damage_count: u32,
 }
 
+impl Default for EncodedFrame {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl EncodedFrame {
     pub fn new() -> Self {
         Self {
@@ -202,6 +215,7 @@ impl EncodedFrame {
 
 struct WriteHandoff {
     ready: Option<Box<EncodedFrame>>,
+    #[allow(clippy::vec_box)]
     free: Vec<Box<EncodedFrame>>,
     shutdown: bool,
 }
@@ -231,7 +245,13 @@ pub struct TerminalBackend {
 
 impl TerminalBackend {
     pub fn new(term_size: TerminalSize, use_sixel: bool, use_jpeg: bool, jpeg_quality: u8) -> Self {
-        Self::with_fd_internal(term_size, use_sixel, use_jpeg, jpeg_quality, libc::STDOUT_FILENO)
+        Self::with_fd_internal(
+            term_size,
+            use_sixel,
+            use_jpeg,
+            jpeg_quality,
+            libc::STDOUT_FILENO,
+        )
     }
 
     #[doc(hidden)]
@@ -247,7 +267,8 @@ impl TerminalBackend {
 
     #[doc(hidden)]
     pub fn set_artificial_delays(&self, encode_ms: u64, write_ms: u64) {
-        self.mock_encode_delay_ms.store(encode_ms, Ordering::Relaxed);
+        self.mock_encode_delay_ms
+            .store(encode_ms, Ordering::Relaxed);
         self.mock_write_delay_ms.store(write_ms, Ordering::Relaxed);
     }
 
@@ -332,19 +353,28 @@ impl TerminalBackend {
                         }
 
                         let encode_start = std::time::Instant::now();
-                        let enc_start_us = if crate::trace::enabled() { crate::trace::now_us() } else { 0 };
+                        let enc_start_us = if crate::trace::enabled() {
+                            crate::trace::now_us()
+                        } else {
+                            0
+                        };
                         let mut is_partial_frame = false;
                         let bytes_encoded = if use_sixel {
                             sixel_stream.encode_frame_into(
                                 &job.pixels,
                                 job.width,
                                 job.height,
-                                if job.needs_clear { None } else { job.damage.as_deref() },
+                                if job.needs_clear {
+                                    None
+                                } else {
+                                    job.damage.as_deref()
+                                },
                                 &mut sixel_out,
                             );
                             sixel_out.len()
                         } else {
-                            let image_rows = compute_image_rows(job.term_rows, job.reserve_bottom_row);
+                            let image_rows =
+                                compute_image_rows(job.term_rows, job.reserve_bottom_row);
                             let is_partial = kitty_stream.encode_frame_into(
                                 &job.pixels,
                                 job.width,
@@ -353,7 +383,11 @@ impl TerminalBackend {
                                 image_rows,
                                 job.cell_width_px,
                                 job.cell_height_px,
-                                if job.needs_clear { None } else { job.damage.as_deref() },
+                                if job.needs_clear {
+                                    None
+                                } else {
+                                    job.damage.as_deref()
+                                },
                                 job.needs_clear,
                                 &mut kitty_out,
                             );
@@ -367,10 +401,16 @@ impl TerminalBackend {
                         let encode_dur = encode_start.elapsed();
                         let encode_us = encode_dur.as_micros() as u64;
                         metrics_clone.jobs_rendered.fetch_add(1, Ordering::Relaxed);
-                        metrics_clone.total_encode_us.fetch_add(encode_us, Ordering::Relaxed);
-                        metrics_clone.max_encode_us.fetch_max(encode_us, Ordering::Relaxed);
+                        metrics_clone
+                            .total_encode_us
+                            .fetch_add(encode_us, Ordering::Relaxed);
+                        metrics_clone
+                            .max_encode_us
+                            .fetch_max(encode_us, Ordering::Relaxed);
                         metrics_clone.record_encode_us(encode_us);
-                        metrics_clone.total_bytes_written.fetch_add(bytes_encoded as u64, Ordering::Relaxed);
+                        metrics_clone
+                            .total_bytes_written
+                            .fetch_add(bytes_encoded as u64, Ordering::Relaxed);
 
                         last_encode_ms = encode_dur.as_secs_f64() * 1000.0;
                         stat_frames += 1;
@@ -386,7 +426,8 @@ impl TerminalBackend {
                             stat_start = std::time::Instant::now();
                         }
 
-                        let visible_overlay = crate::compositor::Taskbar::format_overlay_text(mode_desc);
+                        let visible_overlay =
+                            crate::compositor::Taskbar::format_overlay_text(mode_desc);
                         let overlay_len = crate::compositor::Taskbar::overlay_width(mode_desc);
                         let overlay_row = job.term_rows;
                         let overlay_col = job
@@ -439,7 +480,10 @@ impl TerminalBackend {
                                     .saturating_sub(vis_len)
                                     .saturating_add(1)
                                     .max(1);
-                                seq.push_str(&format!("\x1b[{};{}H\x1b[48;5;236;97m{}\x1b[0m", row, col, line));
+                                seq.push_str(&format!(
+                                    "\x1b[{};{}H\x1b[48;5;236;97m{}\x1b[0m",
+                                    row, col, line
+                                ));
                             }
                             seq.push_str("\x1b[?7h");
                             seq
@@ -448,7 +492,11 @@ impl TerminalBackend {
                         };
 
                         let assemble_start = std::time::Instant::now();
-                        let assemble_start_us = if crate::trace::enabled() { crate::trace::now_us() } else { 0 };
+                        let assemble_start_us = if crate::trace::enabled() {
+                            crate::trace::now_us()
+                        } else {
+                            0
+                        };
 
                         prefix_buf.clear();
                         prefix_buf.extend_from_slice(b"\x1b[?2026h");
@@ -477,11 +525,20 @@ impl TerminalBackend {
                             }
                         }
 
-                        let payload_bytes = if use_sixel { &sixel_out[..] } else { &kitty_out[..] };
-                        let total_frame_len = prefix_buf.len() + payload_bytes.len() + suffix_buf.len();
+                        let payload_bytes = if use_sixel {
+                            &sixel_out[..]
+                        } else {
+                            &kitty_out[..]
+                        };
+                        let total_frame_len =
+                            prefix_buf.len() + payload_bytes.len() + suffix_buf.len();
 
                         let write_start = std::time::Instant::now();
-                        let write_start_us = if crate::trace::enabled() { crate::trace::now_us() } else { 0 };
+                        let write_start_us = if crate::trace::enabled() {
+                            crate::trace::now_us()
+                        } else {
+                            0
+                        };
                         let mut syscall_stats = crate::backend::vectored::WritevStats::default();
                         {
                             let mut out_guard = stdout.lock();
@@ -497,8 +554,12 @@ impl TerminalBackend {
                         }
                         let write_us = write_start.elapsed().as_micros() as u64;
                         metrics_clone.frames_written.fetch_add(1, Ordering::Relaxed);
-                        metrics_clone.total_write_us.fetch_add(write_us, Ordering::Relaxed);
-                        metrics_clone.max_write_us.fetch_max(write_us, Ordering::Relaxed);
+                        metrics_clone
+                            .total_write_us
+                            .fetch_add(write_us, Ordering::Relaxed);
+                        metrics_clone
+                            .max_write_us
+                            .fetch_max(write_us, Ordering::Relaxed);
                         metrics_clone.record_write_us(write_us);
 
                         if crate::trace::enabled() {
@@ -620,7 +681,11 @@ impl TerminalBackend {
 
                     // Acquire a free buffer slot (ping-pong double-buffering)
                     let slot_wait_start = std::time::Instant::now();
-                    let slot_wait_start_us = if crate::trace::enabled() { crate::trace::now_us() } else { 0 };
+                    let slot_wait_start_us = if crate::trace::enabled() {
+                        crate::trace::now_us()
+                    } else {
+                        0
+                    };
                     let mut slot = {
                         let (w_lock, w_cvar) = &*write_state_encode;
                         let mut w_guard = w_lock.lock().unwrap();
@@ -634,8 +699,12 @@ impl TerminalBackend {
                     };
                     let slot_stall_us = slot_wait_start.elapsed().as_micros() as u64;
                     if slot_stall_us > 100 {
-                        metrics_encode.total_encode_stall_us.fetch_add(slot_stall_us, Ordering::Relaxed);
-                        metrics_encode.max_encode_stall_us.fetch_max(slot_stall_us, Ordering::Relaxed);
+                        metrics_encode
+                            .total_encode_stall_us
+                            .fetch_add(slot_stall_us, Ordering::Relaxed);
+                        metrics_encode
+                            .max_encode_stall_us
+                            .fetch_max(slot_stall_us, Ordering::Relaxed);
                         if crate::trace::enabled() {
                             crate::trace::slice(
                                 crate::trace::ThreadRole::AsyncRender,
@@ -656,14 +725,22 @@ impl TerminalBackend {
                     }
 
                     let encode_start = std::time::Instant::now();
-                    let enc_start_us = if crate::trace::enabled() { crate::trace::now_us() } else { 0 };
+                    let enc_start_us = if crate::trace::enabled() {
+                        crate::trace::now_us()
+                    } else {
+                        0
+                    };
                     let mut is_partial_frame = false;
                     let bytes_encoded = if use_sixel {
                         sixel_stream.encode_frame_into(
                             &job.pixels,
                             job.width,
                             job.height,
-                            if job.needs_clear { None } else { job.damage.as_deref() },
+                            if job.needs_clear {
+                                None
+                            } else {
+                                job.damage.as_deref()
+                            },
                             &mut sixel_out,
                         );
                         sixel_out.len()
@@ -677,12 +754,18 @@ impl TerminalBackend {
                             image_rows,
                             job.cell_width_px,
                             job.cell_height_px,
-                            if job.needs_clear { None } else { job.damage.as_deref() },
+                            if job.needs_clear {
+                                None
+                            } else {
+                                job.damage.as_deref()
+                            },
                             job.needs_clear,
                             &mut kitty_out,
                         );
                         if is_partial {
-                            metrics_encode.partial_frames.fetch_add(1, Ordering::Relaxed);
+                            metrics_encode
+                                .partial_frames
+                                .fetch_add(1, Ordering::Relaxed);
                             is_partial_frame = true;
                         }
                         kitty_out.len()
@@ -691,10 +774,16 @@ impl TerminalBackend {
                     let encode_dur = encode_start.elapsed();
                     let encode_us = encode_dur.as_micros() as u64;
                     metrics_encode.jobs_rendered.fetch_add(1, Ordering::Relaxed);
-                    metrics_encode.total_encode_us.fetch_add(encode_us, Ordering::Relaxed);
-                    metrics_encode.max_encode_us.fetch_max(encode_us, Ordering::Relaxed);
+                    metrics_encode
+                        .total_encode_us
+                        .fetch_add(encode_us, Ordering::Relaxed);
+                    metrics_encode
+                        .max_encode_us
+                        .fetch_max(encode_us, Ordering::Relaxed);
                     metrics_encode.record_encode_us(encode_us);
-                    metrics_encode.total_bytes_written.fetch_add(bytes_encoded as u64, Ordering::Relaxed);
+                    metrics_encode
+                        .total_bytes_written
+                        .fetch_add(bytes_encoded as u64, Ordering::Relaxed);
 
                     last_encode_ms = encode_dur.as_secs_f64() * 1000.0;
                     stat_frames += 1;
@@ -710,7 +799,8 @@ impl TerminalBackend {
                         stat_start = std::time::Instant::now();
                     }
 
-                    let visible_overlay = crate::compositor::Taskbar::format_overlay_text(mode_desc);
+                    let visible_overlay =
+                        crate::compositor::Taskbar::format_overlay_text(mode_desc);
                     let overlay_len = crate::compositor::Taskbar::overlay_width(mode_desc);
                     let overlay_row = job.term_rows;
                     let overlay_col = job
@@ -763,7 +853,10 @@ impl TerminalBackend {
                                 .saturating_sub(vis_len)
                                 .saturating_add(1)
                                 .max(1);
-                            seq.push_str(&format!("\x1b[{};{}H\x1b[48;5;236;97m{}\x1b[0m", row, col, line));
+                            seq.push_str(&format!(
+                                "\x1b[{};{}H\x1b[48;5;236;97m{}\x1b[0m",
+                                row, col, line
+                            ));
                         }
                         seq.push_str("\x1b[?7h");
                         seq
@@ -772,7 +865,11 @@ impl TerminalBackend {
                     };
 
                     let assemble_start = std::time::Instant::now();
-                    let assemble_start_us = if crate::trace::enabled() { crate::trace::now_us() } else { 0 };
+                    let assemble_start_us = if crate::trace::enabled() {
+                        crate::trace::now_us()
+                    } else {
+                        0
+                    };
 
                     slot.frame_id = job.frame_id;
                     slot.is_partial = is_partial_frame;
@@ -831,7 +928,11 @@ impl TerminalBackend {
 
                     // Rendezvous handoff to Write thread: wait until ready is empty (INV-1)
                     let r_wait_start = std::time::Instant::now();
-                    let r_wait_start_us = if crate::trace::enabled() { crate::trace::now_us() } else { 0 };
+                    let r_wait_start_us = if crate::trace::enabled() {
+                        crate::trace::now_us()
+                    } else {
+                        0
+                    };
                     {
                         let (w_lock, w_cvar) = &*write_state_encode;
                         let mut w_guard = w_lock.lock().unwrap();
@@ -840,8 +941,12 @@ impl TerminalBackend {
                         }
                         let r_stall_us = r_wait_start.elapsed().as_micros() as u64;
                         if r_stall_us > 100 {
-                            metrics_encode.total_encode_stall_us.fetch_add(r_stall_us, Ordering::Relaxed);
-                            metrics_encode.max_encode_stall_us.fetch_max(r_stall_us, Ordering::Relaxed);
+                            metrics_encode
+                                .total_encode_stall_us
+                                .fetch_add(r_stall_us, Ordering::Relaxed);
+                            metrics_encode
+                                .max_encode_stall_us
+                                .fetch_max(r_stall_us, Ordering::Relaxed);
                             if crate::trace::enabled() {
                                 crate::trace::slice(
                                     crate::trace::ThreadRole::AsyncRender,
@@ -878,7 +983,11 @@ impl TerminalBackend {
 
                 loop {
                     let idle_start = std::time::Instant::now();
-                    let idle_start_us = if crate::trace::enabled() { crate::trace::now_us() } else { 0 };
+                    let idle_start_us = if crate::trace::enabled() {
+                        crate::trace::now_us()
+                    } else {
+                        0
+                    };
                     let slot = {
                         let mut w_guard = w_lock.lock().unwrap();
                         while w_guard.ready.is_none() && !w_guard.shutdown {
@@ -894,7 +1003,9 @@ impl TerminalBackend {
 
                     let idle_us = idle_start.elapsed().as_micros() as u64;
                     if idle_us > 100 {
-                        metrics_write.total_write_idle_us.fetch_add(idle_us, Ordering::Relaxed);
+                        metrics_write
+                            .total_write_idle_us
+                            .fetch_add(idle_us, Ordering::Relaxed);
                         if crate::trace::enabled() {
                             crate::trace::slice(
                                 crate::trace::ThreadRole::AsyncWrite,
@@ -922,7 +1033,11 @@ impl TerminalBackend {
                     }
 
                     let write_start = std::time::Instant::now();
-                    let write_start_us = if crate::trace::enabled() { crate::trace::now_us() } else { 0 };
+                    let write_start_us = if crate::trace::enabled() {
+                        crate::trace::now_us()
+                    } else {
+                        0
+                    };
                     let total_bytes = slot.total_bytes();
                     let mut syscall_stats = crate::backend::vectored::WritevStats::default();
 
@@ -937,8 +1052,12 @@ impl TerminalBackend {
 
                     let write_us = write_start.elapsed().as_micros() as u64;
                     metrics_write.frames_written.fetch_add(1, Ordering::Relaxed);
-                    metrics_write.total_write_us.fetch_add(write_us, Ordering::Relaxed);
-                    metrics_write.max_write_us.fetch_max(write_us, Ordering::Relaxed);
+                    metrics_write
+                        .total_write_us
+                        .fetch_add(write_us, Ordering::Relaxed);
+                    metrics_write
+                        .max_write_us
+                        .fetch_max(write_us, Ordering::Relaxed);
                     metrics_write.record_write_us(write_us);
 
                     if crate::trace::enabled() {
@@ -1051,7 +1170,11 @@ impl TerminalBackend {
         taskbar: Option<&str>,
         damage: Option<Vec<DamageRect>>,
     ) -> io::Result<()> {
-        let frame_id = if crate::trace::enabled() { crate::trace::frame::alloc_frame_id() } else { 0 };
+        let frame_id = if crate::trace::enabled() {
+            crate::trace::frame::alloc_frame_id()
+        } else {
+            0
+        };
         self.render_pixels_with_damage_and_id(pixels, width, height, taskbar, damage, frame_id)
     }
 
@@ -1065,7 +1188,11 @@ impl TerminalBackend {
         frame_id: u32,
     ) -> io::Result<()> {
         self.metrics.jobs_submitted.fetch_add(1, Ordering::Relaxed);
-        let now_us = if crate::trace::enabled() { crate::trace::now_us() } else { 0 };
+        let now_us = if crate::trace::enabled() {
+            crate::trace::now_us()
+        } else {
+            0
+        };
         let (lock, cvar) = &*self.async_state;
         let mut guard = lock.lock().unwrap();
 
@@ -1116,7 +1243,10 @@ impl TerminalBackend {
                 }
             }
         } else {
-            let mut buf = guard.spare_buffer.take().unwrap_or_else(|| Vec::with_capacity(pixels.len()));
+            let mut buf = guard
+                .spare_buffer
+                .take()
+                .unwrap_or_else(|| Vec::with_capacity(pixels.len()));
             buf.clear();
             buf.extend_from_slice(pixels);
             guard.pending_job = Some(RenderJob {
@@ -1166,4 +1296,3 @@ impl Drop for TerminalBackend {
         }
     }
 }
-

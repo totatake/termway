@@ -1,8 +1,8 @@
+use std::sync::Mutex;
+use termway::trace;
 use termway::trace::event::{EventId, Phase, ThreadRole, TraceEvent};
 use termway::trace::ring::{self, ThreadRing};
 use termway::trace::writer::{build_json_string, dump_to_file};
-use termway::trace;
-use std::sync::Mutex;
 
 static TRACE_TEST_MUTEX: Mutex<()> = Mutex::new(());
 
@@ -57,16 +57,7 @@ fn test_chrome_trace_json_output_and_file_dump() {
     assert!(trace::enabled());
 
     let ts = trace::now_us();
-    trace::slice(
-        ThreadRole::Main,
-        EventId::Render,
-        ts,
-        1500,
-        1,
-        2,
-        800,
-        600,
-    );
+    trace::slice(ThreadRole::Main, EventId::Render, ts, 1500, 1, 2, 800, 600);
     trace::slice(
         ThreadRole::AsyncRender,
         EventId::BackendEncode,
@@ -213,7 +204,14 @@ fn test_frame_id_async_flow_and_backend_drop() {
     );
 
     // 3. Frame 2 starts and completes on AsyncRender worker
-    trace::flow_start(ThreadRole::Main, EventId::EnqueueSubmit, ts + 600, fid2, 1, 0);
+    trace::flow_start(
+        ThreadRole::Main,
+        EventId::EnqueueSubmit,
+        ts + 600,
+        fid2,
+        1,
+        0,
+    );
     trace::slice(
         ThreadRole::AsyncRender,
         EventId::BackendEncode,
@@ -244,7 +242,12 @@ fn test_frame_id_async_flow_and_backend_drop() {
         1024,
         0,
     );
-    trace::flow_end(ThreadRole::AsyncRender, EventId::FrameComplete, ts + 1950, fid2);
+    trace::flow_end(
+        ThreadRole::AsyncRender,
+        EventId::FrameComplete,
+        ts + 1950,
+        fid2,
+    );
 
     let (events, _ovf) = ring::drain_all();
     assert_eq!(events.len(), 7);
@@ -351,15 +354,25 @@ fn test_window_state_counter_track() {
     // Verify counter transitions for win_{id}_state: 1 -> 2 -> 0 -> 1
     let state_transitions: Vec<u32> = events
         .iter()
-        .filter(|e| e.event_id == EventId::WindowStateChange && e.phase == Phase::Counter && e.id == id as u32)
+        .filter(|e| {
+            e.event_id == EventId::WindowStateChange
+                && e.phase == Phase::Counter
+                && e.id == id as u32
+        })
         .map(|e| e.arg1)
         .collect();
     assert_eq!(state_transitions, vec![1, 2, 0, 1]);
 
     // Verify lifecycle instant events: WindowMap, WindowConfigure, WindowClose
-    let has_map = events.iter().any(|e| e.event_id == EventId::WindowMap && e.id == id as u32);
-    let has_configure = events.iter().any(|e| e.event_id == EventId::WindowConfigure && e.id == id as u32);
-    let has_close = events.iter().any(|e| e.event_id == EventId::WindowClose && e.id == id as u32);
+    let has_map = events
+        .iter()
+        .any(|e| e.event_id == EventId::WindowMap && e.id == id as u32);
+    let has_configure = events
+        .iter()
+        .any(|e| e.event_id == EventId::WindowConfigure && e.id == id as u32);
+    let has_close = events
+        .iter()
+        .any(|e| e.event_id == EventId::WindowClose && e.id == id as u32);
     assert!(has_map, "Must record WindowMap");
     assert!(has_configure, "Must record WindowConfigure");
     assert!(has_close, "Must record WindowClose");
@@ -410,7 +423,10 @@ fn test_snapshot_rotation_and_cli_parsing() {
 
     // 3. Trace file path get/set
     trace::set_trace_file_path(Some("/tmp/my_custom_trace.json".into()));
-    assert_eq!(trace::trace_file_path().as_deref(), Some("/tmp/my_custom_trace.json"));
+    assert_eq!(
+        trace::trace_file_path().as_deref(),
+        Some("/tmp/my_custom_trace.json")
+    );
 
     // 4. Sequential snapshot dumps
     termway::trace::writer::reset_snapshot_index();
@@ -429,7 +445,10 @@ fn test_snapshot_rotation_and_cli_parsing() {
 
     let base_path = format!("/tmp/test_snap_rot_{}.json", std::process::id());
     let snap1 = termway::trace::writer::dump_snapshot(&base_path).expect("dump snap 1");
-    assert_eq!(snap1, format!("{}.1.json", base_path.strip_suffix(".json").unwrap()));
+    assert_eq!(
+        snap1,
+        format!("{}.1.json", base_path.strip_suffix(".json").unwrap())
+    );
     assert!(std::path::Path::new(&snap1).exists());
     let c1 = std::fs::read_to_string(&snap1).unwrap();
     assert!(c1.contains("\"Render\""));
@@ -447,7 +466,10 @@ fn test_snapshot_rotation_and_cli_parsing() {
         0,
     );
     let snap2 = termway::trace::writer::dump_snapshot(&base_path).expect("dump snap 2");
-    assert_eq!(snap2, format!("{}.2.json", base_path.strip_suffix(".json").unwrap()));
+    assert_eq!(
+        snap2,
+        format!("{}.2.json", base_path.strip_suffix(".json").unwrap())
+    );
     assert!(std::path::Path::new(&snap2).exists());
     let c2 = std::fs::read_to_string(&snap2).unwrap();
     assert!(c2.contains("\"BackendEncode\""));

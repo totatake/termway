@@ -15,6 +15,9 @@ use smithay::{
     desktop::PopupManager,
     input::{keyboard::KeyboardHandle, pointer::PointerHandle, Seat, SeatState},
     output::{Mode, Output, PhysicalProperties, Scale, Subpixel},
+    reexports::wayland_protocols::wp::text_input::zv3::server::{
+        zwp_text_input_manager_v3::ZwpTextInputManagerV3, zwp_text_input_v3::ZwpTextInputV3,
+    },
     reexports::wayland_server::{
         backend::{ClientData, ClientId, DisconnectReason},
         protocol::wl_surface::WlSurface,
@@ -26,16 +29,9 @@ use smithay::{
             with_surface_tree_downward, CompositorClientState, CompositorState, SurfaceAttributes,
             TraversalAction,
         },
-        selection::{
-            data_device::DataDeviceState,
-            primary_selection::PrimarySelectionState,
-        },
+        selection::{data_device::DataDeviceState, primary_selection::PrimarySelectionState},
         shell::xdg::{decoration::XdgDecorationState, XdgShellState},
         shm::ShmState,
-    },
-    reexports::wayland_protocols::wp::text_input::zv3::server::{
-        zwp_text_input_manager_v3::ZwpTextInputManagerV3,
-        zwp_text_input_v3::ZwpTextInputV3,
     },
 };
 
@@ -100,7 +96,8 @@ pub struct TermwayState {
     pub x11_shape_conn: Option<x11rb::rust_connection::RustConnection>,
     pub xwayland_ready: bool,
     pub xwayland_error: Option<String>,
-    pub fractional_scale_manager_state: smithay::wayland::fractional_scale::FractionalScaleManagerState,
+    pub fractional_scale_manager_state:
+        smithay::wayland::fractional_scale::FractionalScaleManagerState,
     pub viewporter_state: smithay::wayland::viewporter::ViewporterState,
     pub dirty: bool,
     pub needs_clear: bool,
@@ -136,14 +133,22 @@ impl TermwayState {
         Self::with_scale(dh, width, height, enable_wm, 1.0)
     }
 
-    pub fn with_scale(dh: &DisplayHandle, width: u32, height: u32, enable_wm: bool, scale: f64) -> Self {
+    pub fn with_scale(
+        dh: &DisplayHandle,
+        width: u32,
+        height: u32,
+        enable_wm: bool,
+        scale: f64,
+    ) -> Self {
         let scale = if scale <= 0.0 { 1.0 } else { scale };
         let compositor_state = CompositorState::new::<Self>(dh);
         let xdg_shell_state = XdgShellState::new::<Self>(dh);
         let xdg_decoration_state = XdgDecorationState::new::<Self>(dh);
         let shm_state = ShmState::new::<Self>(dh, vec![]);
-        let xwayland_shell_state = smithay::wayland::xwayland_shell::XWaylandShellState::new::<Self>(dh);
-        let fractional_scale_manager_state = smithay::wayland::fractional_scale::FractionalScaleManagerState::new::<Self>(dh);
+        let xwayland_shell_state =
+            smithay::wayland::xwayland_shell::XWaylandShellState::new::<Self>(dh);
+        let fractional_scale_manager_state =
+            smithay::wayland::fractional_scale::FractionalScaleManagerState::new::<Self>(dh);
         let viewporter_state = smithay::wayland::viewporter::ViewporterState::new::<Self>(dh);
         let mut seat_state = SeatState::new();
         let mut seat = seat_state.new_wl_seat(dh, "termway");
@@ -172,12 +177,18 @@ impl TermwayState {
         );
         let _global = output.create_global::<Self>(dh);
         output.change_current_state(
-            Some(Mode { size: (width as i32, height as i32).into(), refresh: 60000 }),
+            Some(Mode {
+                size: (width as i32, height as i32).into(),
+                refresh: 60000,
+            }),
             Some(Transform::Normal),
             Some(output_scale),
             Some((0, 0).into()),
         );
-        output.set_preferred(Mode { size: (width as i32, height as i32).into(), refresh: 60000 });
+        output.set_preferred(Mode {
+            size: (width as i32, height as i32).into(),
+            refresh: 60000,
+        });
 
         let data_device_state = DataDeviceState::new::<Self>(dh);
         let primary_selection_state = PrimarySelectionState::new::<Self>(dh);
@@ -378,7 +389,11 @@ impl TermwayState {
         if !self.wm.bring_to_top(id) {
             return;
         }
-        let wl_surface = self.wm.windows.last().and_then(|w| self.surface_for_managed_window(w));
+        let wl_surface = self
+            .wm
+            .windows
+            .last()
+            .and_then(|w| self.surface_for_managed_window(w));
         if let Some(surface) = wl_surface {
             self.set_keyboard_focus(Some(surface));
         }
@@ -389,13 +404,16 @@ impl TermwayState {
     /// Re-activates the topmost window and focuses it (used after a window is destroyed).
     pub fn focus_top_window(&mut self) {
         self.wm.activate_top();
-        let top_surface = self.wm.windows.last().and_then(|top| self.surface_for_managed_window(top));
+        let top_surface = self
+            .wm
+            .windows
+            .last()
+            .and_then(|top| self.surface_for_managed_window(top));
         if let Some(s) = top_surface {
             self.set_keyboard_focus(Some(s));
         }
         self.update_active_window_title();
     }
-
 
     pub fn surface_for_managed_window(&self, window: &ManagedWindow) -> Option<WlSurface> {
         match &window.surface {
@@ -416,7 +434,10 @@ impl TermwayState {
     /// (Composite) reallocates the window pixmap on resize, it copies the old contents, so
     /// pixels outside the shape keep stale data. A real X server hides them via the shape,
     /// so we must clip rendering to the shape region as well.
-    pub fn query_x11_shape(&self, xwindow: &smithay::xwayland::X11Surface) -> Option<Vec<smithay::utils::Rectangle<i32, smithay::utils::Logical>>> {
+    pub fn query_x11_shape(
+        &self,
+        xwindow: &smithay::xwayland::X11Surface,
+    ) -> Option<Vec<smithay::utils::Rectangle<i32, smithay::utils::Logical>>> {
         use x11rb::protocol::shape::{ConnectionExt as _, SK};
         let conn = self.x11_shape_conn.as_ref()?;
         let reply = conn
@@ -427,10 +448,17 @@ impl TermwayState {
         let rects: Vec<smithay::utils::Rectangle<i32, smithay::utils::Logical>> = reply
             .rectangles
             .iter()
-            .map(|r| smithay::utils::Rectangle::new((r.x as i32, r.y as i32).into(), (r.width as i32, r.height as i32).into()))
+            .map(|r| {
+                smithay::utils::Rectangle::new(
+                    (r.x as i32, r.y as i32).into(),
+                    (r.width as i32, r.height as i32).into(),
+                )
+            })
             .collect();
         let geo = xwindow.geometry();
-        if rects.len() == 1 && rects[0].loc.x <= 0 && rects[0].loc.y <= 0
+        if rects.len() == 1
+            && rects[0].loc.x <= 0
+            && rects[0].loc.y <= 0
             && rects[0].loc.x + rects[0].size.w >= geo.size.w
             && rects[0].loc.y + rects[0].size.h >= geo.size.h
         {
@@ -438,7 +466,6 @@ impl TermwayState {
         }
         Some(rects)
     }
-
 
     /// Retrieve the corresponding WlSurface for an X11Surface.
     /// Matches by wl_surface(), wl_surface_serial(), or wl_surface_id().
@@ -455,19 +482,29 @@ impl TermwayState {
         }
         #[allow(deprecated)]
         if let Some(wid) = xwindow.wl_surface_id() {
-            if let Some(s) = self.unassociated_surfaces.iter().rfind(|s| s.id().protocol_id() == wid) {
+            if let Some(s) = self
+                .unassociated_surfaces
+                .iter()
+                .rfind(|s| s.id().protocol_id() == wid)
+            {
                 return Some(s.clone());
             }
         }
 
-        let claimed_wids: Vec<u32> = self.x11_windows.iter().filter_map(|w| {
-            #[allow(deprecated)]
-            w.wl_surface_id()
-        }).collect();
+        let claimed_wids: Vec<u32> = self
+            .x11_windows
+            .iter()
+            .filter_map(|w| {
+                #[allow(deprecated)]
+                w.wl_surface_id()
+            })
+            .collect();
 
-        let unclaimed: Vec<&WlSurface> = self.unassociated_surfaces.iter().filter(|s| {
-            !claimed_wids.contains(&s.id().protocol_id())
-        }).collect();
+        let unclaimed: Vec<&WlSurface> = self
+            .unassociated_surfaces
+            .iter()
+            .filter(|s| !claimed_wids.contains(&s.id().protocol_id()))
+            .collect();
 
         if let Some(&s) = unclaimed.last() {
             return Some(s.clone());
@@ -497,7 +534,11 @@ impl TermwayState {
             };
             let content_geo = win.content_geometry();
             let title_escaped = win.title.replace('\\', "\\\\").replace('\"', "\\\"");
-            let comma = if i + 1 < self.wm.windows.len() { "," } else { "" };
+            let comma = if i + 1 < self.wm.windows.len() {
+                ","
+            } else {
+                ""
+            };
             out.push_str(&format!(
                 "    {{\"id\": {}, \"kind\": \"{}\", \"title\": \"{}\", \"active\": {}, \"is_maximized\": {}, \"is_minimized\": {}, \"x\": {}, \"y\": {}, \"width\": {}, \"height\": {}}}{}\n",
                 win.id, kind, title_escaped, win.active, win.is_maximized, win.is_minimized, content_geo.loc.x, content_geo.loc.y, content_geo.size.w, content_geo.size.h, comma
@@ -510,12 +551,15 @@ impl TermwayState {
         let mut popup_entries = Vec::new();
         for win in &self.wm.windows {
             if let WindowSurface::Wayland(ref toplevel) = win.surface {
-                for (popup, popup_offset) in smithay::desktop::PopupManager::popups_for_surface(toplevel.wl_surface()) {
+                for (popup, popup_offset) in
+                    smithay::desktop::PopupManager::popups_for_surface(toplevel.wl_surface())
+                {
                     let popup_x = win.loc.x + popup_offset.x - popup.geometry().loc.x;
                     let popup_y = win.loc.y + popup_offset.y - popup.geometry().loc.y;
                     let geo = popup.geometry();
                     let id = popup.wl_surface().id().protocol_id();
-                    let bbox = smithay::desktop::utils::bbox_from_surface_tree(popup.wl_surface(), (0, 0));
+                    let bbox =
+                        smithay::desktop::utils::bbox_from_surface_tree(popup.wl_surface(), (0, 0));
                     popup_entries.push(format!(
                         "    {{\"id\": {}, \"parent_window_id\": {}, \"x\": {}, \"y\": {}, \"width\": {}, \"height\": {}, \"buffer_width\": {}, \"buffer_height\": {}}}",
                         id, win.id, popup_x, popup_y, geo.size.w, geo.size.h, bbox.size.w, bbox.size.h

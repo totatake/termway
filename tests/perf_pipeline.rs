@@ -29,7 +29,11 @@ impl Workload {
                 // Toggle a 16x32 cursor rectangle at (100, 100)
                 let cx = 100u32.min(width.saturating_sub(16));
                 let cy = 100u32.min(height.saturating_sub(32));
-                let val = if frame_idx % 2 == 0 { 255u8 } else { 40u8 };
+                let val = if frame_idx.is_multiple_of(2) {
+                    255u8
+                } else {
+                    40u8
+                };
                 for y in cy..cy + 32 {
                     for x in cx..cx + 16 {
                         let idx = ((y * width + x) * 4) as usize;
@@ -145,13 +149,7 @@ pub fn run_scenario(
 
         // 2. Sixel Encoding stage (utilizing damage rects)
         let t_s0 = Instant::now();
-        sixel_stream.encode_frame_into(
-            &frame,
-            width,
-            height,
-            Some(&damage),
-            &mut sixel_out,
-        );
+        sixel_stream.encode_frame_into(&frame, width, height, Some(&damage), &mut sixel_out);
         let s_dur = t_s0.elapsed();
         total_sixel_ms += s_dur.as_secs_f64() * 1_000.0;
         sixel_bytes = sixel_out.len();
@@ -202,12 +200,20 @@ fn benchmark_pipeline_baseline() {
     ];
 
     for &(w, h) in &resolutions {
-        eprintln!("\n[RESOLUTION: {}x{} ({:.2} MP)]", w, h, (w * h) as f64 / 1_000_000.0);
+        eprintln!(
+            "\n[RESOLUTION: {}x{} ({:.2} MP)]",
+            w,
+            h,
+            (w * h) as f64 / 1_000_000.0
+        );
         eprintln!(
             "{:<32} | {:>10} | {:>12} | {:>12} | {:>12} | {:>12}",
             "Workload", "Damage(μs)", "Sixel(ms)", "Sixel(KB)", "Kitty(ms)", "Kitty(KB)"
         );
-        eprintln!("{:-<32}-+-{:-<10}-+-{:-<12}-+-{:-<12}-+-{:-<12}-+-{:-<12}", "", "", "", "", "", "");
+        eprintln!(
+            "{:-<32}-+-{:-<10}-+-{:-<12}-+-{:-<12}-+-{:-<12}-+-{:-<12}",
+            "", "", "", "", "", ""
+        );
 
         let iters = if (w * h) > 1_500_000 { 5 } else { 10 };
         for &wl in &workloads {
@@ -221,6 +227,29 @@ fn benchmark_pipeline_baseline() {
                 res.kitty_time_ms,
                 res.kitty_bytes as f64 / 1024.0,
             );
+            // Deterministic byte-budget assertions (wall-clock timings stay non-blocking telemetry)
+            match wl {
+                Workload::Idle => {
+                    assert_eq!(res.kitty_bytes, 0, "Idle Kitty frame must emit 0 bytes");
+                }
+                Workload::CursorBlink => {
+                    assert!(
+                        res.kitty_bytes > 0 && res.kitty_bytes < 16 * 1024,
+                        "CursorBlink Kitty partial frame size regression: {} bytes",
+                        res.kitty_bytes
+                    );
+                }
+                Workload::PartialScroll => {
+                    assert!(
+                        res.kitty_bytes > 0 && res.kitty_bytes < 200 * 1024,
+                        "PartialScroll Kitty partial frame size regression: {} bytes",
+                        res.kitty_bytes
+                    );
+                }
+                Workload::FullscreenRedraw => {
+                    assert!(res.kitty_bytes > 0 && res.sixel_bytes > 0);
+                }
+            }
         }
     }
     eprintln!("==========================================================================================\n");
@@ -267,13 +296,31 @@ fn benchmark_jpeg_1080p_scalar_vs_simd() {
 
     let speedup = elapsed_scalar_ms / elapsed_simd_ms;
     eprintln!("\n==========================================================================================");
-    eprintln!(" JPEG 1080p (1920x1080) BENCHMARK: SCALAR vs {:?}", host_backend);
+    eprintln!(
+        " JPEG 1080p (1920x1080) BENCHMARK: SCALAR vs {:?}",
+        host_backend
+    );
     eprintln!("==========================================================================================");
-    eprintln!(" Scalar time: {:>7.2} ms (size: {} KB)", elapsed_scalar_ms, out_scalar.len() / 1024);
-    eprintln!(" SIMD time:   {:>7.2} ms (size: {} KB)", elapsed_simd_ms, out_simd.len() / 1024);
+    eprintln!(
+        " Scalar time: {:>7.2} ms (size: {} KB)",
+        elapsed_scalar_ms,
+        out_scalar.len() / 1024
+    );
+    eprintln!(
+        " SIMD time:   {:>7.2} ms (size: {} KB)",
+        elapsed_simd_ms,
+        out_simd.len() / 1024
+    );
     eprintln!(" Speedup:     {:>7.2}x", speedup);
     eprintln!("==========================================================================================\n");
 
-    assert_eq!(out_scalar, out_simd, "Scalar and SIMD 1080p output must be identical");
+    assert_eq!(
+        out_scalar, out_simd,
+        "Scalar and SIMD 1080p output must be identical"
+    );
+    assert!(
+        !out_simd.is_empty() && out_simd.len() < 256 * 1024,
+        "1080p baseline JPEG byte budget exceeded: {} bytes",
+        out_simd.len()
+    );
 }
-

@@ -19,11 +19,31 @@ pub fn map_keycode_to_evdev(code: KeyCode) -> Option<(u32, bool, bool)> {
         KeyCode::Char(c) => match c {
             'a'..='z' => {
                 let ev = match c {
-                    'a' => 30, 'b' => 48, 'c' => 46, 'd' => 32, 'e' => 18,
-                    'f' => 33, 'g' => 34, 'h' => 35, 'i' => 23, 'j' => 36,
-                    'k' => 37, 'l' => 38, 'm' => 50, 'n' => 49, 'o' => 24,
-                    'p' => 25, 'q' => 16, 'r' => 19, 's' => 31, 't' => 20,
-                    'u' => 22, 'v' => 47, 'w' => 17, 'x' => 45, 'y' => 21,
+                    'a' => 30,
+                    'b' => 48,
+                    'c' => 46,
+                    'd' => 32,
+                    'e' => 18,
+                    'f' => 33,
+                    'g' => 34,
+                    'h' => 35,
+                    'i' => 23,
+                    'j' => 36,
+                    'k' => 37,
+                    'l' => 38,
+                    'm' => 50,
+                    'n' => 49,
+                    'o' => 24,
+                    'p' => 25,
+                    'q' => 16,
+                    'r' => 19,
+                    's' => 31,
+                    't' => 20,
+                    'u' => 22,
+                    'v' => 47,
+                    'w' => 17,
+                    'x' => 45,
+                    'y' => 21,
                     'z' => 44,
                     _ => unreachable!(),
                 };
@@ -31,35 +51,78 @@ pub fn map_keycode_to_evdev(code: KeyCode) -> Option<(u32, bool, bool)> {
             }
             'A'..='Z' => {
                 let ev = match c.to_ascii_lowercase() {
-                    'a' => 30, 'b' => 48, 'c' => 46, 'd' => 32, 'e' => 18,
-                    'f' => 33, 'g' => 34, 'h' => 35, 'i' => 23, 'j' => 36,
-                    'k' => 37, 'l' => 38, 'm' => 50, 'n' => 49, 'o' => 24,
-                    'p' => 25, 'q' => 16, 'r' => 19, 's' => 31, 't' => 20,
-                    'u' => 22, 'v' => 47, 'w' => 17, 'x' => 45, 'y' => 21,
+                    'a' => 30,
+                    'b' => 48,
+                    'c' => 46,
+                    'd' => 32,
+                    'e' => 18,
+                    'f' => 33,
+                    'g' => 34,
+                    'h' => 35,
+                    'i' => 23,
+                    'j' => 36,
+                    'k' => 37,
+                    'l' => 38,
+                    'm' => 50,
+                    'n' => 49,
+                    'o' => 24,
+                    'p' => 25,
+                    'q' => 16,
+                    'r' => 19,
+                    's' => 31,
+                    't' => 20,
+                    'u' => 22,
+                    'v' => 47,
+                    'w' => 17,
+                    'x' => 45,
+                    'y' => 21,
                     'z' => 44,
                     _ => unreachable!(),
                 };
                 (ev, true, false)
             }
-            '1' => (2, false, false), '2' => (3, false, false), '3' => (4, false, false),
-            '4' => (5, false, false), '5' => (6, false, false), '6' => (7, false, false),
-            '7' => (8, false, false), '8' => (9, false, false), '9' => (10, false, false),
+            '1' => (2, false, false),
+            '2' => (3, false, false),
+            '3' => (4, false, false),
+            '4' => (5, false, false),
+            '5' => (6, false, false),
+            '6' => (7, false, false),
+            '7' => (8, false, false),
+            '8' => (9, false, false),
+            '9' => (10, false, false),
             '0' => (11, false, false),
-            '!' => (2, true, false), '@' => (3, true, false), '#' => (4, true, false),
-            '$' => (5, true, false), '%' => (6, true, false), '^' => (7, true, false),
-            '&' => (8, true, false), '*' => (9, true, false), '(' => (10, true, false),
+            '!' => (2, true, false),
+            '@' => (3, true, false),
+            '#' => (4, true, false),
+            '$' => (5, true, false),
+            '%' => (6, true, false),
+            '^' => (7, true, false),
+            '&' => (8, true, false),
+            '*' => (9, true, false),
+            '(' => (10, true, false),
             ')' => (11, true, false),
-            '-' => (12, false, false), '_' => (12, true, false),
-            '=' => (13, false, false), '+' => (13, true, false),
-            '[' => (26, false, false), '{' => (26, true, false),
-            ']' => (27, false, false), '}' => (27, true, false),
-            '\\' => (43, false, false), '|' => (43, true, false),
-            ';' => (39, false, false), ':' => (39, true, false),
-            '\'' => (40, false, false), '"' => (40, true, false),
-            '`' => (41, false, false), '~' => (41, true, false),
-            ',' => (51, false, false), '<' => (51, true, false),
-            '.' => (52, false, false), '>' => (52, true, false),
-            '/' => (53, false, false), '?' => (53, true, false),
+            '-' => (12, false, false),
+            '_' => (12, true, false),
+            '=' => (13, false, false),
+            '+' => (13, true, false),
+            '[' => (26, false, false),
+            '{' => (26, true, false),
+            ']' => (27, false, false),
+            '}' => (27, true, false),
+            '\\' => (43, false, false),
+            '|' => (43, true, false),
+            ';' => (39, false, false),
+            ':' => (39, true, false),
+            '\'' => (40, false, false),
+            '"' => (40, true, false),
+            '`' => (41, false, false),
+            '~' => (41, true, false),
+            ',' => (51, false, false),
+            '<' => (51, true, false),
+            '.' => (52, false, false),
+            '>' => (52, true, false),
+            '/' => (53, false, false),
+            '?' => (53, true, false),
             ' ' => (57, false, false),
             '\n' | '\r' => (28, false, false),
             '\t' => (15, false, false),
@@ -89,11 +152,15 @@ pub fn map_keycode_to_evdev(code: KeyCode) -> Option<(u32, bool, bool)> {
             (sc, true, true)
         }
         // Alt and Super themselves are pressed by dispatch_key_event
-        KeyCode::ModChar { ch, shift, ctrl, .. } => {
+        KeyCode::ModChar {
+            ch, shift, ctrl, ..
+        } => {
             let (sc, char_shift, _) = map_keycode_to_evdev(KeyCode::Char(ch))?;
             (sc, shift || char_shift, ctrl)
         }
-        KeyCode::ModKey { ev, shift, ctrl, .. } => (ev, shift, ctrl),
+        KeyCode::ModKey {
+            ev, shift, ctrl, ..
+        } => (ev, shift, ctrl),
         KeyCode::CtrlTab => (15, false, true),
         KeyCode::CtrlShiftTab => (15, true, true),
         KeyCode::ShiftEnter => (28, true, false),
@@ -140,8 +207,8 @@ pub fn dispatch_key_event(state: &mut TermwayState, code: KeyCode) {
     // Smithay Keycode expects XKB keycode (evdev scancode + 8).
     let key = Keycode::new(evdev_code + 8);
     let shift_key = Keycode::new(42 + 8); // KEY_LEFTSHIFT = 42
-    let ctrl_key = Keycode::new(29 + 8);  // KEY_LEFTCTRL = 29
-    let alt_key = Keycode::new(56 + 8);   // KEY_LEFTALT = 56
+    let ctrl_key = Keycode::new(29 + 8); // KEY_LEFTCTRL = 29
+    let alt_key = Keycode::new(56 + 8); // KEY_LEFTALT = 56
     let logo_key = Keycode::new(125 + 8); // KEY_LEFTMETA = 125
     let (need_alt, need_logo) = match code {
         KeyCode::ModChar { alt, logo, .. } | KeyCode::ModKey { alt, logo, .. } => (alt, logo),
@@ -308,8 +375,7 @@ pub fn build_patched_xkb_keymap(
             let _ = writeln!(
                 overrides,
                 "    override key <{}> {{ [ U{:04X} ] }};",
-                slot.xkb_name,
-                ch as u32
+                slot.xkb_name, ch as u32
             );
         }
     }
@@ -495,7 +561,9 @@ fn find_popup_focus(
     // 1. Wayland XDG popups (topmost)
     for win in state.wm.windows.iter().rev() {
         if let WindowSurface::Wayland(ref toplevel) = win.surface {
-            for (popup, popup_offset) in smithay::desktop::PopupManager::popups_for_surface(toplevel.wl_surface()) {
+            for (popup, popup_offset) in
+                smithay::desktop::PopupManager::popups_for_surface(toplevel.wl_surface())
+            {
                 let popup_loc = Point::from((
                     win.loc.x + popup_offset.x - popup.geometry().loc.x,
                     win.loc.y + popup_offset.y - popup.geometry().loc.y,
@@ -508,7 +576,8 @@ fn find_popup_focus(
                 ) {
                     return Some((surf, pt.to_f64()));
                 }
-                let bbox = smithay::desktop::utils::bbox_from_surface_tree(popup.wl_surface(), (0, 0));
+                let bbox =
+                    smithay::desktop::utils::bbox_from_surface_tree(popup.wl_surface(), (0, 0));
                 let popup_geo = Rectangle::new(popup_loc, bbox.size);
                 if popup_geo.contains(loc_i32) {
                     return Some((
@@ -522,7 +591,11 @@ fn find_popup_focus(
 
     // 2. Unmanaged X11 override-redirect popups (topmost)
     for xwin in state.x11_windows.iter().rev() {
-        let is_managed = state.wm.windows.iter().any(|mw| matches!(&mw.surface, WindowSurface::X11(w) if w == xwin));
+        let is_managed = state
+            .wm
+            .windows
+            .iter()
+            .any(|mw| matches!(&mw.surface, WindowSurface::X11(w) if w == xwin));
         if !is_managed {
             let geo = xwin.geometry();
             if geo.contains(loc_i32) {
@@ -553,7 +626,9 @@ fn find_pointer_focus(
         // If the pointer is on a decoration (titlebar, buttons, or resize border),
         // it is interacting with the window manager frame, NOT client content.
         let on_decoration = (win.has_ssd && win.titlebar_geometry().contains(loc_i32))
-            || win.resize_edge_at_margin(loc_i32, state.resize_margin).is_some();
+            || win
+                .resize_edge_at_margin(loc_i32, state.resize_margin)
+                .is_some();
         if on_decoration {
             continue;
         }
@@ -581,13 +656,19 @@ fn find_pointer_focus(
     let all_managed_minimized = any_managed && state.wm.windows.iter().all(|w| w.is_minimized);
     if !all_managed_minimized {
         let minimized_surfaces: Vec<WlSurface> = state
-            .wm.windows
+            .wm
+            .windows
             .iter()
             .filter(|w| w.is_minimized)
             .filter_map(|w| state.surface_for_managed_window(w))
             .collect();
 
-        if let Some(surface) = state.unassociated_surfaces.iter().rev().find(|s| !minimized_surfaces.contains(s)) {
+        if let Some(surface) = state
+            .unassociated_surfaces
+            .iter()
+            .rev()
+            .find(|s| !minimized_surfaces.contains(s))
+        {
             return Some((surface.clone(), Point::from((0.0, 0.0))));
         }
     }
@@ -641,7 +722,10 @@ pub fn dispatch_mouse_event(
         MouseAction::Move | MouseAction::Drag => {
             // 1. Process active window dragging (Moving or Resizing)
             match state.wm.drag_state {
-                WindowDragState::Moving { start_cursor, start_window_pos } => {
+                WindowDragState::Moving {
+                    start_cursor,
+                    start_window_pos,
+                } => {
                     state.update_cursor_shape("grabbing");
                     let dx = (loc_x - start_cursor.0).round() as i32;
                     let dy = (loc_y - start_cursor.1).round() as i32;
@@ -661,7 +745,11 @@ pub fn dispatch_mouse_event(
                     }
                     return;
                 }
-                WindowDragState::Resizing { edge, start_cursor, start_window_geo } => {
+                WindowDragState::Resizing {
+                    edge,
+                    start_cursor,
+                    start_window_geo,
+                } => {
                     state.update_cursor_shape(edge.cursor_shape());
                     let dx = (loc_x - start_cursor.0).round() as i32;
                     let dy = (loc_y - start_cursor.1).round() as i32;
@@ -685,13 +773,13 @@ pub fn dispatch_mouse_event(
                                 let x = start_x + (start_w - w);
                                 (x, w)
                             }
-                            ResizeEdge::Top | ResizeEdge::Bottom => {
-                                (start_x, start_w)
-                            }
+                            ResizeEdge::Top | ResizeEdge::Bottom => (start_x, start_w),
                         };
 
                         let (mut new_y, mut new_h) = match edge {
-                            ResizeEdge::Bottom | ResizeEdge::BottomLeft | ResizeEdge::BottomRight => {
+                            ResizeEdge::Bottom
+                            | ResizeEdge::BottomLeft
+                            | ResizeEdge::BottomRight => {
                                 let h = (start_h + dy).max(MIN_H);
                                 (start_y, h)
                             }
@@ -700,9 +788,7 @@ pub fn dispatch_mouse_event(
                                 let y = start_y + (start_h - h);
                                 (y, h)
                             }
-                            ResizeEdge::Left | ResizeEdge::Right => {
-                                (start_y, start_h)
-                            }
+                            ResizeEdge::Left | ResizeEdge::Right => (start_y, start_h),
                         };
 
                         let clamped_loc = ManagedWindow::clamp_content_loc(
@@ -715,11 +801,17 @@ pub fn dispatch_mouse_event(
 
                         // If the left or top edge was clamped by screen boundaries, adjust width/height
                         // so the opposite anchor edge (right or bottom) remains fixed in place.
-                        if matches!(edge, ResizeEdge::Left | ResizeEdge::TopLeft | ResizeEdge::BottomLeft) {
+                        if matches!(
+                            edge,
+                            ResizeEdge::Left | ResizeEdge::TopLeft | ResizeEdge::BottomLeft
+                        ) {
                             new_x = clamped_loc.x;
                             new_w = (anchor_right - new_x).max(MIN_W);
                         }
-                        if matches!(edge, ResizeEdge::Top | ResizeEdge::TopLeft | ResizeEdge::TopRight) {
+                        if matches!(
+                            edge,
+                            ResizeEdge::Top | ResizeEdge::TopLeft | ResizeEdge::TopRight
+                        ) {
                             new_y = clamped_loc.y;
                             new_h = (anchor_bottom - new_y).max(MIN_H);
                         }
@@ -745,7 +837,9 @@ pub fn dispatch_mouse_event(
                                 on_decoration = true;
                                 break;
                             }
-                            if let Some(edge) = win.resize_edge_at_margin(loc_i32, state.resize_margin) {
+                            if let Some(edge) =
+                                win.resize_edge_at_margin(loc_i32, state.resize_margin)
+                            {
                                 cursor_shape = edge.cursor_shape();
                                 on_decoration = true;
                                 break;
@@ -756,7 +850,9 @@ pub fn dispatch_mouse_event(
                                 break;
                             }
                         } else if state.enable_wm && !win.is_maximized {
-                            if let Some(edge) = win.resize_edge_at_margin(loc_i32, state.resize_margin) {
+                            if let Some(edge) =
+                                win.resize_edge_at_margin(loc_i32, state.resize_margin)
+                            {
                                 cursor_shape = edge.cursor_shape();
                                 on_decoration = true;
                                 break;
@@ -776,7 +872,11 @@ pub fn dispatch_mouse_event(
 
             // 2. Normal pointer motion: check popups, managed windows, and fallback
             let focus = find_pointer_focus(state, loc_i32);
-            let motion = MotionEvent { location: loc, serial, time };
+            let motion = MotionEvent {
+                location: loc,
+                serial,
+                time,
+            };
             pointer.motion(state, focus.clone(), &motion);
             pointer.frame(state);
 
@@ -833,10 +933,17 @@ pub fn dispatch_mouse_event(
             // Handle mouse wheel scrolling (Wayland pointer axis scroll events)
             if matches!(
                 ev.button,
-                MouseButton::WheelUp | MouseButton::WheelDown | MouseButton::WheelLeft | MouseButton::WheelRight
+                MouseButton::WheelUp
+                    | MouseButton::WheelDown
+                    | MouseButton::WheelLeft
+                    | MouseButton::WheelRight
             ) {
                 let focus = find_pointer_focus(state, loc_i32);
-                let motion = MotionEvent { location: loc, serial, time };
+                let motion = MotionEvent {
+                    location: loc,
+                    serial,
+                    time,
+                };
                 pointer.motion(state, focus, &motion);
                 pointer.frame(state);
 
@@ -863,7 +970,11 @@ pub fn dispatch_mouse_event(
             // 0. Check popups first (topmost over all windows)
             if let Some((popup_surface, origin)) = find_popup_focus(state, loc_i32) {
                 let focus = Some((popup_surface.clone(), origin));
-                let motion = MotionEvent { location: loc, serial, time };
+                let motion = MotionEvent {
+                    location: loc,
+                    serial,
+                    time,
+                };
                 pointer.motion(state, focus.clone(), &motion);
 
                 let btn = match ev.button {
@@ -872,7 +983,12 @@ pub fn dispatch_mouse_event(
                     MouseButton::Right => 0x111,
                     _ => 0x110,
                 };
-                let btn_ev = ButtonEvent { serial, time, button: btn, state: ButtonState::Pressed };
+                let btn_ev = ButtonEvent {
+                    serial,
+                    time,
+                    button: btn,
+                    state: ButtonState::Pressed,
+                };
                 pointer.button(state, &btn_ev);
                 pointer.frame(state);
 
@@ -892,7 +1008,9 @@ pub fn dispatch_mouse_event(
             // Clicked outside popups: dismiss any active Wayland popups
             for win in &state.wm.windows {
                 if let WindowSurface::Wayland(ref toplevel) = win.surface {
-                    for (popup, _) in smithay::desktop::PopupManager::popups_for_surface(toplevel.wl_surface()) {
+                    for (popup, _) in
+                        smithay::desktop::PopupManager::popups_for_surface(toplevel.wl_surface())
+                    {
                         if let smithay::desktop::PopupKind::Xdg(ref p) = popup {
                             p.send_popup_done();
                         }
@@ -934,7 +1052,8 @@ pub fn dispatch_mouse_event(
                         }
                     }
                     if is_left && !win.is_maximized {
-                        if let Some(edge) = win.resize_edge_at_margin(loc_i32, state.resize_margin) {
+                        if let Some(edge) = win.resize_edge_at_margin(loc_i32, state.resize_margin)
+                        {
                             hit_window_id = Some(win.id);
                             clicked_resize = Some(edge);
                             win_geo = win.content_geometry();
@@ -959,7 +1078,10 @@ pub fn dispatch_mouse_event(
             if let Some(id) = hit_window_id {
                 if clicked_close {
                     // Close target window gracefully
-                    crate::compositor::log_line(format!("[input] Close button clicked for window {}", id));
+                    crate::compositor::log_line(format!(
+                        "[input] Close button clicked for window {}",
+                        id
+                    ));
                     if let Some(pos) = state.wm.windows.iter().position(|w| w.id == id) {
                         let win = state.wm.windows.remove(pos);
                         win.close();
@@ -1011,7 +1133,9 @@ pub fn dispatch_mouse_event(
                         if last_id == id && now.duration_since(last_time).as_millis() < 400 {
                             let w = state.width;
                             let h = state.height;
-                            if let Some(win) = state.wm.windows.iter_mut().find(|w_elem| w_elem.id == id) {
+                            if let Some(win) =
+                                state.wm.windows.iter_mut().find(|w_elem| w_elem.id == id)
+                            {
                                 win.toggle_maximize(w, h);
                             }
                             state.wm.last_titlebar_click = None;
@@ -1023,7 +1147,13 @@ pub fn dispatch_mouse_event(
                     state.wm.last_titlebar_click = Some((now, id));
 
                     // Begin window drag/move only if not maximized
-                    let is_max = state.wm.windows.iter().find(|w| w.id == id).map(|w| w.is_maximized).unwrap_or(false);
+                    let is_max = state
+                        .wm
+                        .windows
+                        .iter()
+                        .find(|w| w.id == id)
+                        .map(|w| w.is_maximized)
+                        .unwrap_or(false);
                     if !is_max {
                         state.wm.drag_state = WindowDragState::Moving {
                             start_cursor: (loc_x, loc_y),
@@ -1051,9 +1181,15 @@ pub fn dispatch_mouse_event(
                 if clicked_content {
                     // Forward press to client surface
                     if let Some(win) = state.wm.windows.last() {
-                        let focus = state.surface_for_managed_window(win).map(|s| (s, Point::from((win.loc.x as f64, win.loc.y as f64))));
+                        let focus = state
+                            .surface_for_managed_window(win)
+                            .map(|s| (s, Point::from((win.loc.x as f64, win.loc.y as f64))));
 
-                        let motion = MotionEvent { location: loc, serial, time };
+                        let motion = MotionEvent {
+                            location: loc,
+                            serial,
+                            time,
+                        };
                         pointer.motion(state, focus.clone(), &motion);
 
                         let btn = match ev.button {
@@ -1062,7 +1198,12 @@ pub fn dispatch_mouse_event(
                             MouseButton::Right => 0x111,
                             _ => 0x110,
                         };
-                        let btn_ev = ButtonEvent { serial, time, button: btn, state: ButtonState::Pressed };
+                        let btn_ev = ButtonEvent {
+                            serial,
+                            time,
+                            button: btn,
+                            state: ButtonState::Pressed,
+                        };
                         pointer.button(state, &btn_ev);
                         pointer.frame(state);
 
@@ -1076,7 +1217,11 @@ pub fn dispatch_mouse_event(
 
             // Fallback: outside managed windows
             let focus = find_pointer_focus(state, loc_i32);
-            let motion = MotionEvent { location: loc, serial, time };
+            let motion = MotionEvent {
+                location: loc,
+                serial,
+                time,
+            };
             pointer.motion(state, focus.clone(), &motion);
             let btn = match ev.button {
                 MouseButton::Left => 0x110,
@@ -1084,7 +1229,12 @@ pub fn dispatch_mouse_event(
                 MouseButton::Right => 0x111,
                 _ => 0x110,
             };
-            let btn_ev = ButtonEvent { serial, time, button: btn, state: ButtonState::Pressed };
+            let btn_ev = ButtonEvent {
+                serial,
+                time,
+                button: btn,
+                state: ButtonState::Pressed,
+            };
             pointer.button(state, &btn_ev);
             pointer.frame(state);
 
@@ -1115,7 +1265,10 @@ pub fn dispatch_mouse_event(
 
             if matches!(
                 ev.button,
-                MouseButton::WheelUp | MouseButton::WheelDown | MouseButton::WheelLeft | MouseButton::WheelRight
+                MouseButton::WheelUp
+                    | MouseButton::WheelDown
+                    | MouseButton::WheelLeft
+                    | MouseButton::WheelRight
             ) {
                 return;
             }
@@ -1135,11 +1288,20 @@ pub fn dispatch_mouse_event(
                         MouseButton::Right => 0x111,
                         _ => 0x110,
                     };
-                    let btn_ev = ButtonEvent { serial, time, button: btn, state: ButtonState::Released };
+                    let btn_ev = ButtonEvent {
+                        serial,
+                        time,
+                        button: btn,
+                        state: ButtonState::Released,
+                    };
                     pointer.button(state, &btn_ev);
                     pointer.frame(state);
                     let focus = find_pointer_focus(state, loc_i32);
-                    let motion = MotionEvent { location: loc, serial, time };
+                    let motion = MotionEvent {
+                        location: loc,
+                        serial,
+                        time,
+                    };
                     pointer.motion(state, focus, &motion);
                     pointer.frame(state);
                 }
@@ -1150,7 +1312,11 @@ pub fn dispatch_mouse_event(
 
             // Forward normal release event
             let focus = find_pointer_focus(state, loc_i32);
-            let motion = MotionEvent { location: loc, serial, time };
+            let motion = MotionEvent {
+                location: loc,
+                serial,
+                time,
+            };
             pointer.motion(state, focus, &motion);
             let btn = match ev.button {
                 MouseButton::Left => 0x110,
@@ -1158,10 +1324,14 @@ pub fn dispatch_mouse_event(
                 MouseButton::Right => 0x111,
                 _ => 0x110,
             };
-            let btn_ev = ButtonEvent { serial, time, button: btn, state: ButtonState::Released };
+            let btn_ev = ButtonEvent {
+                serial,
+                time,
+                button: btn,
+                state: ButtonState::Released,
+            };
             pointer.button(state, &btn_ev);
             pointer.frame(state);
         }
     }
 }
-

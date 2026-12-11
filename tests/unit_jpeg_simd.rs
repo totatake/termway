@@ -173,14 +173,14 @@ fn test_stage_fdct_2d_parity_10000_blocks() {
 
         let mut lfsr: u32 = 0xACE1;
         for _ in 0..10_000 {
-            for i in 0..64 {
+            for slot in &mut block_scalar {
                 lfsr = (lfsr >> 1) ^ (-(lfsr as i32 & 1) as u32 & 0xB400);
                 // Pixel range around -128..127
-                block_scalar[i] = (lfsr & 0xFF) as i32 - 128;
+                *slot = (lfsr & 0xFF) as i32 - 128;
             }
 
-            for row in 0..8 {
-                block_simd_regs[row] = unsafe {
+            for (row, slot) in block_simd_regs.iter_mut().enumerate() {
+                *slot = unsafe {
                     std::arch::x86_64::_mm256_loadu_si256(
                         block_scalar.as_ptr().add(row * 8) as *const std::arch::x86_64::__m256i
                     )
@@ -193,11 +193,11 @@ fn test_stage_fdct_2d_parity_10000_blocks() {
             }
 
             let mut simd_result = [0i32; 64];
-            for row in 0..8 {
+            for (row, &reg) in block_simd_regs.iter().enumerate() {
                 unsafe {
                     std::arch::x86_64::_mm256_storeu_si256(
                         simd_result.as_mut_ptr().add(row * 8) as *mut std::arch::x86_64::__m256i,
-                        block_simd_regs[row],
+                        reg,
                     );
                 }
             }
@@ -219,14 +219,14 @@ fn test_stage_quantization_parity_10000_blocks() {
 
         let mut lfsr: u32 = 0x1337;
         for _ in 0..10_000 {
-            for i in 0..64 {
+            for slot in &mut dct {
                 lfsr = (lfsr >> 1) ^ (-(lfsr as i32 & 1) as u32 & 0xB400);
                 // DCT coefficient range: -2048..2047
-                dct[i] = (lfsr & 0xFFF) as i32 - 2048;
+                *slot = (lfsr & 0xFFF) as i32 - 2048;
             }
 
-            for row in 0..8 {
-                block_simd_regs[row] = unsafe {
+            for (row, slot) in block_simd_regs.iter_mut().enumerate() {
+                *slot = unsafe {
                     std::arch::x86_64::_mm256_loadu_si256(
                         dct.as_ptr().add(row * 8) as *const std::arch::x86_64::__m256i
                     )

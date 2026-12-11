@@ -24,9 +24,7 @@ impl Taskbar {
     }
 
     pub fn new() -> Self {
-        Self {
-            chips: Vec::new(),
-        }
+        Self { chips: Vec::new() }
     }
 
     /// Builds the bottom row taskbar chip string and records chip click bounds
@@ -116,4 +114,3 @@ impl Taskbar {
             .map(|chip| chip.window_id)
     }
 }
-

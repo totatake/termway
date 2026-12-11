@@ -25,7 +25,10 @@ pub fn query_graphics_protocol() -> GraphicsProtocol {
     // 1. Fast path: Environment variables
     if let Ok(term) = env::var("TERM") {
         let term_lower = term.to_lowercase();
-        if term_lower.contains("kitty") || term_lower.contains("wezterm") || term_lower.contains("ghostty") {
+        if term_lower.contains("kitty")
+            || term_lower.contains("wezterm")
+            || term_lower.contains("ghostty")
+        {
             return GraphicsProtocol::Kitty;
         }
         if term_lower.contains("foot") || term_lower.contains("mlterm") {
@@ -138,10 +141,7 @@ fn query_graphics_protocol_via_da() -> GraphicsProtocol {
     // Send Kitty query (a=q) followed by Primary DA (\x1b[c)
     // The DA acts as a flush/barrier and also queries Sixel (DA response has '4' if Sixel is supported)
     let mut stdout = io::stdout();
-    let _ = write!(
-        stdout,
-        "\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\\x1b[c"
-    );
+    let _ = write!(stdout, "\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\\x1b[c");
     let _ = stdout.flush();
 
     let mut buffer = Vec::new();
@@ -160,7 +160,10 @@ fn query_graphics_protocol_via_da() -> GraphicsProtocol {
             nix::poll::PollFlags::POLLIN,
         )];
 
-        if let Ok(poll_res) = nix::poll::poll(&mut poll_fds, nix::poll::PollTimeout::try_from(40).unwrap_or(nix::poll::PollTimeout::NONE)) {
+        if let Ok(poll_res) = nix::poll::poll(
+            &mut poll_fds,
+            nix::poll::PollTimeout::try_from(40).unwrap_or(nix::poll::PollTimeout::NONE),
+        ) {
             if poll_res > 0 {
                 if let Some(revents) = poll_fds[0].revents() {
                     if revents.contains(nix::poll::PollFlags::POLLIN) {
@@ -227,7 +230,10 @@ fn query_graphics_protocol_via_da() -> GraphicsProtocol {
             unsafe { std::os::fd::BorrowedFd::borrow_raw(stdin_fd) },
             nix::poll::PollFlags::POLLIN,
         )];
-        if let Ok(1) = nix::poll::poll(&mut poll_drain, nix::poll::PollTimeout::try_from(0).unwrap_or(nix::poll::PollTimeout::NONE)) {
+        if let Ok(1) = nix::poll::poll(
+            &mut poll_drain,
+            nix::poll::PollTimeout::try_from(0).unwrap_or(nix::poll::PollTimeout::NONE),
+        ) {
             let mut drain_buf = [0u8; 256];
             let n = unsafe {
                 libc::read(

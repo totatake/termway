@@ -32,7 +32,8 @@ pub fn char_column_width(c: char) -> usize {
         || (0xFF00..=0xFF60).contains(&u) // Fullwidth Forms
         || (0xFFE0..=0xFFE6).contains(&u) // Fullwidth Signs
         || (0x20000..=0x2FFFD).contains(&u) // CJK Extension B/C/D/E/F
-        || (0x30000..=0x3FFFD).contains(&u) // CJK Extension G/H/I
+        || (0x30000..=0x3FFFD).contains(&u)
+    // CJK Extension G/H/I
     {
         2
     } else {
@@ -71,7 +72,10 @@ mod tests {
 
         // Injected ESC, BEL, ST, newlines
         let malicious = "evil\x1b]52;c;AAAA\x07title\nwith\rcontrols\x7Fand\u{0080}c1\u{009F}test";
-        assert_eq!(sanitize_terminal_text(malicious), "evil]52;c;AAAAtitlewithcontrolsandc1test");
+        assert_eq!(
+            sanitize_terminal_text(malicious),
+            "evil]52;c;AAAAtitlewithcontrolsandc1test"
+        );
 
         // Unicode (Japanese) should be preserved
         assert_eq!(sanitize_terminal_text("日本語タイトル"), "日本語タイトル");

@@ -1,10 +1,10 @@
-pub mod error;
-pub mod protocol;
-pub mod terminal;
-pub mod display;
 pub mod backend;
 pub mod compositor;
+pub mod display;
+pub mod error;
+pub mod protocol;
 pub mod session;
+pub mod terminal;
 pub mod trace;
 
 pub use error::{Result, TermwayError};
