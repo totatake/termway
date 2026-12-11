@@ -128,7 +128,7 @@ M2 は段階ごとにさらに分割してコミットすることを推奨し�
 **変更点**:
 - ベースライン → M1 → M2 → M3 の Before / After 計測結果を `docs/design/pipeline/04-results.md` として追加（Perfetto スクリーンショットと `--profile` JSON の要点）。
 - 設計判断（`vmsplice` 不採用、エンコード後 Drop 禁止のランデブー方式、ビット完全一致契約）を **ADR-0005** として `docs/adr/` に記録。
-- `docs/architecture.md`（スレッド構成図・§4 計測）、`docs/requirements.md` / `docs/testing.md`（新規 FR / `PIP-001`〜`PIP-005` / テスト件数）、`docs/roadmap.md`（§16 から完了マイルストーンへ移動）、`docs/design/trace/`（`AsyncWrite` レーン追記）、`README.md` / `README.ja.md`（`TERMWAY_JPEG_SIMD` / `TERMWAY_PIPELINE`）を更新。
+- `docs/architecture.md`（スレッド構成図・§4 計測）、`docs/requirements.md` / `docs/testing.md`（新規 FR / `PIP-001`〜`PIP-005` / テスト件数）、`docs/roadmap.md`（§17 から完了マイルストーンへ移動）、`docs/design/trace/`（`AsyncWrite` レーン追記）、`README.md` / `README.ja.md`（`TERMWAY_JPEG_SIMD` / `TERMWAY_PIPELINE`）を更新。
 - バージョンを上げてタグを付与（マイナーバージョンアップ想定）。
 
 **コミット**: `docs: document double-buffered pipeline, SIMD JPEG, and writev results`
