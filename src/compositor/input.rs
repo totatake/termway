@@ -992,14 +992,19 @@ pub fn dispatch_mouse_event(
                 pointer.button(state, &btn_ev);
                 pointer.frame(state);
 
-                // NOTE: Do not move keyboard focus to xdg_popup surfaces.
-                // Qt/GTK menus and combo popups expect keyboard focus to stay on the parent toplevel;
-                // moving focus to the popup causes Qt to assume the main window lost active focus,
-                // triggering spontaneous menu dismissal when sub-menus open.
-                // Non-xdg popups (e.g. text input / IME candidate windows) retain focus transfer.
+                // NOTE: Do not move keyboard focus to xdg_popup or X11 override-redirect popup surfaces.
+                // Qt/GTK/Chromium menus expect keyboard focus to stay on the parent toplevel;
+                // moving focus to the popup causes the parent to lose active focus (FocusOut),
+                // triggering spontaneous menu dismissal.
+                // Non-xdg/managed popups (e.g. text input / IME candidate windows) retain focus transfer.
                 let is_xdg_popup = smithay::wayland::compositor::get_role(&popup_surface)
                     == Some(smithay::wayland::shell::xdg::XDG_POPUP_ROLE);
-                if !is_xdg_popup {
+                let is_x11_or_popup = state.x11_windows.iter().any(|x| {
+                    x.is_override_redirect()
+                        && (x.wl_surface().as_ref() == Some(&popup_surface)
+                            || state.surface_for_x11(x).as_ref() == Some(&popup_surface))
+                });
+                if !is_xdg_popup && !is_x11_or_popup {
                     keyboard.set_focus(state, Some(popup_surface), serial);
                 }
                 return;

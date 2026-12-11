@@ -98,8 +98,9 @@ pub struct TermwayState {
     pub unassociated_surfaces: Vec<WlSurface>,
     pub xwayland_shell_state: smithay::wayland::xwayland_shell::XWaylandShellState,
     pub xwm: Option<smithay::xwayland::xwm::X11Wm>,
-    /// Separate X11 client connection to XWayland used to query X Shape regions.
+    /// Separate X11 client connection to XWayland used for X Shape queries and X11 input focus sync.
     pub x11_shape_conn: Option<x11rb::rust_connection::RustConnection>,
+    pub focused_x11_window: Option<u32>,
     pub xwayland_ready: bool,
     pub xwayland_error: Option<String>,
     pub fractional_scale_manager_state:
@@ -238,6 +239,7 @@ impl TermwayState {
             xwayland_shell_state,
             xwm: None,
             x11_shape_conn: None,
+            focused_x11_window: None,
             xwayland_ready: false,
             xwayland_error: None,
             dirty: true,
@@ -362,6 +364,58 @@ impl TermwayState {
         self.unicode_key_slots = slots;
     }
 
+    /// Synchronizes X11 server input focus (`XSetInputFocus` + `WM_TAKE_FOCUS`) with the
+    /// active XWayland window so X11 apps (such as Chrome) maintain `_NET_ACTIVE_WINDOW` and
+    /// `FocusIn` state required for override-redirect popup menus.
+    pub fn sync_x11_input_focus(&mut self, target_x11_win: Option<u32>) {
+        if self.focused_x11_window == target_x11_win {
+            return;
+        }
+        if let Some(ref conn) = self.x11_shape_conn {
+            use x11rb::connection::Connection as _;
+            use x11rb::protocol::xproto::{
+                ClientMessageEvent, ConnectionExt as _, EventMask, InputFocus,
+            };
+            match target_x11_win {
+                Some(win_id) => {
+                    if let Ok(cookie) =
+                        conn.set_input_focus(InputFocus::NONE, win_id, x11rb::CURRENT_TIME)
+                    {
+                        if cookie.check().is_ok() {
+                            self.focused_x11_window = Some(win_id);
+                            if let (Ok(wm_protocols), Ok(wm_take_focus)) = (
+                                conn.intern_atom(false, b"WM_PROTOCOLS"),
+                                conn.intern_atom(false, b"WM_TAKE_FOCUS"),
+                            ) {
+                                if let (Ok(p), Ok(t)) =
+                                    (wm_protocols.reply(), wm_take_focus.reply())
+                                {
+                                    let event = ClientMessageEvent::new(
+                                        32,
+                                        win_id,
+                                        p.atom,
+                                        [t.atom, x11rb::CURRENT_TIME, 0, 0, 0],
+                                    );
+                                    let _ =
+                                        conn.send_event(false, win_id, EventMask::NO_EVENT, event);
+                                }
+                            }
+                            let _ = conn.flush();
+                        }
+                    }
+                }
+                None => {
+                    let _ =
+                        conn.set_input_focus(InputFocus::NONE, x11rb::NONE, x11rb::CURRENT_TIME);
+                    let _ = conn.flush();
+                    self.focused_x11_window = None;
+                }
+            }
+        } else {
+            self.focused_x11_window = target_x11_win;
+        }
+    }
+
     /// Moves keyboard focus to the given surface (or clears it).
     pub fn set_keyboard_focus(&mut self, surface: Option<WlSurface>) {
         let keyboard = self.keyboard.clone();
@@ -386,6 +440,7 @@ impl TermwayState {
             self.raise_window(top_id);
         } else {
             self.set_keyboard_focus(None);
+            self.sync_x11_input_focus(None);
             self.update_active_window_title();
         }
         self.dirty = true;
@@ -402,6 +457,10 @@ impl TermwayState {
         if !self.wm.bring_to_top(id) {
             return;
         }
+        let x11_win_id = self.wm.windows.last().and_then(|w| match &w.surface {
+            WindowSurface::X11(x) => Some(x.window_id()),
+            _ => None,
+        });
         let wl_surface = self
             .wm
             .windows
@@ -410,6 +469,7 @@ impl TermwayState {
         if let Some(surface) = wl_surface {
             self.set_keyboard_focus(Some(surface));
         }
+        self.sync_x11_input_focus(x11_win_id);
         self.update_active_window_title();
         self.dirty = true;
     }
@@ -417,6 +477,10 @@ impl TermwayState {
     /// Re-activates the topmost window and focuses it (used after a window is destroyed).
     pub fn focus_top_window(&mut self) {
         self.wm.activate_top();
+        let x11_win_id = self.wm.windows.last().and_then(|w| match &w.surface {
+            WindowSurface::X11(x) => Some(x.window_id()),
+            _ => None,
+        });
         let top_surface = self
             .wm
             .windows
@@ -425,6 +489,7 @@ impl TermwayState {
         if let Some(s) = top_surface {
             self.set_keyboard_focus(Some(s));
         }
+        self.sync_x11_input_focus(x11_win_id);
         self.update_active_window_title();
     }
 

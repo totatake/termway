@@ -1,5 +1,6 @@
 use smithay::{
     delegate_xwayland_shell,
+    reexports::wayland_server::protocol::wl_surface::WlSurface,
     utils::{Logical, Rectangle},
     wayland::{
         selection::SelectionTarget,
@@ -18,6 +19,11 @@ use super::window::{ManagedWindow, WindowDragState, WindowSurface, BORDER_WIDTH,
 impl XWaylandShellHandler for TermwayState {
     fn xwayland_shell_state(&mut self) -> &mut XWaylandShellState {
         &mut self.xwayland_shell_state
+    }
+
+    fn surface_associated(&mut self, _xwm: XwmId, wl_surface: WlSurface, _surface: X11Surface) {
+        self.unassociated_surfaces.retain(|s| s != &wl_surface);
+        self.dirty = true;
     }
 }
 
@@ -155,6 +161,7 @@ impl XwmHandler for TermwayState {
                     let _ = window.set_maximized(true);
                 }
                 self.wm.add_window(win);
+                self.sync_x11_input_focus(Some(window.window_id()));
                 self.update_active_window_title();
 
                 if self.show_splash {
@@ -207,9 +214,17 @@ impl XwmHandler for TermwayState {
         self.wm
             .windows
             .retain(|w| !matches!(&w.surface, WindowSurface::X11(x) if x == &window));
+        if self.focused_x11_window == Some(window.window_id()) {
+            self.focused_x11_window = None;
+        }
         if let Some(top) = self.wm.windows.last_mut() {
             top.active = true;
         }
+        let top_x11 = self.wm.windows.last().and_then(|w| match &w.surface {
+            WindowSurface::X11(x) => Some(x.window_id()),
+            _ => None,
+        });
+        self.sync_x11_input_focus(top_x11);
         self.dirty = true;
     }
 
@@ -241,9 +256,17 @@ impl XwmHandler for TermwayState {
         self.wm
             .windows
             .retain(|w| !matches!(&w.surface, WindowSurface::X11(x) if x == &window));
+        if self.focused_x11_window == Some(window.window_id()) {
+            self.focused_x11_window = None;
+        }
         if let Some(top) = self.wm.windows.last_mut() {
             top.active = true;
         }
+        let top_x11 = self.wm.windows.last().and_then(|w| match &w.surface {
+            WindowSurface::X11(x) => Some(x.window_id()),
+            _ => None,
+        });
+        self.sync_x11_input_focus(top_x11);
         self.dirty = true;
     }
 
@@ -442,6 +465,14 @@ impl XwmHandler for TermwayState {
                     }
                 }
             }
+        }
+        let is_top_x11 = self
+            .wm
+            .windows
+            .last()
+            .is_some_and(|w| matches!(&w.surface, WindowSurface::X11(x) if x == &window));
+        if is_top_x11 {
+            self.sync_x11_input_focus(Some(window.window_id()));
         }
         self.update_active_window_title();
         self.dirty = true;

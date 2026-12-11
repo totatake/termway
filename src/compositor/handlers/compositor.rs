@@ -262,11 +262,11 @@ impl CompositorHandler for TermwayState {
 
         let mut tracked = false;
         for w in &self.x11_windows {
-            if let Some(s) = w.wl_surface() {
-                if &s == surface {
-                    tracked = true;
-                    break;
-                }
+            if w.wl_surface().as_ref() == Some(surface)
+                || self.surface_for_x11(w).as_ref() == Some(surface)
+            {
+                tracked = true;
+                break;
             }
         }
         for w in &self.wm.windows {
@@ -295,12 +295,16 @@ impl CompositorHandler for TermwayState {
                 .retain(|s| s.id().protocol_id() != pid);
             self.unassociated_surfaces.push(surface.clone());
 
-            let keyboard = self.keyboard.clone();
-            keyboard.set_focus(
-                self,
-                Some(surface.clone()),
-                smithay::utils::SERIAL_COUNTER.next_serial(),
-            );
+            // 既存の管理ウィンドウ（Chrome 本体など）がある状態では、未関連付けサーフェスや
+            // XWayland の OR ポップアップのコミットでキーボードフォーカスを奪わない
+            if self.wm.windows.is_empty() {
+                let keyboard = self.keyboard.clone();
+                keyboard.set_focus(
+                    self,
+                    Some(surface.clone()),
+                    smithay::utils::SERIAL_COUNTER.next_serial(),
+                );
+            }
         }
     }
 }
