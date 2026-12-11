@@ -352,8 +352,9 @@ fn main() -> Result<()> {
     } else if explicit_kitty {
         config.use_sixel = false;
     } else {
+        use std::io::IsTerminal;
         use termway::terminal::query::{query_graphics_protocol, GraphicsProtocol};
-        let is_atty = unsafe { libc::isatty(libc::STDIN_FILENO) == 1 };
+        let is_atty = std::io::stdin().is_terminal();
         match query_graphics_protocol() {
             GraphicsProtocol::Kitty => {
                 config.use_sixel = false;

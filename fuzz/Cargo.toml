@@ -1,0 +1,43 @@
+[package]
+name = "termway-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+termway = { path = ".." }
+
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "sgr_mouse"
+path = "fuzz_targets/sgr_mouse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "keyboard_stdin"
+path = "fuzz_targets/keyboard_stdin.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "terminal_query"
+path = "fuzz_targets/terminal_query.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "dbus_message"
+path = "fuzz_targets/dbus_message.rs"
+test = false
+doc = false
+bench = false

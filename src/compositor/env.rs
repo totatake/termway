@@ -119,7 +119,7 @@ pub fn ensure_xdg_runtime_dir() {
     };
 
     if needs_fallback {
-        let uid = unsafe { libc::getuid() };
+        let uid = nix::unistd::getuid().as_raw();
         let fallback_dir = format!("/tmp/termway-runtime-{}", uid);
         let path = std::path::Path::new(&fallback_dir);
 

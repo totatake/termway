@@ -526,7 +526,7 @@ impl Connection {
     }
 
     fn authenticate(stream: &mut UnixStream) -> io::Result<()> {
-        let uid = unsafe { libc::getuid() }.to_string();
+        let uid = nix::unistd::getuid().as_raw().to_string();
         let hex: String = uid.bytes().map(|b| format!("{:02x}", b)).collect();
         stream.write_all(format!("\0AUTH EXTERNAL {}\r\n", hex).as_bytes())?;
 

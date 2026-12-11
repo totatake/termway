@@ -19,7 +19,7 @@ impl RawModeGuard {
     /// When `pixel_mouse` is true, enables DECSET 1016 (SGR-Pixels) for 1px coordinate precision.
     pub fn enter_with_options(pixel_mouse: bool) -> io::Result<Self> {
         let stdin_fd = io::stdin().as_raw_fd();
-        let is_atty = unsafe { libc::isatty(stdin_fd) == 1 };
+        let is_atty = nix::unistd::isatty(stdin_fd).unwrap_or(false);
 
         let mut original_termios = None;
 

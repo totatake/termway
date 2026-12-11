@@ -125,7 +125,7 @@ pub fn query_pixel_mouse_support() -> bool {
 fn query_graphics_protocol_via_da() -> GraphicsProtocol {
     // 2. Terminal querying via escape sequence
     let stdin_fd = io::stdin().as_raw_fd();
-    if unsafe { libc::isatty(stdin_fd) } != 1 {
+    if !nix::unistd::isatty(stdin_fd).unwrap_or(false) {
         return GraphicsProtocol::None; // Not a TTY, can't query
     }
 
@@ -308,7 +308,7 @@ pub fn query_kitty_jpeg_support() -> bool {
     }
 
     let stdin_fd = io::stdin().as_raw_fd();
-    if unsafe { libc::isatty(stdin_fd) } != 1 {
+    if !nix::unistd::isatty(stdin_fd).unwrap_or(false) {
         return false;
     }
 

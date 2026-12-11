@@ -17,7 +17,7 @@
 | ディレクトリ | 用途 |
 | :--- | :--- |
 | [guides/usage.md](guides/usage.md) | 利用ガイド（端末互換性・CLI オプション・`TERMWAY_*` 環境変数・ショートカット・Perfetto 手順・WSL2 FAQ） |
-| [adr/README.md](adr/README.md) | Architecture Decision Records（`ADR-0001`〜`ADR-0006`、計画中 `ADR-0007` / `ADR-0008`） |
+| [adr/README.md](adr/README.md) | Architecture Decision Records（`ADR-0001`〜`ADR-0007`、計画中 `ADR-0008`） |
 | [design/README.md](design/README.md) | 大型サブシステム設計パック（[pipeline/](design/pipeline/README.md) / [trace/](design/trace/README.md)） |
 | [reports/README.md](reports/README.md) | テスト実行ログ・ベンチマーク評価レポート（[test-results.md](reports/test-results.md) 等） |
 | `assets/` | README 等で参照するデモ GIF（`assets/demo.gif`）等のメディア資産 |

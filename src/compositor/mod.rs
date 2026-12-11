@@ -518,7 +518,7 @@ impl TermwayCompositor {
         let stdin = io::stdin();
         // EOF on a TTY means the terminal is gone; on a pipe or /dev/null (non-TTY capture) it only
         // means there is no more input, so stdin is dropped from the poll set instead.
-        let stdin_is_tty = unsafe { libc::isatty(libc::STDIN_FILENO) == 1 };
+        let stdin_is_tty = io::IsTerminal::is_terminal(&stdin);
         let mut stdin_closed = false;
 
         let mut event_loop = smithay::reexports::calloop::EventLoop::<TermwayState>::try_new()?;

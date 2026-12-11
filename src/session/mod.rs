@@ -240,12 +240,14 @@ fn remove_stale_shim_dirs(base: &std::path::Path) {
         let Some(pid) = name
             .to_str()
             .and_then(|n| n.strip_prefix(SHIM_DIR_PREFIX))
-            .and_then(|p| p.parse::<libc::pid_t>().ok())
+            .and_then(|p| p.parse::<i32>().ok())
         else {
             continue;
         };
-        let alive = unsafe { libc::kill(pid, 0) } == 0
-            || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM);
+        let alive = matches!(
+            nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid), None),
+            Ok(()) | Err(nix::errno::Errno::EPERM)
+        );
         if !alive {
             let _ = std::fs::remove_dir_all(entry.path());
         }
@@ -465,12 +467,8 @@ pub fn find_executable(cmd_name: &str) -> Option<std::path::PathBuf> {
     }
     let p = std::path::Path::new(cmd_name);
     if cmd_name.contains('/') {
-        if p.is_file() {
-            if let Ok(c_path) = std::ffi::CString::new(cmd_name) {
-                if unsafe { libc::access(c_path.as_ptr(), libc::X_OK) } == 0 {
-                    return Some(p.to_path_buf());
-                }
-            }
+        if p.is_file() && nix::unistd::access(p, nix::unistd::AccessFlags::X_OK).is_ok() {
+            return Some(p.to_path_buf());
         }
         return None;
     }
@@ -478,12 +476,8 @@ pub fn find_executable(cmd_name: &str) -> Option<std::path::PathBuf> {
     let path_env = std::env::var("PATH").unwrap_or_default();
     for dir in path_env.split(':') {
         let full = std::path::Path::new(dir).join(cmd_name);
-        if full.is_file() {
-            if let Ok(c_path) = std::ffi::CString::new(full.to_string_lossy().as_bytes()) {
-                if unsafe { libc::access(c_path.as_ptr(), libc::X_OK) } == 0 {
-                    return Some(full);
-                }
-            }
+        if full.is_file() && nix::unistd::access(&full, nix::unistd::AccessFlags::X_OK).is_ok() {
+            return Some(full);
         }
     }
     None
@@ -509,7 +503,7 @@ impl SessionManager {
 
     pub fn with_options(enable_host_keyring: bool) -> Self {
         // 1. Capture host's ambient systemd user session bus if available
-        let uid = unsafe { libc::getuid() };
+        let uid = nix::unistd::getuid().as_raw();
         let run_user_bus = format!("/run/user/{}/bus", uid);
         let ambient_dbus_address = std::env::var("DBUS_SESSION_BUS_ADDRESS")
             .ok()
@@ -607,7 +601,7 @@ impl SessionManager {
         #[cfg(unix)]
         {
             use std::os::unix::fs::MetadataExt;
-            let uid = unsafe { libc::getuid() };
+            let uid = nix::unistd::getuid().as_raw();
             let Ok(meta) = std::fs::symlink_metadata(&base) else {
                 return None;
             };
