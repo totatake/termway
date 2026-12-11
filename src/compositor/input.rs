@@ -684,7 +684,7 @@ pub fn dispatch_mouse_event(
     term_cols: u16,
     avail_rows: u16,
     ev: &MouseEvent,
-    client_child: &mut Option<Child>,
+    _client_child: &mut Option<Child>,
 ) {
     let serial = SERIAL_COUNTER.next_serial();
     let time = state.start_time.elapsed().as_millis() as u32;
@@ -1082,31 +1082,14 @@ pub fn dispatch_mouse_event(
 
             if let Some(id) = hit_window_id {
                 if clicked_close {
-                    // Close target window gracefully
+                    // Request graceful close; client handles WM_DELETE_WINDOW / xdg_toplevel.close
+                    // and exits cleanly without immediate SIGKILL corruption (e.g. Chrome session state).
                     crate::compositor::log_line(format!(
                         "[input] Close button clicked for window {}",
                         id
                     ));
-                    if let Some(pos) = state.wm.windows.iter().position(|w| w.id == id) {
-                        let win = state.wm.windows.remove(pos);
+                    if let Some(win) = state.wm.get(id) {
                         win.close();
-
-                        // If all managed windows closed, terminate compositor or client process
-                        if state.wm.windows.is_empty() {
-                            if let Some(ref mut child) = client_child {
-                                let _ = child.kill();
-                            }
-                            state.running = false;
-                        } else {
-                            if let Some(top) = state.wm.windows.last_mut() {
-                                top.active = true;
-                            }
-                            if let Some(top) = state.wm.windows.last() {
-                                if let Some(s) = state.surface_for_managed_window(top) {
-                                    keyboard.set_focus(state, Some(s), serial);
-                                }
-                            }
-                        }
                         state.dirty = true;
                     }
                     return;
