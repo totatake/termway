@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.26.0] - 2026-12-12
+
 ### Added
 - Standalone `fuzz/` (`cargo-fuzz`) workspace with four parser fuzz targets (`sgr_mouse`, `keyboard_stdin`, `terminal_query`, `dbus_message`).
 - Supply-chain policy configuration (`deny.toml`) and CI lint/fmt/audit/fallback/expanded `aarch64` QEMU SIMD verification gates in `.github/workflows/ci.yml`.
@@ -15,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Lightweight Wayland interop protocols in `TermwayState`: `wp_cursor_shape_v1` (`CursorShapeManagerState`), `xdg_output_v1` (`OutputManagerState::new_with_xdg_output`), `xdg_activation_v1` (`XdgActivationState` + urgent taskbar highlight cleared on raise/restore), and SHM `ABGR8888`/`XBGR8888` advertisement.
 
 ### Changed
+- Bumped version to `0.26.0` and verified all 167 active tests (+ 1 ignored benchmark) across 18 Rust test suites.
 - Cleaned up workspace-wide `clippy` warnings (`-D warnings`) and `rustfmt` formatting, and removed obsolete `xvfb`/`openbox` CI dependencies.
 - Migrated simple `libc` calls (`isatty`, `getuid`, `kill`, `access`) to `std::io::IsTerminal` and safe `nix` wrappers while preserving signal-safe `RawModeGuard` and zero-allocation `writev`/`ioctl` paths.
 

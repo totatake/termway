@@ -348,9 +348,9 @@ Kitty グラフィックスプロトコルの標準仕様（RFC 1950 zlib 圧縮
 
 ## 16. 次期ロードマップ（v0.26.0 計画・未着手）
 
-`v0.25.0` 時点でフェーズ 1〜28.5 は完了済みです。以下は `v0.25.0` ツリーを基準とした**ギャップに基づく次期計画**であり、各フェーズは既存の完了マイルストーンと同じ粒度・記法で追記していきます。
+`v0.26.0` 時点でフェーズ 1〜31 は完了済みです。以下は開発ロードマップの**ギャップに基づく計画**であり、完了したフェーズには実装済みバージョンを追記しています。
 
-### 16.1 現況ギャップ監査（v0.25.0 実測基準）
+### 16.1 ギャップ監査（基準: v0.25.0 実測 / G-1 一部・G-2〜G-5 は v0.26.0 解消済み）
 
 | # | ギャップ | 根拠（コード位置） | 影響 |
 | :--- | :--- | :--- | :--- |
@@ -372,9 +372,9 @@ CI の盲点（特に `aarch64` SIMD の INV-4 未検証）を塞ぎ、CPU 合�
 
 | フェーズ | 項目 | 優先度 | 期待効果 | ステータス |
 | :--- | :--- | :---: | :--- | :--- |
-| **フェーズ 29**（CI 品質ゲート ＆ `aarch64` SIMD テスト網羅） | `clippy -D warnings`（既存警告の解消を含む） / `cargo fmt --check` / `cargo-deny` / `cargo-audit` / `--no-default-features`（`miniz_oxide` フォールバック）ビルドを追加。`test-aarch64` に `unit_jpeg_simd` / `unit_pipeline` / `unit_trace` / `unit_vectored` / `unit_secret_bridge` を追加。さらに `perf_pipeline` の決定的ゲート（INV-4 ビット完全一致・出力バイト数上限。wall-clock 時間は共有ランナーの揺らぎ対策として非ブロッキング計測のみ）と廃止済み `xvfb` / `openbox` 削除を実施（G-4, G-5） | 最優先 | x86_64/aarch64 双方での INV-4 保証とリグレッション自動検知（偽陽性フレーク回避） | **実装済み** |
-| **フェーズ 30**（外部入力パーサのファジング ＆ 安全な `nix` 移行 ＆ ADR-0007） | `cargo-fuzz` による外部入力パーサ（SGR マウス・キーボード stdin・端末クエリ応答・D-Bus メッセージ解析）のファジング整備。単純な `libc` 呼び出し（`getuid` / `access` / `kill` / `isatty` / `fcntl`）の安全な `nix` 移行（※ `writev`・`ioctl`・`PR_SET_PDEATHSIG`・`RawModeGuard` 等の非同期シグナル安全／ゼロアロケーション経路は INV-5・性能要件保護のため対象外）。`v0.23.0` で確定した OSC 52 / Secret Bridge 既定値と境界設計を **ADR-0007** として成文化（G-3） | 最優先 | 異常入力に対する crash 耐性向上、`unsafe` 表面積の安全な縮小、信頼境界仕様の明文化 | **実装済み** |
-| **フェーズ 31**（軽量 Wayland 相互運用性パック：`wp_cursor_shape_v1` / `xdg_output_v1` / `xdg_activation_v1` / SHM `ABGR8888`） | `PixmanRenderer` と親和性の高い軽量グローバルを先行実装：`wp_cursor_shape_v1`（クライアント要求カーソル形状の OSC 22 反映）、`xdg_output_v1`（論理出力ジオメトリ整合）、`xdg_activation_v1`（アクティベーション応答・タスクバー urgency 表示）、`ShmState` への `Abgr8888` / `Xbgr8888` 追加広告（G-1, G-2） | 最優先 | 大掛かりな GPU レンダラ改造なしにアプリケーション互換性・カーソル体験・色変換削減を即座に獲得 | **実装済み** |
+| **フェーズ 29**（CI 品質ゲート ＆ `aarch64` SIMD テスト網羅） | `clippy -D warnings`（既存警告の解消を含む） / `cargo fmt --check` / `cargo-deny` / `cargo-audit` / `--no-default-features`（`miniz_oxide` フォールバック）ビルドを追加。`test-aarch64` に `unit_jpeg_simd` / `unit_pipeline` / `unit_trace` / `unit_vectored` / `unit_secret_bridge` を追加。さらに `perf_pipeline` の決定的ゲート（INV-4 ビット完全一致・出力バイト数上限。wall-clock 時間は共有ランナーの揺らぎ対策として非ブロッキング計測のみ）と廃止済み `xvfb` / `openbox` 削除を実施（G-4, G-5） | 最優先 | x86_64/aarch64 双方での INV-4 保証とリグレッション自動検知（偽陽性フレーク回避） | **実装済み (v0.26.0)** |
+| **フェーズ 30**（外部入力パーサのファジング ＆ 安全な `nix` 移行 ＆ ADR-0007） | `cargo-fuzz` による外部入力パーサ（SGR マウス・キーボード stdin・端末クエリ応答・D-Bus メッセージ解析）のファジング整備。単純な `libc` 呼び出し（`getuid` / `access` / `kill` / `isatty` / `fcntl`）の安全な `nix` 移行（※ `writev`・`ioctl`・`PR_SET_PDEATHSIG`・`RawModeGuard` 等の非同期シグナル安全／ゼロアロケーション経路は INV-5・性能要件保護のため対象外）。`v0.23.0` で確定した OSC 52 / Secret Bridge 既定値と境界設計を **ADR-0007** として成文化（G-3） | 最優先 | 異常入力に対する crash 耐性向上、`unsafe` 表面積の安全な縮小、信頼境界仕様の明文化 | **実装済み (v0.26.0)** |
+| **フェーズ 31**（軽量 Wayland 相互運用性パック：`wp_cursor_shape_v1` / `xdg_output_v1` / `xdg_activation_v1` / SHM `ABGR8888`） | `PixmanRenderer` と親和性の高い軽量グローバルを先行実装：`wp_cursor_shape_v1`（クライアント要求カーソル形状の OSC 22 反映）、`xdg_output_v1`（論理出力ジオメトリ整合）、`xdg_activation_v1`（アクティベーション応答・タスクバー urgency 表示）、`ShmState` への `Abgr8888` / `Xbgr8888` 追加広告（G-1, G-2） | 最優先 | 大掛かりな GPU レンダラ改造なしにアプリケーション互換性・カーソル体験・色変換削減を即座に獲得 | **実装済み (v0.26.0)** |
 
 #### v0.27.0 — 描画同期・適応型パイプライン・ローカル高速化
 
