@@ -114,6 +114,9 @@ jobs:
   security-audit:
     name: Security Audit & License Policy
     runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+      checks: write
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
