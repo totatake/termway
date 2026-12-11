@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.25.0] - 2026-12-11
+
 ### Added
 - Multiple disjoint partial overlays (`i=2..9`, up to 8 overlays) in `KittyStreamEncoder` ([ADR-0006](docs/adr/0006-multiple-disjoint-partial-overlays.md)) to avoid bounding-box blowup on sparse/distant updates, accompanied by `tests/unit_kitty_partial_overlays.rs`.
 - `--no-wm` CLI flag to disable built-in window decorations and taskbar for nested compositors (e.g. `sway`), reclaiming the bottom row in Kitty mode via explicit `TerminalBackend::reserve_bottom_row`.
@@ -14,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Unit tests covering `Alt`/`Super`/legacy Alt parsing, selection clear cancellation in `pending_selection_reads`, `--no-wm` hover/minimize guards, and `find_xwayland_in_path` nested wrapper skipping (166 active tests + 1 ignored benchmark).
 
 ### Changed
+- Bumped version to `0.25.0` and verified all 166 active tests (+ 1 ignored benchmark) across 18 Rust test suites.
 - Integrated `ichelema-local-patches` with review follow-up hardening; renumbered planned roadmap ADRs in `docs/roadmap.md` and `docs/adr/README.md` to `ADR-0007` (trust boundary defaults) and `ADR-0008` (config precedence) to accommodate accepted `ADR-0006`.
 - Reduced unnecessary full-screen terminal clears (`needs_clear`) on WM minimize/restore/maximize/close actions in favor of tile damage tracking.
 - **API Change**: `KittyStreamEncoder::encode_subimage_into` now takes `image_id: u32` and appends to `output` instead of clearing it.

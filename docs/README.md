@@ -9,8 +9,8 @@
 | [overview.md](overview.md) | 開発背景・なぜ端末内 GUI か・従来手法（`ssh -X` / VNC / RDP）との比較・ユースケース |
 | [requirements.md](requirements.md) | 機能要件（`FR-1`〜`FR-44`）および非機能要件（`NFR-1`〜`NFR-6`） |
 | [architecture.md](architecture.md) | システムアーキテクチャ詳細設計書（静的/動的構造・WM 状態遷移・ゼロアロケーショントレーサ） |
-| [testing.md](testing.md) | テスト方針・要件トレーサビリティマトリクス・全 17 テストスイート仕様一覧 |
-| [roadmap.md](roadmap.md) | 達成済みマイルストーン（`v0.1.0`〜`v0.24.0`）、次期ロードマップ（`v0.25.0`〜、フェーズ 29〜39）と今後の展望 |
+| [testing.md](testing.md) | テスト方針・要件トレーサビリティマトリクス・全 18 テストスイート仕様一覧 |
+| [roadmap.md](roadmap.md) | 達成済みマイルストーン（`v0.1.0`〜`v0.25.0`）、次期ロードマップ（`v0.26.0`〜、フェーズ 29〜39）と今後の展望 |
 
 ## サブディレクトリ
 
