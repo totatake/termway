@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.26.1] - 2026-12-12
+
+### Changed
+- Bumped version to `0.26.1` and updated release documentation and test report.
+
+### Fixed
+- Synchronized X11 server input focus (`XSetInputFocus` + `WM_TAKE_FOCUS` via `sync_x11_input_focus`) and preserved parent keyboard focus across XWayland override-redirect popups and `unassociated_surfaces` commits (fixing Chrome bookmark folder and `⋮` menu immediate self-dismissal), alongside `XWaylandShellHandler::surface_associated` cleanup/redraw.
+- Made the `[×]` titlebar close button send a graceful `WM_DELETE_WINDOW` / `xdg_toplevel.close` request instead of immediately `SIGKILL`ing the client process, and added a `SIGTERM` grace wait (up to 500ms) before falling back to `SIGKILL` in `TermwayCompositor::drop` (fixing Chrome "didn't shut down correctly" warnings on relaunch).
+
 ## [0.26.0] - 2026-12-12
 
 ### Added
