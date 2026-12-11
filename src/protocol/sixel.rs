@@ -789,6 +789,11 @@ impl SixelEncoder {
         }
     }
 
+    /// Quantize a single RGBA band slice into RGB332 palette indices using ARM NEON.
+    ///
+    /// # Safety
+    ///
+    /// The caller must execute on an `aarch64` target with NEON support.
     #[cfg(target_arch = "aarch64")]
     pub unsafe fn quantize_rgb332_neon_slice(rgba: &[u8], quantized: &mut [u8]) {
         use std::arch::aarch64::*;

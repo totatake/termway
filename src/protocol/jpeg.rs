@@ -703,10 +703,10 @@ impl JpegEncoder {
                             &mut cr_block,
                         );
 
-                        for y_idx in 0..4 {
-                            crate::protocol::jpeg_simd::neon::fdct_2d_neon(&mut y_blocks[y_idx]);
+                        for y_block in &mut y_blocks {
+                            crate::protocol::jpeg_simd::neon::fdct_2d_neon(y_block);
                             let lnz = crate::protocol::jpeg_simd::neon::quantize_and_zigzag_neon(
-                                &y_blocks[y_idx],
+                                y_block,
                                 &self.q_tables.y_mult_r,
                                 &self.q_tables.y_half_r,
                                 &mut quant_block,

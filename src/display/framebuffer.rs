@@ -59,7 +59,6 @@ impl Framebuffer {
                     h as usize,
                 );
             }
-            return;
         }
 
         #[cfg(not(target_arch = "aarch64"))]

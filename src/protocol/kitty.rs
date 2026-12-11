@@ -315,7 +315,6 @@ impl KittyStreamEncoder {
         {
             unsafe {
                 Self::quantize_rgb565_neon(src, dst);
-                return;
             }
         }
         #[cfg(not(target_arch = "aarch64"))]
@@ -338,7 +337,6 @@ impl KittyStreamEncoder {
         {
             unsafe {
                 Self::quantize_rgb565_neon_in_place(buf);
-                return;
             }
         }
         #[cfg(not(target_arch = "aarch64"))]

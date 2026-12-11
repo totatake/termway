@@ -82,6 +82,7 @@ unsafe fn fdct_1d_lanes_neon(r: &mut [[int32x4_t; 2]; 8]) {
     const FIX_2_562915447: i32 = 20995;
     const FIX_3_072711026: i32 = 25172;
 
+    #[allow(clippy::needless_range_loop)]
     for half in 0..2 {
         let p0 = r[0][half];
         let p1 = r[1][half];
@@ -237,12 +238,12 @@ pub unsafe fn extract_mcu_neon(
     cb_out: &mut [[int32x4_t; 2]; 8],
     cr_out: &mut [[int32x4_t; 2]; 8],
 ) {
-    let mut prev_r_l = vdupq_n_s32(0);
-    let mut prev_g_l = vdupq_n_s32(0);
-    let mut prev_b_l = vdupq_n_s32(0);
-    let mut prev_r_r = vdupq_n_s32(0);
-    let mut prev_g_r = vdupq_n_s32(0);
-    let mut prev_b_r = vdupq_n_s32(0);
+    let mut prev_r_l = [vdupq_n_s32(0); 2];
+    let mut prev_g_l = [vdupq_n_s32(0); 2];
+    let mut prev_b_l = [vdupq_n_s32(0); 2];
+    let mut prev_r_r = [vdupq_n_s32(0); 2];
+    let mut prev_g_r = [vdupq_n_s32(0); 2];
+    let mut prev_b_r = [vdupq_n_s32(0); 2];
 
     for y in 0..16 {
         let row_offset = base_offset + y * stride_bytes;
@@ -319,28 +320,28 @@ pub unsafe fn extract_mcu_neon(
 
         // Chroma subsampling
         if (y & 1) == 0 {
-            prev_r_l = r_l_0; // Pairwise add helper
-            prev_g_l = g_l_0;
-            prev_b_l = b_l_0;
-            prev_r_r = r_r_0;
-            prev_g_r = g_r_0;
-            prev_b_r = b_r_0;
+            prev_r_l = [r_l_0, r_l_1];
+            prev_g_l = [g_l_0, g_l_1];
+            prev_b_l = [b_l_0, b_l_1];
+            prev_r_r = [r_r_0, r_r_1];
+            prev_g_r = [g_r_0, g_r_1];
+            prev_b_r = [b_r_0, b_r_1];
         } else {
             let cy = y >> 1;
-            // 2-row sums
-            let r_v_l_0 = vaddq_s32(prev_r_l, r_l_0);
-            let r_v_l_1 = vaddq_s32(r_l_1, r_l_1); // pair
-            let g_v_l_0 = vaddq_s32(prev_g_l, g_l_0);
-            let g_v_l_1 = vaddq_s32(g_l_1, g_l_1);
-            let b_v_l_0 = vaddq_s32(prev_b_l, b_l_0);
-            let b_v_l_1 = vaddq_s32(b_l_1, b_l_1);
+            // 2-row vertical sums for both low (pixels 0..4 / 8..12) and high (4..8 / 12..16) halves
+            let r_v_l_0 = vaddq_s32(prev_r_l[0], r_l_0);
+            let r_v_l_1 = vaddq_s32(prev_r_l[1], r_l_1);
+            let g_v_l_0 = vaddq_s32(prev_g_l[0], g_l_0);
+            let g_v_l_1 = vaddq_s32(prev_g_l[1], g_l_1);
+            let b_v_l_0 = vaddq_s32(prev_b_l[0], b_l_0);
+            let b_v_l_1 = vaddq_s32(prev_b_l[1], b_l_1);
 
-            let r_v_r_0 = vaddq_s32(prev_r_r, r_r_0);
-            let r_v_r_1 = vaddq_s32(r_r_1, r_r_1);
-            let g_v_r_0 = vaddq_s32(prev_g_r, g_r_0);
-            let g_v_r_1 = vaddq_s32(g_r_1, g_r_1);
-            let b_v_r_0 = vaddq_s32(prev_b_r, b_r_0);
-            let b_v_r_1 = vaddq_s32(b_r_1, b_r_1);
+            let r_v_r_0 = vaddq_s32(prev_r_r[0], r_r_0);
+            let r_v_r_1 = vaddq_s32(prev_r_r[1], r_r_1);
+            let g_v_r_0 = vaddq_s32(prev_g_r[0], g_r_0);
+            let g_v_r_1 = vaddq_s32(prev_g_r[1], g_r_1);
+            let b_v_r_0 = vaddq_s32(prev_b_r[0], b_r_0);
+            let b_v_r_1 = vaddq_s32(prev_b_r[1], b_r_1);
 
             // Pairwise add across adjacent 2 pixels
             let r_pair_l = vpaddq_s32(r_v_l_0, r_v_l_1);
