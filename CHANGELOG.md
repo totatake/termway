@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Multiple disjoint partial overlays (`i=2..9`, up to 8 overlays) in `KittyStreamEncoder` ([ADR-0006](docs/adr/0006-multiple-disjoint-partial-overlays.md)) to avoid bounding-box blowup on sparse/distant updates, accompanied by `tests/unit_kitty_partial_overlays.rs`.
+- `--no-wm` CLI flag to disable built-in window decorations and taskbar for nested compositors (e.g. `sway`), reclaiming the bottom row in Kitty mode via explicit `TerminalBackend::reserve_bottom_row`.
+- `Alt` and `Super` modifier forwarding (`KeyCode::ModChar`, `KeyCode::ModKey`) across Kitty `CSI u` (including F11/F12 `57386`/`57387`), `CSI 1;<mods>`, `CSI <num>;<mods> ~`, and legacy `ESC+char` sequences.
+- Unit tests covering `Alt`/`Super`/legacy Alt parsing, selection clear cancellation in `pending_selection_reads`, `--no-wm` hover/minimize guards, and `find_xwayland_in_path` nested wrapper skipping (166 active tests + 1 ignored benchmark).
+
+### Changed
+- Integrated `ichelema-local-patches` with review follow-up hardening; renumbered planned roadmap ADRs in `docs/roadmap.md` and `docs/adr/README.md` to `ADR-0007` (trust boundary defaults) and `ADR-0008` (config precedence) to accommodate accepted `ADR-0006`.
+- Reduced unnecessary full-screen terminal clears (`needs_clear`) on WM minimize/restore/maximize/close actions in favor of tile damage tracking.
+- **API Change**: `KittyStreamEncoder::encode_subimage_into` now takes `image_id: u32` and appends to `output` instead of clearing it.
+
+### Fixed
+- Send Kitty image delete commands with `q=2` so multiplexers such as Zellij do not echo replies as keystrokes.
+- Defer OSC 52 clipboard reads until after `display.dispatch_clients()` so newly committed selections are forwarded immediately instead of one selection behind (and cancel pending reads on selection clear).
+- Re-send `configure` once for maximized windows that initially commit at a different size (e.g., nested wlroots compositors).
+- Skip parent `termway_wrap_*` Xwayland wrappers in `PATH` and restore `PATH` after `XWayland::spawn`.
+- Exit cleanly on TTY hangup/EOF instead of spinning at 100% CPU, while keeping non-TTY `stdin` EOF non-fatal.
+- Ignore Kitty key release events (`!is_press`), prevent unterminated `>= 16B` CSI sequences from falling back to `Alt + '['`, guard `covered_area > 0` in Kitty partial encoding, and guard `--no-wm` against edge resize cursors and unreachable minimizes.
+
 ## [0.24.0] - 2026-11-22
 
 ### Changed

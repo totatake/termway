@@ -367,7 +367,7 @@ impl Desktop {
         let mut r = Lcg::new(seed);
         for gy in 4..19 {
             for gx in 1..9 {
-                if r.next() % 3 == 0 {
+                if r.next().is_multiple_of(3) {
                     self.put(x + gx, y + gy, fg);
                 }
             }
@@ -377,7 +377,7 @@ impl Desktop {
     fn text_line(&mut self, x: u32, y: u32, ncols: u32, seed: u64, fg: [u8; 3], bg: [u8; 3]) {
         let mut r = Lcg::new(seed);
         for c in 0..ncols {
-            if r.next() % 5 == 0 {
+            if r.next().is_multiple_of(5) {
                 self.fill(x + c * CW, y, CW, CH, bg);
             } else {
                 self.glyph(x + c * CW, y, seed * 1000 + c as u64, fg, bg);
@@ -456,8 +456,8 @@ impl Scenario {
         let f64_ = f as u64;
         match self {
             Scenario::CursorAndClock => {
-                if f % 2 == 0 {
-                    let on = (f / 2) % 2 == 0;
+                if f.is_multiple_of(2) {
+                    let on = (f / 2).is_multiple_of(2);
                     let c = if on { [20, 20, 20] } else { [250, 250, 250] };
                     d.fill(110 + 3 * CW, 130, 2, CH, c);
                 } else {
@@ -711,15 +711,15 @@ fn test_kitty_partial_random_damage_reconstructs_exactly() {
     for f in 0..600 {
         let mut damage = Vec::new();
         for _ in 0..1 + r.next() % 4 {
-            let rw = 1 + r.next() % if r.next() % 4 == 0 { 300 } else { 40 };
-            let rh = 1 + r.next() % if r.next() % 4 == 0 { 200 } else { 30 };
+            let rw = 1 + r.next() % if r.next().is_multiple_of(4) { 300 } else { 40 };
+            let rh = 1 + r.next() % if r.next().is_multiple_of(4) { 200 } else { 30 };
             let x = r.next() % (w - rw);
             let y = r.next() % (h - rh);
             let c = [r.next() as u8, r.next() as u8, r.next() as u8];
             let mut g = Lcg::new(r.next() as u64);
             for yy in y..y + rh {
                 for xx in x..x + rw {
-                    let v = if g.next() % 3 == 0 { [255 - c[0], c[1], 255 - c[2]] } else { c };
+                    let v = if g.next().is_multiple_of(3) { [255 - c[0], c[1], 255 - c[2]] } else { c };
                     d.put(xx, yy, v);
                 }
             }

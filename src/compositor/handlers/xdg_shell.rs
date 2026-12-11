@@ -180,6 +180,9 @@ impl XdgShellHandler for TermwayState {
     }
 
     fn minimize_request(&mut self, surface: ToplevelSurface) {
+        if !self.enable_wm {
+            return;
+        }
         if let Some(id) = self.wm.find_toplevel(&surface).map(|w| w.id) {
             self.minimize_window(id);
         }

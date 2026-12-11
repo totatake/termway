@@ -583,7 +583,7 @@ impl KittyStreamEncoder {
             // Inflated: the overlays the damage grew into cost far more than the same damage would
             // after a rebase. Comparing with the bare damage area would judge a damage that is
             // sparse by itself (an L of rects, more regions than overlays) inflated every frame.
-            let is_area_ok = covered_area * 100 <= total_area * 75;
+            let is_area_ok = covered_area > 0 && covered_area * 100 <= total_area * 75;
             let is_sparse_inflated = had_overlays
                 && sent_area > fresh_area * 2
                 && (sent_area.saturating_sub(fresh_area) * 100) > (total_area * 12);
@@ -614,8 +614,8 @@ impl KittyStreamEncoder {
                 // Overlays absorbed by another one: the absorbing overlay contains them, so they
                 // can go after it has been placed. Their slots were not reused in this frame
                 // (`merge_damage`), so no id is re-placed elsewhere before its absorber.
-                for k in 0..MAX_OVERLAYS {
-                    if self.overlays[k].is_some() && overlays[k].is_none() {
+                for (k, (prev, next)) in self.overlays.iter().zip(overlays.iter()).enumerate() {
+                    if prev.is_some() && next.is_none() {
                         Self::write_transparent_overlay(IMAGE_ID_SUBIMAGE + k as u32, output);
                     }
                 }

@@ -27,23 +27,31 @@ extern "C" fn handle_sigexit(_: libc::c_int) {
     EXIT_REQUESTED.store(true, Ordering::Relaxed);
 }
 
+/// Helper to find Xwayland binary in a given `PATH` string, skipping nested termway wrappers.
+pub fn find_xwayland_in_path(path_var: &str) -> Option<std::path::PathBuf> {
+    for dir in path_var.split(':') {
+        // A termway started inside another termway inherits the parent's Xwayland wrapper in PATH;
+        // using it would connect our Xwayland to the parent's WAYLAND_DISPLAY and leave it orphaned.
+        let is_termway_wrapper = std::path::Path::new(dir)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.starts_with("termway_wrap_"));
+        if is_termway_wrapper {
+            continue;
+        }
+        let candidate = std::path::Path::new(dir).join("Xwayland");
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
 /// Helper to find Xwayland binary safely without invoking `which`
 pub fn find_xwayland_binary() -> Option<std::path::PathBuf> {
     if let Ok(path_var) = std::env::var("PATH") {
-        for dir in path_var.split(':') {
-            // A termway started inside another termway inherits the parent's Xwayland wrapper in PATH;
-            // using it would connect our Xwayland to the parent's WAYLAND_DISPLAY and leave it orphaned.
-            let is_termway_wrapper = std::path::Path::new(dir)
-                .file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(|n| n.starts_with("termway_wrap_"));
-            if is_termway_wrapper {
-                continue;
-            }
-            let candidate = std::path::Path::new(dir).join("Xwayland");
-            if candidate.is_file() {
-                return Some(candidate);
-            }
+        if let Some(found) = find_xwayland_in_path(&path_var) {
+            return Some(found);
         }
     }
     for default_path in &["/usr/bin/Xwayland", "/usr/local/bin/Xwayland", "/usr/lib/xorg/Xwayland"] {

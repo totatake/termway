@@ -51,6 +51,7 @@ termway --cell-size 10x22 -- gvim
 | `--pixel-mouse` / `--no-pixel-mouse` | — | SGR-Pixels (`1016h`) 1px マウス追従制御 | 自動検出 |
 | `--no-host-keyring` | `TERMWAY_NO_HOST_KEYRING=1` | ホスト Secret Service キーリング中継を無効化 | 有効 |
 | `--no-osc52` | `TERMWAY_NO_OSC52=1` | OSC 52 クリップボード同期を無効化 | 有効 |
+| `--no-wm` | — | 内蔵 WM（装飾・タスクバー）を無効化し、ネストコンポジタ等向けに全画面表示 | 有効 |
 | `--no-polkit` | `TERMWAY_NO_POLKIT=1` | Polkit 認証エージェント自動起動を無効化 | 有効 |
 | `--cell-size <WxH>` | `TERMWAY_CELL_SIZE` | セルピクセル寸法（例: `10x22`） | SGR 14t 自動測定 |
 | `--width <PX>` / `--height <PX>` | — | 仮想ディスプレイ解像度（最大 `7680x4320`） | 端末から算出 |

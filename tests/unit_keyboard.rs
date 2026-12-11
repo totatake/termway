@@ -237,3 +237,127 @@ fn test_kitty_keyboard_protocol() {
     assert!(!ev.is_press);
 }
 
+#[test]
+fn test_alt_super_modifiers_and_legacy_alt() {
+    use termway::compositor::input::map_keycode_to_evdev;
+
+    // Kitty CSI u: Super+q (\x1b[113;9u)
+    let (ev, len) = KeyboardParser::parse(b"\x1b[113;9u").expect("parse Super+q");
+    assert_eq!(len, 8);
+    assert!(ev.is_press);
+    assert_eq!(
+        ev.code,
+        KeyCode::ModChar {
+            ch: 'q',
+            shift: false,
+            ctrl: false,
+            alt: false,
+            logo: true,
+        }
+    );
+    assert_eq!(map_keycode_to_evdev(ev.code), Some((16, false, false)));
+
+    // Kitty CSI u: Alt+Super+a release (\x1b[97;11:3u)
+    let (ev, len) = KeyboardParser::parse(b"\x1b[97;11:3u").expect("parse Alt+Super+a release");
+    assert_eq!(len, 10);
+    assert!(!ev.is_press);
+    assert_eq!(
+        ev.code,
+        KeyCode::ModChar {
+            ch: 'a',
+            shift: false,
+            ctrl: false,
+            alt: true,
+            logo: true,
+        }
+    );
+
+    // Kitty CSI u special keys with Alt/Super, including F11/F12 (57386/57387)
+    let (ev, len) = KeyboardParser::parse(b"\x1b[9;3u").expect("parse Alt+Tab");
+    assert_eq!(len, 6);
+    assert_eq!(
+        ev.code,
+        KeyCode::ModKey { ev: 15, shift: false, ctrl: false, alt: true, logo: false }
+    );
+
+    let (ev, len) = KeyboardParser::parse(b"\x1b[13;9u").expect("parse Super+Enter");
+    assert_eq!(len, 7);
+    assert_eq!(
+        ev.code,
+        KeyCode::ModKey { ev: 28, shift: false, ctrl: false, alt: false, logo: true }
+    );
+
+    let (ev, len) = KeyboardParser::parse(b"\x1b[57386;3u").expect("parse Alt+F11");
+    assert_eq!(len, 10);
+    assert_eq!(
+        ev.code,
+        KeyCode::ModKey { ev: 87, shift: false, ctrl: false, alt: true, logo: false }
+    );
+
+    let (ev, len) = KeyboardParser::parse(b"\x1b[57387;9u").expect("parse Super+F12");
+    assert_eq!(len, 10);
+    assert_eq!(
+        ev.code,
+        KeyCode::ModKey { ev: 88, shift: false, ctrl: false, alt: false, logo: true }
+    );
+
+    // CSI 1;<mods>[:<event_type>] navigation/function keys
+    let (ev, len) = KeyboardParser::parse(b"\x1b[1;9A").expect("parse Super+Up");
+    assert_eq!(len, 6);
+    assert!(ev.is_press);
+    assert_eq!(
+        ev.code,
+        KeyCode::ModKey { ev: 103, shift: false, ctrl: false, alt: false, logo: true }
+    );
+
+    let (ev, len) = KeyboardParser::parse(b"\x1b[1;3:3P").expect("parse Alt+F1 release");
+    assert_eq!(len, 8);
+    assert!(!ev.is_press);
+    assert_eq!(
+        ev.code,
+        KeyCode::ModKey { ev: 59, shift: false, ctrl: false, alt: true, logo: false }
+    );
+
+    // CSI <num>;<mods> ~ with Alt/Super
+    let (ev, len) = KeyboardParser::parse(b"\x1b[15;3~").expect("parse Alt+F5");
+    assert_eq!(len, 7);
+    assert_eq!(
+        ev.code,
+        KeyCode::ModKey { ev: 63, shift: false, ctrl: false, alt: true, logo: false }
+    );
+
+    // Legacy ESC+char Alt sequences
+    let (ev, len) = KeyboardParser::parse(b"\x1bx").expect("parse legacy Alt+x");
+    assert_eq!(len, 2);
+    assert_eq!(
+        ev.code,
+        KeyCode::ModChar { ch: 'x', shift: false, ctrl: false, alt: true, logo: false }
+    );
+
+    let (ev, len) = KeyboardParser::parse(b"\x1b\x03").expect("parse legacy Ctrl+Alt+c");
+    assert_eq!(len, 2);
+    assert_eq!(
+        ev.code,
+        KeyCode::ModChar { ch: 'c', shift: false, ctrl: true, alt: true, logo: false }
+    );
+
+    let (ev, len) = KeyboardParser::parse(b"\x1b\r").expect("parse legacy Alt+Enter");
+    assert_eq!(len, 2);
+    assert_eq!(
+        ev.code,
+        KeyCode::ModKey { ev: 28, shift: false, ctrl: false, alt: true, logo: false }
+    );
+
+    // Terminal reply introducers must NOT be parsed as legacy Alt+char
+    for seq in [b"\x1b]".as_slice(), b"\x1bP", b"\x1b\\"] {
+        let (ev, len) = KeyboardParser::parse(seq).expect("parse escape fallback");
+        assert_eq!(len, 1);
+        assert_eq!(ev.code, KeyCode::Escape);
+    }
+
+    // Unterminated CSI >= 16 bytes must NOT fall through to legacy Alt+'['
+    let (ev, len) = KeyboardParser::parse(b"\x1b[1234567890123456").expect("consume unterminated CSI");
+    assert_eq!(len, 2);
+    assert_eq!(ev.code, KeyCode::Ignore);
+}
+

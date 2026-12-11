@@ -289,6 +289,7 @@ impl TermwayCompositor {
             (j, q)
         };
         let mut backend = TerminalBackend::new(term_size, config.use_sixel, use_jpeg, jpeg_quality);
+        backend.reserve_bottom_row = config.enable_wm || config.use_sixel;
         if config.hud {
             backend.set_hud_enabled(true);
         }
@@ -300,6 +301,7 @@ impl TermwayCompositor {
         // Workaround for environments where WAYLAND_SOCKET FD gets closed (e.g. by security wrappers):
         // We create a wrapper script that unsets WAYLAND_SOCKET and uses WAYLAND_DISPLAY instead.
         let mut wrap_dir_guard = None;
+        let mut saved_path: Option<Option<String>> = None;
         if let Some(xwayland_real) = find_xwayland_binary() {
             let wrap_parent = (!runtime_dir.is_empty() && std::path::Path::new(&runtime_dir).is_dir())
                 .then(|| std::path::Path::new(&runtime_dir));
@@ -317,8 +319,13 @@ impl TermwayCompositor {
                 );
                 if std::fs::write(&wrapper_path, wrapper_script).is_ok() {
                     let _ = std::fs::set_permissions(&wrapper_path, std::os::unix::fs::PermissionsExt::from_mode(0o700));
-                    let old_path = std::env::var("PATH").unwrap_or_default();
-                    std::env::set_var("PATH", format!("{}:{}", temp_dir.path().display(), old_path));
+                    let prev_path = std::env::var("PATH").ok();
+                    let new_path = match &prev_path {
+                        Some(p) if !p.is_empty() => format!("{}:{}", temp_dir.path().display(), p),
+                        _ => temp_dir.path().display().to_string(),
+                    };
+                    std::env::set_var("PATH", new_path);
+                    saved_path = Some(prev_path);
                     wrap_dir_guard = Some(temp_dir);
                 }
             }
@@ -350,6 +357,13 @@ impl TermwayCompositor {
                 Err(e) => {
                     xwayland_res = Err(e);
                 }
+            }
+        }
+
+        if let Some(prev_path) = saved_path {
+            match prev_path {
+                Some(p) => std::env::set_var("PATH", p),
+                None => std::env::remove_var("PATH"),
             }
         }
 
@@ -836,7 +850,7 @@ impl TermwayCompositor {
                 } else {
                     let remaining = self.target_frame_duration - elapsed_since_render;
                     // Round up microseconds to milliseconds to prevent waking up slightly too early (< target_frame_duration)
-                    let ms = (((remaining.as_micros() + 999) / 1000) as u16).max(1);
+                    let ms = (remaining.as_micros().div_ceil(1000) as u16).max(1);
                     nix::poll::PollTimeout::from(ms)
                 }
             } else {
@@ -1277,6 +1291,10 @@ impl TermwayCompositor {
 
             // 4. Try parsing keyboard sequence
             if let Some((key_ev, consumed)) = KeyboardParser::parse(&self.input_buffer) {
+                if !key_ev.is_press {
+                    self.input_buffer.drain(..consumed);
+                    continue;
+                }
                 if key_ev.code == KeyCode::Ctrl('q') {
                     self.state.running = false;
                     return;

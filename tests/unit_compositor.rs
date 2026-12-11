@@ -1133,9 +1133,9 @@ fn test_unmaximized_window_clean_background_outside_bounds() {
     // Dark gray: R ~20, G ~20, B ~25, A = 255
     let check_background = |x: usize, y: usize| {
         let (r, g, b, a) = get_pixel(x, y);
-        assert!(r >= 15 && r <= 25, "pixel at ({}, {}) R channel expected ~20, got {}", x, y, r);
-        assert!(g >= 15 && g <= 25, "pixel at ({}, {}) G channel expected ~20, got {}", x, y, g);
-        assert!(b >= 20 && b <= 30, "pixel at ({}, {}) B channel expected ~25, got {}", x, y, b);
+        assert!((15..=25).contains(&r), "pixel at ({}, {}) R channel expected ~20, got {}", x, y, r);
+        assert!((15..=25).contains(&g), "pixel at ({}, {}) G channel expected ~20, got {}", x, y, g);
+        assert!((20..=30).contains(&b), "pixel at ({}, {}) B channel expected ~25, got {}", x, y, b);
         assert_eq!(a, 255, "pixel at ({}, {}) A channel expected 255, got {}", x, y, a);
     };
 
@@ -1609,8 +1609,10 @@ fn test_engine_config_scale_and_cli() {
     let cfg = EngineConfig::default();
     assert_eq!(cfg.scale, 1.0);
 
-    let mut custom_cfg = EngineConfig::default();
-    custom_cfg.scale = 1.25;
+    let custom_cfg = EngineConfig {
+        scale: 1.25,
+        ..Default::default()
+    };
     assert_eq!(custom_cfg.scale, 1.25);
 }
 
@@ -1723,4 +1725,94 @@ fn test_latency_histogram_p95_and_p99() {
     assert_eq!(p95, 5.5);
     // p99 should fall within the 20ms bucket (20.5)
     assert_eq!(p99, 20.5);
+}
+
+#[test]
+fn test_pending_selection_reads_cleared_on_empty_selection() {
+    use smithay::wayland::selection::{SelectionHandler, SelectionTarget};
+
+    let display = Display::<TermwayState>::new().expect("Failed to create Wayland Display");
+    let dh = display.handle();
+
+    let mut state = TermwayState::new(&dh, 800, 600, true);
+    state.enable_osc52 = true;
+    let seat = state.seat.clone();
+
+    state.pending_selection_reads.push((false, "text/plain".to_string()));
+    state.pending_selection_reads.push((true, "UTF8_STRING".to_string()));
+
+    // Clearing clipboard selection drops only clipboard pending read, preserving primary
+    state.new_selection(SelectionTarget::Clipboard, None, seat.clone());
+    assert_eq!(state.pending_selection_reads, vec![(true, "UTF8_STRING".to_string())]);
+
+    // Clearing primary selection drops primary pending read as well
+    state.new_selection(SelectionTarget::Primary, None, seat);
+    assert!(state.pending_selection_reads.is_empty());
+}
+
+#[test]
+fn test_no_wm_hover_and_minimize_guard() {
+    use smithay::utils::{Point, Size};
+    use termway::compositor::input::dispatch_mouse_event;
+    use termway::compositor::window::ManagedWindow;
+    use termway::protocol::{MouseAction, MouseButton, MouseEvent};
+
+    let display = Display::<TermwayState>::new().expect("Failed to create Wayland Display");
+    let dh = display.handle();
+
+    let mut state = TermwayState::new(&dh, 800, 600, false);
+    state.enable_cursor_shape = true;
+
+    let mut win = ManagedWindow::new_dummy(1, "NoWM App".into(), Point::from((0, 0)), Size::from((800, 600)));
+    win.has_ssd = false;
+    state.wm.windows.push(win);
+
+    // Hovering at window left edge in --no-wm mode must NOT show resize cursor
+    let mut child: Option<std::process::Child> = None;
+    let hover_edge = MouseEvent {
+        button: MouseButton::None,
+        action: MouseAction::Move,
+        col: 1,
+        row: 300,
+        shift: false,
+        meta: false,
+        ctrl: false,
+    };
+    dispatch_mouse_event(&mut state, 800, 600, 800, 600, &hover_edge, &mut child);
+    assert_eq!(state.current_cursor_shape, "default");
+
+    // Minimizing in --no-wm mode must be a no-op (there is no taskbar to restore from)
+    state.minimize_window(1);
+    assert!(!state.wm.windows[0].is_minimized);
+
+    // Also verify maximized CSD window with WM enabled does not show resize cursor at edge
+    state.enable_wm = true;
+    state.wm.windows[0].is_maximized = true;
+    dispatch_mouse_event(&mut state, 800, 600, 800, 600, &hover_edge, &mut child);
+    assert_eq!(state.current_cursor_shape, "default");
+}
+
+#[test]
+fn test_find_xwayland_skips_nested_termway_wrapper() {
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
+    use termway::compositor::env::find_xwayland_in_path;
+
+    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+    let base = std::env::temp_dir().join(format!("termway_xwayland_path_test_{nanos}"));
+    let wrap_dir = base.join("termway_wrap_parent");
+    let real_dir = base.join("real_bin");
+    fs::create_dir_all(&wrap_dir).unwrap();
+    fs::create_dir_all(&real_dir).unwrap();
+
+    let fake_wrap = wrap_dir.join("Xwayland");
+    let real_bin = real_dir.join("Xwayland");
+    fs::write(&fake_wrap, "#!/bin/sh\n").unwrap();
+    fs::write(&real_bin, "#!/bin/sh\n").unwrap();
+
+    let joined_path = format!("{}:{}", wrap_dir.display(), real_dir.display());
+    let resolved = find_xwayland_in_path(&joined_path);
+    assert_eq!(resolved.as_deref(), Some(real_bin.as_path()));
+
+    let _ = fs::remove_dir_all(&base);
 }

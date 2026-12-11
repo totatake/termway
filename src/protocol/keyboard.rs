@@ -104,36 +104,41 @@ impl KeyboardParser {
                     let params = std::str::from_utf8(&bytes[2..term_idx]).unwrap_or("");
                     let total_len = term_idx + 1;
 
-                    // Navigation keys with Alt/Super: CSI 1;<modifiers> A/B/C/D/H/F
-                    if let Some(mods) = params.strip_prefix("1;").and_then(|s| s.parse::<u32>().ok()) {
-                        let bits = mods.saturating_sub(1);
-                        let ev = match term_char {
-                            b'A' => Some(103),
-                            b'B' => Some(108),
-                            b'C' => Some(106),
-                            b'D' => Some(105),
-                            b'H' => Some(102),
-                            b'F' => Some(107),
-                            b'P' => Some(59),
-                            b'Q' => Some(60),
-                            b'R' => Some(61),
-                            b'S' => Some(62),
-                            _ => None,
-                        };
-                        if let (Some(ev), true) = (ev, bits & (2 | 8) != 0) {
-                            return Some((
-                                KeyEvent {
-                                    code: KeyCode::ModKey {
-                                        ev,
-                                        shift: bits & 1 != 0,
-                                        ctrl: bits & 4 != 0,
-                                        alt: bits & 2 != 0,
-                                        logo: bits & 8 != 0,
+                    // Navigation keys with Alt/Super: CSI 1;<modifiers>[:<event_type>] A/B/C/D/H/F/P/Q/R/S
+                    if let Some(mod_str) = params.strip_prefix("1;") {
+                        let mut mod_parts = mod_str.split(':');
+                        if let Some(mods) = mod_parts.next().and_then(|s| s.parse::<u32>().ok()) {
+                            let event_type: u32 = mod_parts.next().and_then(|s| s.parse().ok()).unwrap_or(1);
+                            let is_press = event_type != 3;
+                            let bits = mods.saturating_sub(1);
+                            let ev = match term_char {
+                                b'A' => Some(103),
+                                b'B' => Some(108),
+                                b'C' => Some(106),
+                                b'D' => Some(105),
+                                b'H' => Some(102),
+                                b'F' => Some(107),
+                                b'P' => Some(59),
+                                b'Q' => Some(60),
+                                b'R' => Some(61),
+                                b'S' => Some(62),
+                                _ => None,
+                            };
+                            if let (Some(ev), true) = (ev, bits & (2 | 8) != 0) {
+                                return Some((
+                                    KeyEvent {
+                                        code: KeyCode::ModKey {
+                                            ev,
+                                            shift: bits & 1 != 0,
+                                            ctrl: bits & 4 != 0,
+                                            alt: bits & 2 != 0,
+                                            logo: bits & 8 != 0,
+                                        },
+                                        is_press,
                                     },
-                                    is_press: true,
-                                },
-                                total_len,
-                            ));
+                                    total_len,
+                                ));
+                            }
                         }
                     }
 
@@ -266,6 +271,8 @@ impl KeyboardParser {
                                     13 => key(28),
                                     27 => key(1),
                                     127 => key(14),
+                                    57386 => key(87),
+                                    57387 => key(88),
                                     _ => match char::from_u32(codepoint) {
                                         Some(ch) => KeyCode::ModChar { ch, shift, ctrl, alt, logo },
                                         None => KeyCode::Ignore,
@@ -337,6 +344,15 @@ impl KeyboardParser {
                     if bytes.len() < 16 {
                         return None;
                     }
+                    // Consume the malformed/unterminated CSI prefix so it does not fall through
+                    // to the legacy Alt handler (`ESC + '['`).
+                    return Some((
+                        KeyEvent {
+                            code: KeyCode::Ignore,
+                            is_press: true,
+                        },
+                        2,
+                    ));
                 }
             }
 

@@ -185,6 +185,7 @@ impl SelectionHandler for TermwayState {
             return;
         }
         let is_primary = matches!(ty, SelectionTarget::Primary);
+        self.pending_selection_reads.retain(|(p, _)| *p != is_primary);
         let Some(source) = source else {
             return;
         };

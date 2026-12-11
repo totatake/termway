@@ -21,7 +21,37 @@ struct RenderJob {
     taskbar: Option<String>,
     needs_clear: bool,
     show_hud: bool,
+    reserve_bottom_row: bool,
     damage: Option<Vec<DamageRect>>,
+}
+
+#[inline]
+fn compute_image_rows(term_rows: u16, reserve_bottom_row: bool) -> u16 {
+    if reserve_bottom_row {
+        term_rows.saturating_sub(1).max(1)
+    } else {
+        term_rows.max(1)
+    }
+}
+
+#[inline]
+fn format_bottom_row_sequences(
+    overlay_row: u16,
+    overlay_col: u16,
+    visible_overlay: &str,
+    taskbar_str: &str,
+    use_sixel: bool,
+    reserve_bottom_row: bool,
+) -> (String, String) {
+    if !use_sixel && !reserve_bottom_row {
+        return (String::new(), String::new());
+    }
+    let overlay_seq = format!(
+        "\x1b[?7l\x1b[{};{}H\x1b[40;37m{}\x1b[0m\x1b[?7h",
+        overlay_row, overlay_col, visible_overlay
+    );
+    let taskbar_seq = format!("\x1b[{};1H\x1b[2K{}", overlay_row, taskbar_str);
+    (overlay_seq, taskbar_seq)
 }
 
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -188,6 +218,7 @@ pub struct TerminalBackend {
     use_jpeg: bool,
     pub show_hud: bool,
     pub needs_clear: bool,
+    pub reserve_bottom_row: bool,
     async_state: Arc<(Mutex<AsyncRenderState>, Condvar)>,
     write_state: Option<Arc<(Mutex<WriteHandoff>, Condvar)>>,
     metrics: Arc<BackendMetrics>,
@@ -313,7 +344,7 @@ impl TerminalBackend {
                             );
                             sixel_out.len()
                         } else {
-                            let image_rows = if job.cell_height_px > 0 && job.height > job.term_rows.saturating_sub(1).max(1) as u32 * job.cell_height_px as u32 { job.term_rows.max(1) } else { job.term_rows.saturating_sub(1).max(1) }; // bottom row reserved unless the image covers it (--no-wm)
+                            let image_rows = compute_image_rows(job.term_rows, job.reserve_bottom_row);
                             let is_partial = kitty_stream.encode_frame_into(
                                 &job.pixels,
                                 job.width,
@@ -363,13 +394,15 @@ impl TerminalBackend {
                             .saturating_sub(overlay_len as u16)
                             .saturating_add(1)
                             .max(1);
-                        let overlay_seq = format!(
-                            "\x1b[?7l\x1b[{};{}H\x1b[40;37m{}\x1b[0m\x1b[?7h",
-                            overlay_row, overlay_col, visible_overlay
-                        );
-
                         let taskbar_str = job.taskbar.as_deref().unwrap_or("");
-                        let taskbar_seq = format!("\x1b[{};1H\x1b[2K{}", overlay_row, taskbar_str); let (overlay_seq, taskbar_seq) = if !use_sixel && job.cell_height_px > 0 && job.height > job.term_rows.saturating_sub(1).max(1) as u32 * job.cell_height_px as u32 { (String::new(), String::new()) } else { (overlay_seq, taskbar_seq) }; // the image covers the bottom row (--no-wm): no text overlay on top of it
+                        let (overlay_seq, taskbar_seq) = format_bottom_row_sequences(
+                            overlay_row,
+                            overlay_col,
+                            &visible_overlay,
+                            taskbar_str,
+                            use_sixel,
+                            job.reserve_bottom_row,
+                        );
 
                         let mut clear_seq = String::new();
                         if job.needs_clear {
@@ -523,6 +556,7 @@ impl TerminalBackend {
                 use_jpeg,
                 show_hud: false,
                 needs_clear: false,
+                reserve_bottom_row: true,
                 async_state,
                 write_state: None,
                 metrics,
@@ -634,7 +668,7 @@ impl TerminalBackend {
                         );
                         sixel_out.len()
                     } else {
-                        let image_rows = if job.cell_height_px > 0 && job.height > job.term_rows.saturating_sub(1).max(1) as u32 * job.cell_height_px as u32 { job.term_rows.max(1) } else { job.term_rows.saturating_sub(1).max(1) }; // bottom row reserved unless the image covers it (--no-wm)
+                        let image_rows = compute_image_rows(job.term_rows, job.reserve_bottom_row);
                         let is_partial = kitty_stream.encode_frame_into(
                             &job.pixels,
                             job.width,
@@ -684,13 +718,15 @@ impl TerminalBackend {
                         .saturating_sub(overlay_len as u16)
                         .saturating_add(1)
                         .max(1);
-                    let overlay_seq = format!(
-                        "\x1b[?7l\x1b[{};{}H\x1b[40;37m{}\x1b[0m\x1b[?7h",
-                        overlay_row, overlay_col, visible_overlay
-                    );
-
                     let taskbar_str = job.taskbar.as_deref().unwrap_or("");
-                    let taskbar_seq = format!("\x1b[{};1H\x1b[2K{}", overlay_row, taskbar_str); let (overlay_seq, taskbar_seq) = if !use_sixel && job.cell_height_px > 0 && job.height > job.term_rows.saturating_sub(1).max(1) as u32 * job.cell_height_px as u32 { (String::new(), String::new()) } else { (overlay_seq, taskbar_seq) }; // the image covers the bottom row (--no-wm): no text overlay on top of it
+                    let (overlay_seq, taskbar_seq) = format_bottom_row_sequences(
+                        overlay_row,
+                        overlay_col,
+                        &visible_overlay,
+                        taskbar_str,
+                        use_sixel,
+                        job.reserve_bottom_row,
+                    );
 
                     let mut clear_seq = String::new();
                     if job.needs_clear {
@@ -944,6 +980,7 @@ impl TerminalBackend {
             use_jpeg,
             show_hud: false,
             needs_clear: false,
+            reserve_bottom_row: true,
             async_state,
             write_state: Some(write_state),
             metrics,
@@ -1063,6 +1100,7 @@ impl TerminalBackend {
             job.cell_height_px = self.term_size.cell_height_px;
             job.taskbar = taskbar.map(String::from);
             job.show_hud = self.show_hud;
+            job.reserve_bottom_row = self.reserve_bottom_row;
             if needs_clear {
                 job.needs_clear = true;
                 job.damage = None;
@@ -1094,6 +1132,7 @@ impl TerminalBackend {
                 taskbar: taskbar.map(String::from),
                 needs_clear,
                 show_hud: self.show_hud,
+                reserve_bottom_row: self.reserve_bottom_row,
                 damage,
             });
         }

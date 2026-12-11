@@ -755,7 +755,7 @@ pub fn dispatch_mouse_event(
                                 on_decoration = true;
                                 break;
                             }
-                        } else {
+                        } else if state.enable_wm && !win.is_maximized {
                             if let Some(edge) = win.resize_edge_at_margin(loc_i32, state.resize_margin) {
                                 cursor_shape = edge.cursor_shape();
                                 on_decoration = true;

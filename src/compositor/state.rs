@@ -353,6 +353,9 @@ impl TermwayState {
     }
 
     pub fn minimize_window(&mut self, id: usize) {
+        if !self.enable_wm {
+            return;
+        }
         self.wm.set_minimized(id, true);
         // Focus the next available non-minimized window (from top to bottom of Z-order)
         if let Some(top_id) = self.wm.top_visible_id() {
