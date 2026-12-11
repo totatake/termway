@@ -360,10 +360,9 @@ Kitty グラフィックスプロトコルの標準仕様（RFC 1950 zlib 圧縮
 | G-4 | CI 品質ゲートの不足と **`test-aarch64`（QEMU NEON）の重大な網羅漏れ** | [`.github/workflows/ci.yml`](../.github/workflows/ci.yml)（`build` + `test` のみ。さらに `test-aarch64` で `unit_jpeg_simd` / `unit_pipeline` / `unit_trace` / `unit_vectored` / `unit_secret_bridge` を未実行） | ARM NEON 版 JPEG の INV-4 ビット完全一致が CI で未検証。clippy / fmt / 依存監査 / フォールバックビルド / 帯域リグレッションも自動検知不能 |
 | G-5 | CI に廃止済み依存（`xvfb` / `openbox`）が残存 | [`.github/workflows/ci.yml`](../.github/workflows/ci.yml)（`v0.6.0` でレガシー X11 エンジン廃止済み） | セットアップ時間の浪費と誤解を招く依存宣言 |
 | G-6 | JPEG が 4:2:0 サブサンプリング固定、Sixel が RGB332 固定減色（ただし 6px 帯キャッシュ依存あり） | [`src/protocol/jpeg.rs`](../src/protocol/jpeg.rs)（SOF0 4:2:0 固定）、[`src/protocol/sixel.rs`](../src/protocol/sixel.rs)（`SixelStreamEncoder` のダーティバンドキャッシュが固定 RGB332 パレットを前提） | 高コントラストなテキスト・UI 境界の色にじみ残存（JPEG）、静止写真での階調不足（Sixel） |
-| G-7 | ビルトイン WM キーボードショートカット（`Alt+Tab` 等）が未整備（※ `--no-wm` は導入済み） | [`src/compositor/mod.rs`](../src/compositor/mod.rs) / [`src/compositor/input.rs`](../src/compositor/input.rs) | キーボード中心利用（`Alt+Tab` ウィンドウ切替・操作）の利便性不足 |
-| G-8 | 設定ファイル機構が存在しない（CLI・`TERMWAY_*` 環境変数が多数並存） | `--config` / `~/.config/termway/` への参照が皆無 | 起動オプションの管理・共有・再現性が困難 |
-| G-9 | 仮想画面自体のパン／スクロールがない | 画面外ウィンドウドラッグ（`v0.21.0`）は実装済み、仮想デスクトップのビューポート移動は未実装 | 小さな端末画面で大きな仮想解像度（`--width`/`--height`）を使う運用が困難 |
-| G-10 | ローカル実行時（非 SSH）の Kitty 共有メモリ転送（`t=s`）最適化が未実装 | [`src/protocol/kitty.rs`](../src/protocol/kitty.rs)（現在は常に Base64 + zlib-ng で PTY 経由転送） | 同一ホスト端末でも Base64 符号化と PTY 書込帯域のコストを毎回支払っている |
+| G-7 | 設定ファイル機構が存在しない（CLI・`TERMWAY_*` 環境変数が多数並存） | `--config` / `~/.config/termway/` への参照が皆無 | 起動オプションの管理・共有・再現性が困難 |
+| G-8 | 仮想画面自体のパン／スクロールがない | 画面外ウィンドウドラッグ（`v0.21.0`）は実装済み、仮想デスクトップのビューポート移動は未実装 | 小さな端末画面で大きな仮想解像度（`--width`/`--height`）を使う運用が困難 |
+| G-9 | ローカル実行時（非 SSH）の Kitty 共有メモリ転送（`t=s`）最適化が未実装 | [`src/protocol/kitty.rs`](../src/protocol/kitty.rs)（現在は常に Base64 + zlib-ng で PTY 経由転送） | 同一ホスト端末でも Base64 符号化と PTY 書込帯域のコストを毎回支払っている |
 
 ### 16.2 フェーズ計画
 
@@ -373,7 +372,7 @@ CI の盲点（特に `aarch64` SIMD の INV-4 未検証）を塞ぎ、CPU 合�
 
 | フェーズ | 項目 | 優先度 | 期待効果 | ステータス |
 | :--- | :--- | :---: | :--- | :--- |
-| **フェーズ 29**（CI 品質ゲート ＆ `aarch64` SIMD テスト網羅） | `clippy -D warnings` / `cargo fmt --check` / `cargo-deny` / `cargo-audit` / `--no-default-features`（`miniz_oxide` フォールバック）ビルドを追加。`test-aarch64` に `unit_jpeg_simd` / `unit_pipeline` / `unit_trace` / `unit_vectored` / `unit_secret_bridge` を追加。さらに `perf_pipeline` の決定的ゲート（INV-4 ビット完全一致・出力バイト数上限。wall-clock 時間は共有ランナーの揺らぎ対策として非ブロッキング計測のみ）と廃止済み `xvfb` / `openbox` 削除を実施（G-4, G-5） | 最優先 | x86_64/aarch64 双方での INV-4 保証とリグレッション自動検知（偽陽性フレーク回避） | 計画済み |
+| **フェーズ 29**（CI 品質ゲート ＆ `aarch64` SIMD テスト網羅） | `clippy -D warnings`（既存警告の解消を含む） / `cargo fmt --check` / `cargo-deny` / `cargo-audit` / `--no-default-features`（`miniz_oxide` フォールバック）ビルドを追加。`test-aarch64` に `unit_jpeg_simd` / `unit_pipeline` / `unit_trace` / `unit_vectored` / `unit_secret_bridge` を追加。さらに `perf_pipeline` の決定的ゲート（INV-4 ビット完全一致・出力バイト数上限。wall-clock 時間は共有ランナーの揺らぎ対策として非ブロッキング計測のみ）と廃止済み `xvfb` / `openbox` 削除を実施（G-4, G-5） | 最優先 | x86_64/aarch64 双方での INV-4 保証とリグレッション自動検知（偽陽性フレーク回避） | 計画済み |
 | **フェーズ 30**（外部入力パーサのファジング ＆ 安全な `nix` 移行 ＆ ADR-0007） | `cargo-fuzz` による外部入力パーサ（SGR マウス・キーボード stdin・端末クエリ応答・D-Bus メッセージ解析）のファジング整備。単純な `libc` 呼び出し（`getuid` / `access` / `kill` / `isatty` / `fcntl`）の安全な `nix` 移行（※ `writev`・`ioctl`・`PR_SET_PDEATHSIG`・`RawModeGuard` 等の非同期シグナル安全／ゼロアロケーション経路は INV-5・性能要件保護のため対象外）。`v0.23.0` で確定した OSC 52 / Secret Bridge 既定値と境界設計を **ADR-0007** として成文化（G-3） | 最優先 | 異常入力に対する crash 耐性向上、`unsafe` 表面積の安全な縮小、信頼境界仕様の明文化 | 計画済み |
 | **フェーズ 31**（軽量 Wayland 相互運用性パック：`wp_cursor_shape_v1` / `xdg_output_v1` / `xdg_activation_v1` / SHM `ABGR8888`） | `PixmanRenderer` と親和性の高い軽量グローバルを先行実装：`wp_cursor_shape_v1`（クライアント要求カーソル形状の OSC 22 反映）、`xdg_output_v1`（論理出力ジオメトリ整合）、`xdg_activation_v1`（アクティベーション応答・タスクバー urgency 表示）、`ShmState` への `Abgr8888` / `Xbgr8888` 追加広告（G-1, G-2） | 最優先 | 大掛かりな GPU レンダラ改造なしにアプリケーション互換性・カーソル体験・色変換削減を即座に獲得 | 計画済み |
 
@@ -384,22 +383,22 @@ CI の盲点（特に `aarch64` SIMD の INV-4 未検証）を塞ぎ、CPU 合�
 | フェーズ | 項目 | 優先度 | 期待効果 | ステータス |
 | :--- | :--- | :---: | :--- | :--- |
 | **フェーズ 32**（`wp_presentation` ＆ `--adaptive` 適応制御ループ） | `wp_presentation`（`clock_id` / プレゼン完了フィードバック）を実装し、`--fps` ペーシングとクライアント描画を同期。併せて既存 `TIOCOUTQ` 滞留・`write_idle` / `encode_stall`・`--profile` p99 を入力に、fps・JPEG quality・部分矩形閾値を制御する `--adaptive` / `TERMWAY_ADAPTIVE=1`（`--profile` JSON へ制御履歴出力）を実装 | 最優先 | クライアント描画のティアリング・空振り削減、SSH・混雑回線での自動フレームドロップ抑制 | 計画済み |
-| **フェーズ 33**（ローカル Kitty 共有メモリ転送 `t=s` ＆ 無圧縮 `f=32` 検証） | §17「今後の展望」の具体化。非 SSH のローカル端末接続時に **Kitty POSIX 共有メモリ転送（`t=s`）** によるゼロ PTY 帯域・Base64 不要の高速転送パスを実装し、非対応時のフォールバックと無圧縮 `f=32`（`--no-compress`）とのベンチマーク比較を整備（※ `f=100` は PNG 形式のため対象外）（G-10） | 高 | ローカル環境におけるエンコード CPU 負荷・Base64 膨張・PTY 書込遅延の大幅削減 | 計画済み |
+| **フェーズ 33**（ローカル Kitty 共有メモリ転送 `t=s` ＆ 無圧縮 `f=32` 検証） | §17「今後の展望」の具体化。非 SSH のローカル端末接続時に **Kitty POSIX 共有メモリ転送（`t=s`）** によるゼロ PTY 帯域・Base64 不要の高速転送パスを実装し、非対応時のフォールバックと無圧縮 `f=32`（`--no-compress`）とのベンチマーク比較を整備（※ `f=100` は PNG 形式のため対象外）（G-9） | 高 | ローカル環境におけるエンコード CPU 負荷・Base64 膨張・PTY 書込遅延の大幅削減 | 計画済み |
 | **フェーズ 34**（JPEG サブサンプリング選択 ＆ Sixel パレット最適化） | `--jpeg-subsampling 4:4:4\|4:2:2\|4:2:0`（UI 画面での自動切替含む、INV-4 ビット完全一致を維持）。Sixel は `SixelStreamEncoder` の 6px ダーティバンドキャッシュ（固定 RGB332 前提）を破壊しないよう、**フルフレーム・静止画確定モード限定またはヒステリシス付き低頻度更新**に限定して octree / median-cut 256 色パレット最適化を導入（G-6） | 高 | テキスト・UI 境界の色にじみ低減、静止画・動画の部分更新性能を損なわない階調品質向上 | 計画済み |
 
-#### v0.28.0 — 設定管理・WM キーボード UX・入力拡張
+#### v0.28.0 — 設定管理・仮想画面パン・入力拡張
 
 | フェーズ | 項目 | 優先度 | 期待効果 | ステータス |
 | :--- | :--- | :---: | :--- | :--- |
-| **フェーズ 35**（設定ファイル `~/.config/termway/config.toml` ＆ ADR-0008） | `--config <PATH>` と既定パス読込、優先順位 **CLI > 環境変数 > ファイル** を **ADR-0008** として採択。`--query` に有効設定・参照元ダンプを追加（G-8） | 高 | 起動オプションの再現性・共有性向上、CLI / 環境変数の肥大化抑制 | 計画済み |
-| **フェーズ 36**（WM キーボード駆動 UX・仮想画面パン `--virtual-size`） | 端末ユーザー向けビルトイン WM キーボードショートカット（`Alt+Tab` ウィンドウ切替、閉じる・最大化・最小化ショートカット）、および `--virtual-size <WxH>` による仮想画面パン（`Ctrl+Alt+矢印` / タスクバーインジケータ、論理／物理座標整合）を実装（※ `--no-wm` は先行実装済み）（G-7, G-9） | 高 | マウスレス・キーボード中心のウィンドウ操作性向上、大画面アプリの小画面端末での実用性確保 | 計画済み |
+| **フェーズ 35**（設定ファイル `~/.config/termway/config.toml` ＆ ADR-0008） | `--config <PATH>` と既定パス読込、優先順位 **CLI > 環境変数 > ファイル** を **ADR-0008** として採択。`--query` に有効設定・参照元ダンプを追加（G-7） | 高 | 起動オプションの再現性・共有性向上、CLI / 環境変数の肥大化抑制 | 計画済み |
+| **フェーズ 36**（仮想画面パン `--virtual-size`） | `--virtual-size <WxH>` で端末画面より大きな仮想デスクトップを定義し、タスクバーインジケータやマウス操作等（ホストショートカットと衝突しない操作系）でビューポート移動・論理／物理座標整合を実装（G-8） | 高 | 小さな端末画面で大画面アプリ・複数ウィンドウ群を実用的に運用可能化 | 計画済み |
 | **フェーズ 37**（`zwp_text_input_v3` preedit HUD ＆ ポインタキャプチャ系） | `zwp_text_input_v3` の preedit-string・commit・cursor-rect を端末側 HUD／オーバーレイへ描画。併せてゲーム・CAD 向けの `zwp_pointer_constraints_v1` / `zwp_relative_pointer_v1` を実装（G-1） | 中 | 日本語等の IME 変換過程の可視化、相対マウス・ポインタロック系アプリの互換性獲得 | 計画済み |
 
 #### v0.29.0 以降 — 配布基盤・実験的 GPU バックエンド
 
 | フェーズ | 項目 | 優先度 | 期待効果 | ステータス |
 | :--- | :--- | :---: | :--- | :--- |
-| **フェーズ 38**（musl スタティック ＆ ディストロ配布 ＆ 端末互換マトリクス） | `x86_64-unknown-linux-musl` ビルド追加、deb / rpm / AUR パッケージ、[`docs/guides/terminal-matrix.md`](guides/terminal-matrix.md)（Kitty / Ghostty / WezTerm / Foot / Windows Terminal / VS Code / iTerm2 × プロトコル機能対応表）の整備 | 中 | glibc 非互換環境での導入障壁除去、端末別機能差異の一次情報整備 | 計画済み |
+| **フェーズ 38**（musl スタティック ＆ ディストロ配布 ＆ 端末互換マトリクス） | `x86_64-unknown-linux-musl` ビルド追加、deb / rpm / AUR パッケージ、`docs/guides/terminal-matrix.md`（Kitty / Ghostty / WezTerm / Foot / Windows Terminal / VS Code / iTerm2 × プロトコル機能対応表）の整備 | 中 | glibc 非互換環境での導入障壁除去、端末別機能差異の一次情報整備 | 計画済み |
 | **フェーズ 39**（実験的 GPU/dmabuf レンダラ：`zwp_linux_dmabuf_v1` ＋ オプショナル EGL/GBM） | 既定の軽量ヘッドレス `PixmanRenderer`（GPU 不要の SSH 先サーバ互換）を維持した上で、オプトイン `--gpu` バックエンドとして EGL/GBM 初期化＋GPU-to-CPU リードバック付き `zwp_linux_dmabuf_v1` を実装（G-1） | 中 | GPU 搭載ローカル／仮想環境での Wayland GPU クライアント動作と 3D アクセラレーション対応 | 計画済み |
 
 ### 16.3 実施順序と依存関係
@@ -411,8 +410,8 @@ flowchart LR
     P29 --> P32["P32: wp_presentation / --adaptive"]
     P29 --> P35["P35: config.toml / ADR-0008"]
     P31 --> P32
-    P31 --> P36["P36: WM キーボード / パン"]
-    P31 --> P37["P37: IME HUD / ポインタ制約"]
+    P31 --> P36["P36: 仮想画面パン"]
+    P29 --> P37["P37: IME HUD / ポインタ制約"]
     P31 --> P39["P39: 実験的 EGL/GBM + dmabuf"]
     P32 --> P33["P33: Kitty t=s SHM / f=32 検証"]
     P32 --> P34["P34: JPEG subsampling / Sixel"]
@@ -434,6 +433,7 @@ flowchart LR
 
 | テーマ | 判断 | 理由 |
 | :--- | :--- | :--- |
+| **ビルトイン WM キーボードショートカット**（`Alt+Tab` 等） | 非対応（意図的見送り） | ホスト OS / 端末側ショートカットと衝突して届かず、またネスト WM（`sway` 等）やアプリ側への `Alt`/`Super` 透過操作を奪うため。ウィンドウ切替はタスクバー UI、キーボード駆動は `--no-wm` + 外部 WM で対応する |
 | **DRM / KMS バックエンド**（§17） | P39 完了後に再評価 | `smithay` の renderer 抽象を越える大改造。`pixman` CPU 合成から GPU 合成への移行が前提となり、P39 の EGL/GBM ＋ dmabuf 知見に依存する |
 | **Zstandard / LZ4 / QOI 圧縮**（§17） | 標準化観測のみ（`docs/adr/` に調査記録） | Kitty Graphics Protocol が RFC 1950 zlib 以外を定義しておらず、対応端末が独自拡張フォークに限定されるため、実装しても後方互換フォールバックが必須で効果が出ない |
 
