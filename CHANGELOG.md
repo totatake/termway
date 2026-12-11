@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.26.2] - 2026-12-12
+
+### Changed
+- Bumped version to `0.26.2` and updated release documentation and test report.
+- Migrated constant-size `chunks_exact` / `chunks_exact_mut` loops across `src/` and tests to `as_chunks` / `as_chunks_mut` for Rust 1.100 Clippy compliance, and cleaned up `aarch64` Clippy warnings in `framebuffer`, `jpeg`, `jpeg_simd::neon`, `kitty`, and `sixel`.
+
+### Fixed
+- Fixed ARM NEON 4:2:0 chroma subsampling in `extract_mcu_neon` (`src/protocol/jpeg_simd/neon.rs`) to retain both low and high 4-pixel halves of even rows instead of doubling the odd row's high half, restoring INV-4 bit-exact parity with scalar JPEG across full images and strided subrectangles.
+- Granted `contents: read` and `checks: write` permissions to the `security-audit` job in `.github/workflows/ci.yml` so `rustsec/audit-check@v2` can publish Check Run reports without HTTP 403 errors.
+
 ## [0.26.1] - 2026-12-12
 
 ### Changed
