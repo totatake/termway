@@ -20,7 +20,7 @@ use smithay::{
     },
     reexports::wayland_server::{
         backend::{ClientData, ClientId, DisconnectReason},
-        protocol::wl_surface::WlSurface,
+        protocol::{wl_shm, wl_surface::WlSurface},
         DisplayHandle,
     },
     utils::Transform,
@@ -29,9 +29,12 @@ use smithay::{
             with_surface_tree_downward, CompositorClientState, CompositorState, SurfaceAttributes,
             TraversalAction,
         },
+        cursor_shape::CursorShapeManagerState,
+        output::OutputManagerState,
         selection::{data_device::DataDeviceState, primary_selection::PrimarySelectionState},
         shell::xdg::{decoration::XdgDecorationState, XdgShellState},
         shm::ShmState,
+        xdg_activation::XdgActivationState,
     },
 };
 
@@ -76,6 +79,9 @@ pub struct TermwayState {
     pub pointer: PointerHandle<Self>,
 
     pub output: Output,
+    pub output_manager_state: OutputManagerState,
+    pub cursor_shape_manager_state: CursorShapeManagerState,
+    pub xdg_activation_state: XdgActivationState,
     pub data_device_state: DataDeviceState,
     pub primary_selection_state: PrimarySelectionState,
     pub focused_surface: Option<WlSurface>,
@@ -144,7 +150,11 @@ impl TermwayState {
         let compositor_state = CompositorState::new::<Self>(dh);
         let xdg_shell_state = XdgShellState::new::<Self>(dh);
         let xdg_decoration_state = XdgDecorationState::new::<Self>(dh);
-        let shm_state = ShmState::new::<Self>(dh, vec![]);
+        let shm_state =
+            ShmState::new::<Self>(dh, vec![wl_shm::Format::Abgr8888, wl_shm::Format::Xbgr8888]);
+        let output_manager_state = OutputManagerState::new_with_xdg_output::<Self>(dh);
+        let cursor_shape_manager_state = CursorShapeManagerState::new::<Self>(dh);
+        let xdg_activation_state = XdgActivationState::new::<Self>(dh);
         let xwayland_shell_state =
             smithay::wayland::xwayland_shell::XWaylandShellState::new::<Self>(dh);
         let fractional_scale_manager_state =
@@ -210,6 +220,9 @@ impl TermwayState {
             keyboard,
             pointer,
             output,
+            output_manager_state,
+            cursor_shape_manager_state,
+            xdg_activation_state,
             data_device_state,
             primary_selection_state,
             focused_surface: None,

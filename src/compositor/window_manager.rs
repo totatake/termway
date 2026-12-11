@@ -146,6 +146,7 @@ impl WindowManager {
     pub fn activate_top(&mut self) {
         if let Some(top) = self.windows.last_mut() {
             top.active = true;
+            top.urgent = false;
         }
     }
 
@@ -158,6 +159,7 @@ impl WindowManager {
         let mut win = self.windows.remove(pos);
         self.deactivate_all();
         win.active = true;
+        win.urgent = false;
         self.windows.push(win);
         crate::trace::instant(
             crate::trace::ThreadRole::Main,

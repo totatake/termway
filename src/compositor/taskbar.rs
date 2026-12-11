@@ -67,7 +67,12 @@ impl Taskbar {
             };
             // Limit title display width to 8 terminal columns (handles CJK wide characters accurately)
             let short_title = crate::terminal::truncate_to_column_width(raw_title, 8);
-            let state_suffix = if win.is_minimized { " _" } else { "" };
+            let state_suffix = match (win.is_minimized, win.urgent && !win.active) {
+                (true, true) => " _!",
+                (true, false) => " _",
+                (false, true) => " !",
+                (false, false) => "",
+            };
             let chip_label = format!("[{}: {}{}]", win.id, short_title, state_suffix);
             let chip_len = crate::terminal::str_column_width(&chip_label) as u16;
 
@@ -76,10 +81,13 @@ impl Taskbar {
             }
 
             // Colors:
+            // Urgent (inactive/minimized): yellow bg (\x1b[43;30;1m)
             // Minimized: cyan bg (\x1b[46;30m)
             // Active: blue bg (\x1b[44;37;1m)
             // Inactive: dark gray bg (\x1b[100;37m)
-            let color_code = if win.is_minimized {
+            let color_code = if win.urgent && !win.active {
+                "\x1b[43;30;1m"
+            } else if win.is_minimized {
                 "\x1b[46;30m"
             } else if win.active {
                 "\x1b[44;37;1m"

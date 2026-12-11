@@ -61,6 +61,8 @@ pub struct ManagedWindow {
     pub has_ssd: bool,
     pub is_maximized: bool,
     pub is_minimized: bool,
+    /// True when the client requested attention via `xdg_activation_v1` while inactive/minimized.
+    pub urgent: bool,
     pub pending_unmaximize: bool,
     pub unmaximize_in_flight_count: u8,
     /// Set once the maximized size was re-sent after the first mismatching commit: clients such
@@ -113,6 +115,7 @@ impl ManagedWindow {
             has_ssd,
             is_maximized: false,
             is_minimized: false,
+            urgent: false,
             pending_unmaximize: false,
             unmaximize_in_flight_count: 0,
             maximize_reconfigured: false,
@@ -146,6 +149,7 @@ impl ManagedWindow {
             has_ssd,
             is_maximized: false,
             is_minimized: false,
+            urgent: false,
             pending_unmaximize: false,
             unmaximize_in_flight_count: 0,
             maximize_reconfigured: false,
@@ -201,6 +205,7 @@ impl ManagedWindow {
             has_ssd: true,
             is_maximized: false,
             is_minimized: false,
+            urgent: false,
             pending_unmaximize: false,
             unmaximize_in_flight_count: 0,
             maximize_reconfigured: false,

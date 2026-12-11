@@ -2085,3 +2085,81 @@ fn test_find_xwayland_skips_nested_termway_wrapper() {
 
     let _ = fs::remove_dir_all(&base);
 }
+
+#[test]
+fn test_phase31_wayland_interop_and_urgent_taskbar() {
+    use smithay::input::pointer::{CursorIcon, CursorImageStatus};
+    use smithay::input::SeatHandler;
+    use smithay::utils::{Point, Size};
+    use termway::compositor::taskbar::Taskbar;
+    use termway::compositor::window::ManagedWindow;
+
+    let display = Display::<TermwayState>::new().expect("Failed to create Wayland Display");
+    let dh = display.handle();
+
+    let mut state = TermwayState::new(&dh, 800, 600, true);
+    state.enable_cursor_shape = true;
+
+    // 1. SHM advertises ABGR8888 / XBGR8888 alongside mandatory ARGB8888 / XRGB8888
+    let shm_debug = format!("{:?}", state.shm_state);
+    assert!(
+        shm_debug.contains("Abgr8888") && shm_debug.contains("Xbgr8888"),
+        "Expected ABGR8888/XBGR8888 in ShmState: {shm_debug}"
+    );
+    assert!(shm_debug.contains("Argb8888") && shm_debug.contains("Xrgb8888"));
+
+    // 2. XdgActivationState can issue and track tokens
+    let token = state
+        .xdg_activation_state
+        .create_external_token(None)
+        .0
+        .clone();
+    assert!(state.xdg_activation_state.data_for_token(&token).is_some());
+    assert!(state.xdg_activation_state.remove_token(&token));
+
+    // 3. SeatHandler::cursor_image forwards named cursor shape (backed by wp_cursor_shape_v1)
+    let seat = state.seat.clone();
+    state.cursor_image(&seat, CursorImageStatus::Named(CursorIcon::Text));
+    assert_eq!(state.current_cursor_shape, "text");
+
+    // 4. Taskbar renders urgent inactive chips in yellow and clears urgent on raise_window
+    let mut bg = ManagedWindow::new_dummy(
+        1,
+        "BgApp".into(),
+        Point::from((10, 10)),
+        Size::from((300, 200)),
+    );
+    bg.active = false;
+    bg.urgent = true;
+
+    let fg = ManagedWindow::new_dummy(
+        2,
+        "FgApp".into(),
+        Point::from((40, 40)),
+        Size::from((300, 200)),
+    );
+
+    state.wm.windows.push(bg);
+    state.wm.windows.push(fg);
+
+    let mut taskbar = Taskbar::new();
+    let rendered = taskbar
+        .build(&state.wm.windows, true, "kitty", 80)
+        .expect("taskbar should render chips");
+    assert!(
+        rendered.contains("\x1b[43;30;1m") && rendered.contains("[1: BgApp !]"),
+        "Expected urgent highlight in taskbar: {rendered:?}"
+    );
+
+    state.raise_window(1);
+    assert!(!state.wm.get(1).unwrap().urgent);
+    assert!(state.wm.get(1).unwrap().active);
+
+    let after_raise = taskbar
+        .build(&state.wm.windows, true, "kitty", 80)
+        .expect("taskbar should still render chips");
+    assert!(
+        !after_raise.contains("\x1b[43;30;1m") && !after_raise.contains(" !]"),
+        "Urgent highlight should clear after raise_window: {after_raise:?}"
+    );
+}

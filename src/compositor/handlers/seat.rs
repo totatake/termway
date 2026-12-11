@@ -27,11 +27,14 @@ use smithay::{
             Resource,
         },
     },
-    wayland::selection::{
-        data_device::{
-            ClientDndGrabHandler, DataDeviceHandler, DataDeviceState, ServerDndGrabHandler,
+    wayland::{
+        selection::{
+            data_device::{
+                ClientDndGrabHandler, DataDeviceHandler, DataDeviceState, ServerDndGrabHandler,
+            },
+            SelectionHandler, SelectionSource, SelectionTarget,
         },
-        SelectionHandler, SelectionSource, SelectionTarget,
+        tablet_manager::TabletSeatHandler,
     },
 };
 
@@ -109,6 +112,8 @@ impl SeatHandler for TermwayState {
         }
     }
 }
+
+impl TabletSeatHandler for TermwayState {}
 
 // 6. zwp_text_input_v3 (Wayland native IME / UTF-8 text input)
 impl GlobalDispatch<ZwpTextInputManagerV3, ()> for TermwayState {

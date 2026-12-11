@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Standalone `fuzz/` (`cargo-fuzz`) workspace with four parser fuzz targets (`sgr_mouse`, `keyboard_stdin`, `terminal_query`, `dbus_message`).
+- Supply-chain policy configuration (`deny.toml`) and CI lint/fmt/audit/fallback/expanded `aarch64` QEMU SIMD verification gates in `.github/workflows/ci.yml`.
+- Deterministic Kitty & 1080p JPEG encoded byte-budget assertions in `tests/perf_pipeline.rs`.
+- [ADR-0007](docs/adr/0007-trust-boundary-defaults.md) codifying default-enabled + opt-out trust boundaries (`OSC 52`, Secret Service bridge, Polkit).
+- Lightweight Wayland interop protocols in `TermwayState`: `wp_cursor_shape_v1` (`CursorShapeManagerState`), `xdg_output_v1` (`OutputManagerState::new_with_xdg_output`), `xdg_activation_v1` (`XdgActivationState` + urgent taskbar highlight cleared on raise/restore), and SHM `ABGR8888`/`XBGR8888` advertisement.
+
+### Changed
+- Cleaned up workspace-wide `clippy` warnings (`-D warnings`) and `rustfmt` formatting, and removed obsolete `xvfb`/`openbox` CI dependencies.
+- Migrated simple `libc` calls (`isatty`, `getuid`, `kill`, `access`) to `std::io::IsTerminal` and safe `nix` wrappers while preserving signal-safe `RawModeGuard` and zero-allocation `writev`/`ioctl` paths.
+
 ## [0.25.0] - 2026-12-11
 
 ### Added

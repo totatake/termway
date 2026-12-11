@@ -6,11 +6,19 @@ use smithay::{
     input::{pointer::Focus, Seat},
     reexports::wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode as DecorationMode,
     reexports::wayland_protocols::xdg::shell::server::xdg_toplevel,
-    reexports::wayland_server::{protocol::wl_seat, Resource},
+    reexports::wayland_server::{
+        protocol::{wl_seat, wl_surface::WlSurface},
+        Resource,
+    },
     utils::Serial,
-    wayland::shell::xdg::{
-        decoration::XdgDecorationHandler, PopupSurface, PositionerState, ToplevelSurface,
-        XdgShellHandler, XdgShellState,
+    wayland::{
+        shell::xdg::{
+            decoration::XdgDecorationHandler, PopupSurface, PositionerState, ToplevelSurface,
+            XdgShellHandler, XdgShellState,
+        },
+        xdg_activation::{
+            XdgActivationHandler, XdgActivationState, XdgActivationToken, XdgActivationTokenData,
+        },
     },
 };
 
@@ -356,5 +364,35 @@ impl XdgDecorationHandler for TermwayState {
         });
         self.update_toplevel_decoration_mode(&toplevel, mode);
         toplevel.send_configure();
+    }
+}
+
+// 5. XdgActivationHandler (attention/urgency requests on background or minimized windows)
+impl XdgActivationHandler for TermwayState {
+    fn activation_state(&mut self) -> &mut XdgActivationState {
+        &mut self.xdg_activation_state
+    }
+
+    fn request_activation(
+        &mut self,
+        token: XdgActivationToken,
+        _token_data: XdgActivationTokenData,
+        surface: WlSurface,
+    ) {
+        let target_id = self
+            .wm
+            .windows
+            .iter()
+            .find(|w| self.surface_for_managed_window(w).as_ref() == Some(&surface))
+            .map(|w| w.id);
+        if let Some(id) = target_id {
+            if let Some(win) = self.wm.get_mut(id) {
+                if !win.active || win.is_minimized {
+                    win.urgent = true;
+                    self.dirty = true;
+                }
+            }
+        }
+        self.xdg_activation_state.remove_token(&token);
     }
 }
