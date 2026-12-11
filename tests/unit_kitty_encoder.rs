@@ -963,7 +963,7 @@ fn test_quantization_compression_comparison() {
 
     // Masked RGB565: R & 0xF8, G & 0xFC, B & 0xF8, A & 0xFF
     let mut masked_565 = raw.clone();
-    for p in masked_565.chunks_exact_mut(4) {
+    for p in masked_565.as_chunks_mut::<4>().0 {
         p[0] &= 0xF8;
         p[1] &= 0xFC;
         p[2] &= 0xF8;
@@ -977,7 +977,7 @@ fn test_quantization_compression_comparison() {
 
     // Masked RGB555: R & 0xF8, G & 0xF8, B & 0xF8, A & 0xFF
     let mut masked_555 = raw.clone();
-    for p in masked_555.chunks_exact_mut(4) {
+    for p in masked_555.as_chunks_mut::<4>().0 {
         p[0] &= 0xF8;
         p[1] &= 0xF8;
         p[2] &= 0xF8;
@@ -1357,7 +1357,7 @@ fn test_kitty_pixel_level_zero_ghosting_simulation() {
 
     fn quantize_rgb565(raw: &[u8]) -> Vec<u8> {
         let mut out = raw.to_vec();
-        for p in out.chunks_exact_mut(4) {
+        for p in out.as_chunks_mut::<4>().0 {
             p[0] &= 0xF8;
             p[1] &= 0xFC;
             p[2] &= 0xF8;
@@ -1379,7 +1379,7 @@ fn test_kitty_pixel_level_zero_ghosting_simulation() {
 
     // Frame 0: Solid green background (0, 180, 0, 255)
     let mut frame = vec![0u8; (width * height * 4) as usize];
-    for p in frame.chunks_exact_mut(4) {
+    for p in frame.as_chunks_mut::<4>().0 {
         p[0] = 0;
         p[1] = 180;
         p[2] = 0;

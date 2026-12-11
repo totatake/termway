@@ -46,12 +46,12 @@ impl DamageTracker {
     fn hash_row_words(mut hash: u64, row: &[u8]) -> u64 {
         const PRIME: u64 = 0x100000001b3u64;
         const MASK64: u64 = 0xFFF8_FCF8_FFF8_FCF8u64;
-        let mut chunks = row.chunks_exact(8);
-        for chunk in &mut chunks {
-            let word = u64::from_le_bytes(chunk.try_into().unwrap()) & MASK64;
+        let (chunks, remainder) = row.as_chunks::<8>();
+        for &chunk in chunks {
+            let word = u64::from_le_bytes(chunk) & MASK64;
             hash = (hash ^ word).wrapping_mul(PRIME);
         }
-        for (i, &byte) in chunks.remainder().iter().enumerate() {
+        for (i, &byte) in remainder.iter().enumerate() {
             let m = match i % 4 {
                 0 => 0xF8,
                 1 => 0xFC,

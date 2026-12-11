@@ -256,7 +256,9 @@ impl KittyScreen {
         let rgba = match key_u32(&keys, "f").unwrap_or(32) {
             32 => raw,
             24 => raw
-                .chunks_exact(3)
+                .as_chunks::<3>()
+                .0
+                .iter()
                 .flat_map(|p| [p[0], p[1], p[2], 255])
                 .collect(),
             f => panic!("unsupported format f={f}"),
@@ -266,7 +268,7 @@ impl KittyScreen {
         if id == 1 {
             self.base_serial += 1;
         }
-        let visible = rgba.chunks_exact(4).any(|p| p[3] != 0);
+        let visible = rgba.as_chunks::<4>().0.iter().any(|p| p[3] != 0);
         self.images.insert(
             id,
             Image {
@@ -360,8 +362,10 @@ impl KittyScreen {
             let want = &expected[((y * width) * 4) as usize..(((y + 1) * width) * 4) as usize];
             if got != want {
                 let x = got
-                    .chunks_exact(4)
-                    .zip(want.chunks_exact(4))
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .zip(want.as_chunks::<4>().0.iter())
                     .position(|(a, b)| a != b)
                     .unwrap();
                 panic!(

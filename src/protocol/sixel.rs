@@ -45,7 +45,13 @@ impl SixelEncoder {
                     );
                 }
             } else {
-                for (i, pixel) in rgba.chunks_exact(4).take(total_pixels).enumerate() {
+                for (i, pixel) in rgba
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .take(total_pixels)
+                    .enumerate()
+                {
                     let idx = Self::quantize_pixel_rgb332(pixel[0], pixel[1], pixel[2]);
                     quantized[i] = idx;
                     used_colors[idx as usize] = true;
@@ -60,7 +66,13 @@ impl SixelEncoder {
         }
         #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
         {
-            for (i, pixel) in rgba.chunks_exact(4).take(total_pixels).enumerate() {
+            for (i, pixel) in rgba
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .take(total_pixels)
+                .enumerate()
+            {
                 let idx = Self::quantize_pixel_rgb332(pixel[0], pixel[1], pixel[2]);
                 quantized[i] = idx;
                 used_colors[idx as usize] = true;
@@ -1019,7 +1031,7 @@ impl SixelStreamEncoder {
                         SixelEncoder::quantize_rgb332_avx2_slice(rgba_slice, quant_slice);
                     }
                 } else {
-                    for (i, pixel) in rgba_slice.chunks_exact(4).enumerate() {
+                    for (i, pixel) in rgba_slice.as_chunks::<4>().0.iter().enumerate() {
                         quant_slice[i] =
                             SixelEncoder::quantize_pixel_rgb332(pixel[0], pixel[1], pixel[2]);
                     }
@@ -1029,7 +1041,7 @@ impl SixelStreamEncoder {
                     SixelEncoder::quantize_rgb332_neon_slice(rgba_slice, quant_slice);
                 }
                 #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
-                for (i, pixel) in rgba_slice.chunks_exact(4).enumerate() {
+                for (i, pixel) in rgba_slice.as_chunks::<4>().0.iter().enumerate() {
                     quant_slice[i] =
                         SixelEncoder::quantize_pixel_rgb332(pixel[0], pixel[1], pixel[2]);
                 }

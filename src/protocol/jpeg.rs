@@ -1046,7 +1046,7 @@ mod tests {
         let w = 64u32;
         let h = 48u32;
         let mut rgba = vec![128u8; (w * h * 4) as usize];
-        for (i, p) in rgba.chunks_exact_mut(4).enumerate() {
+        for (i, p) in rgba.as_chunks_mut::<4>().0.iter_mut().enumerate() {
             p[0] = (i % 256) as u8;
             p[1] = ((i * 3) % 256) as u8;
             p[2] = ((i * 7) % 256) as u8;
@@ -1112,7 +1112,7 @@ mod tests {
 
         // Red: RGBA (255, 0, 0, 255)
         let mut rgba_red = vec![0u8; (w * h * 4) as usize];
-        for p in rgba_red.chunks_exact_mut(4) {
+        for p in rgba_red.as_chunks_mut::<4>().0 {
             p[0] = 255;
             p[3] = 255;
         }
@@ -1122,7 +1122,7 @@ mod tests {
 
         // Green: RGBA (0, 255, 0, 255)
         let mut rgba_green = vec![0u8; (w * h * 4) as usize];
-        for p in rgba_green.chunks_exact_mut(4) {
+        for p in rgba_green.as_chunks_mut::<4>().0 {
             p[1] = 255;
             p[3] = 255;
         }
@@ -1132,7 +1132,7 @@ mod tests {
 
         // Blue: RGBA (0, 0, 255, 255)
         let mut rgba_blue = vec![0u8; (w * h * 4) as usize];
-        for p in rgba_blue.chunks_exact_mut(4) {
+        for p in rgba_blue.as_chunks_mut::<4>().0 {
             p[2] = 255;
             p[3] = 255;
         }
