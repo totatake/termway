@@ -48,6 +48,10 @@ termway --cell-size 10x22 -- gvim
 | `--kitty` / `--sixel` | `TERMWAY_FORCE_PROTOCOL` | 描画プロトコルを明示指定 | 自動検出 |
 | `--jpeg` / `--no-jpeg` | `TERMWAY_KITTY_JPEG` | Kitty `f=101` JPEG 拡張の有効/無効 | 自動プローブ |
 | `--jpeg-quality <1-100>` | `TERMWAY_JPEG_QUALITY` | JPEG 圧縮品質 | `75` |
+| `--jpeg-subsampling <MODE>` | `TERMWAY_JPEG_SUBSAMPLING` | JPEG サブサンプリング（`4:4:4`, `4:2:2`, `4:2:0`, `auto`） | `4:2:0` |
+| `--sixel-palette <MODE>` | `TERMWAY_SIXEL_PALETTE` | Sixel パレット方式（`rgb332` または `adaptive`） | `rgb332` |
+| `--shm` / `--no-shm` | `TERMWAY_KITTY_SHM` | ローカル Kitty POSIX 共有メモリ転送（`t=s`）制御 | ローカル自動検出 / SSH 時は無効 |
+| `--no-compress` | `TERMWAY_NO_COMPRESS=1` | Kitty PTY で無圧縮生 RGBA（`f=32`）転送 | 無効 |
 | `--pixel-mouse` / `--no-pixel-mouse` | — | SGR-Pixels (`1016h`) 1px マウス追従制御 | 自動検出 |
 | `--no-host-keyring` | `TERMWAY_NO_HOST_KEYRING=1` | ホスト Secret Service キーリング中継を無効化 | 有効 |
 | `--no-osc52` | `TERMWAY_NO_OSC52=1` | OSC 52 クリップボード同期を無効化 | 有効 |
@@ -58,6 +62,7 @@ termway --cell-size 10x22 -- gvim
 | `--fps <FPS>` | `TERMWAY_FPS` | フレームレート上限 | `30` |
 | `--scale <FACTOR>` | — | Wayland 出力スケール（`0.25`〜`4.0`） | `1.0` |
 | `--hud` | — | FPS・エンコード・帯域・`Ovf` オーバーレイ表示 | 無効 |
+| `--adaptive` | `TERMWAY_ADAPTIVE=1` | FPS・JPEG 品質・部分矩形閾値の適応制御ループを有効化 | 無効 |
 | `--profile` | `TERMWAY_PROFILE=1`, `TERMWAY_PROFILE_FILE` | パイプライン統計サマリー / JSON 出力 | 無効 |
 | `--trace` | `TERMWAY_TRACE=1` | Perfetto 互換タイムライントレース有効化 | 無効 |
 | `--trace-file <PATH>` | `TERMWAY_TRACE_FILE` | 出力先（`.gz` 対応） | `/tmp/termway_trace.json` |

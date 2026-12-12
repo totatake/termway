@@ -383,6 +383,10 @@ TERMWAY_TRACE_FILE=/tmp/termway_trace.json.gz \
 | `--jpeg` | - | Force-enable Kitty Graphics Protocol JPEG extension (`f=101`) | Auto-probed |
 | `--no-jpeg` | - | Force-disable JPEG extension (use standard zlib `f=32,o=z`) | Auto-probed |
 | `--jpeg-quality` | `<1-100>` | Set JPEG compression quality (1..=100) | `75` |
+| `--jpeg-subsampling` | `<MODE>` | Set JPEG subsampling (`4:4:4`, `4:2:2`, `4:2:0`, or `auto`; also `TERMWAY_JPEG_SUBSAMPLING`) | `4:2:0` |
+| `--sixel-palette` | `<MODE>` | Set Sixel palette mode (`rgb332` or `adaptive`; also `TERMWAY_SIXEL_PALETTE`) | `rgb332` |
+| `--shm` / `--no-shm` | - | Force-enable or disable Kitty local POSIX shared memory transfer (`t=s`; also `TERMWAY_KITTY_SHM`) | Auto-probed local / disabled over SSH |
+| `--no-compress` | - | Transmit uncompressed raw RGBA (`f=32`) over Kitty PTY (also `TERMWAY_NO_COMPRESS=1`) | Disabled |
 | `--pixel-mouse` | - | Force-enable SGR-Pixels (DEC 1016h) 1px precision mouse tracking | Auto-detected |
 | `--no-pixel-mouse` | - | Force-disable SGR-Pixels (use standard cell mode) | Auto-detected |
 | `--no-host-keyring` | - | Disable forwarding of host `org.freedesktop.secrets` keyring into the isolated D-Bus session (also `TERMWAY_NO_HOST_KEYRING=1`) | Enabled (allow-listed) |
@@ -395,6 +399,7 @@ TERMWAY_TRACE_FILE=/tmp/termway_trace.json.gz \
 | `--fps` | `<FPS>` | Target frame rate limit | `30` |
 | `--scale` | `<FACTOR>` | Wayland output scale factor for HiDPI / fractional scaling (e.g. `1.25`, `1.5`, `2.0`) | `1.0` |
 | `--hud` | - | Show real-time performance HUD overlay (FPS, encode time, bandwidth, damage tiles, and trace buffer overflow `Ovf`) | Disabled |
+| `--adaptive` | - | Enable adaptive FPS, JPEG quality, and partial-overlay control loop (also `TERMWAY_ADAPTIVE=1`) | Disabled |
 | `--profile` | - | Print stage-by-stage performance profiling report to stderr on exit (also enabled via `TERMWAY_PROFILE=1`; set `TERMWAY_PROFILE_FILE=<PATH>` for JSON output) | Disabled |
 | `--trace` | - | Enable zero-allocation timeline tracing (Chrome Trace Event JSON compatible with Perfetto) | Disabled |
 | `--trace-file` | `<PATH>` | Trace output file destination (supports `.gz`; defaults to `/tmp/termway_trace.json`) | `/tmp/termway_trace.json` |
@@ -430,7 +435,7 @@ command = "mount -o remount,rw /tmp/.X11-unix"
 
 ## Running Tests
 
-`termway` comes with a comprehensive test suite (unit, integration, benchmark, and end-to-end tests: 166 tests total, plus 1 ignored encoder benchmark):
+`termway` comes with a comprehensive test suite (unit, integration, benchmark, and end-to-end tests: 178 tests total, plus 1 ignored encoder benchmark):
 
 ```bash
 cargo test --release

@@ -389,6 +389,10 @@ TERMWAY_TRACE_FILE=/tmp/termway_trace.json.gz \
 | `--jpeg` | - | Kitty Graphics Protocol JPEG 拡張 (`f=101`) を明示的に有効化 | 自動プローブ判定 |
 | `--no-jpeg` | - | Kitty Graphics Protocol JPEG 拡張を無効化（標準 zlib `f=32,o=z` を強制） | 自動プローブ判定 |
 | `--jpeg-quality` | `<1-100>` | JPEG 圧縮品質 (1〜100) を設定 | `75` |
+| `--jpeg-subsampling` | `<MODE>` | JPEG サブサンプリング（`4:4:4`, `4:2:2`, `4:2:0`, `auto`。`TERMWAY_JPEG_SUBSAMPLING` でも可） | `4:2:0` |
+| `--sixel-palette` | `<MODE>` | Sixel パレット方式（`rgb332` または `adaptive`。`TERMWAY_SIXEL_PALETTE` でも可） | `rgb332` |
+| `--shm` / `--no-shm` | - | ローカル Kitty POSIX 共有メモリ転送（`t=s`）の強制有効化 / 無効化（`TERMWAY_KITTY_SHM` でも可） | ローカル自動検出 / SSH 時は無効 |
+| `--no-compress` | - | Kitty PTY で無圧縮生 RGBA（`f=32`）を転送（`TERMWAY_NO_COMPRESS=1` でも可） | 無効 |
 | `--pixel-mouse` | - | SGR-Pixels (DEC 1016h) 1px 精度マウストラッキングを明示的に有効化 | 自動検出 |
 | `--no-pixel-mouse` | - | SGR-Pixels を無効化（標準セル単位モードを強制） | 自動検出 |
 | `--no-host-keyring` | - | ホストの `org.freedesktop.secrets` キーリング中継を無効化（`TERMWAY_NO_HOST_KEYRING=1` でも可） | 有効（Allow-list制限あり） |
@@ -401,6 +405,7 @@ TERMWAY_TRACE_FILE=/tmp/termway_trace.json.gz \
 | `--fps` | `<FPS>` | 目標フレームレート | `30` |
 | `--scale` | `<FACTOR>` | Wayland 出力スケール係数 (HiDPI / Fractional Scale 制御, 例: `1.25`, `1.5`, `2.0`) | `1.0` |
 | `--hud` | - | 画面上部にリアルタイムパフォーマンスインジケータ（FPS・エンコード時間・帯域・Damageタイル数・トレースリング溢れ `Ovf`）を表示 | 無効 |
+| `--adaptive` | - | 適応制御ループ（FPS・JPEG 品質・部分矩形閾値の動的調整）を有効化（`TERMWAY_ADAPTIVE=1` でも可） | 無効 |
 | `--profile` | - | 終了時にパイプライン各段（描画・差分検出・エンコード・端末書込）のレイテンシと帯域統計を stderr に表示（`TERMWAY_PROFILE=1` でも有効化可。`TERMWAY_PROFILE_FILE=<PATH>` で JSON 出力可） | 無効 |
 | `--trace` | - | ゼロアロケーション・タイムライントレースを有効化（Perfetto 互換 Chrome Trace Event JSON） | 無効 |
 | `--trace-file` | `<PATH>` | トレース出力先パス（`.gz` 指定時は自動圧縮。未指定時は `/tmp/termway_trace.json`） | `/tmp/termway_trace.json` |
@@ -439,7 +444,7 @@ command = "mount -o remount,rw /tmp/.X11-unix"
 本プロジェクトは要求仕様からシステム受入テストまでの厳密なトレーサビリティを確保して開発されており、単体テスト・結合テスト・ベンチマークテスト・E2Eシステムテストが整備されています。
 
 ```bash
-# 全テスト (単体・結合・ベンチマーク・E2E: 計166テスト + 無視指定のエンコーダベンチマーク 1 件) の実行
+# 全テスト (単体・結合・ベンチマーク・E2E: 計178テスト + 無視指定のエンコーダベンチマーク 1 件) の実行
 cargo test --release
 ```
 
