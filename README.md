@@ -131,6 +131,8 @@ termway supports both high-speed inline graphics protocols (**Kitty** & **Sixel*
 | | **RLogin** | Windows | Popular Windows SSH client with Sixel support |
 | | **Alacritty** (with sixel patch) / **xterm** | Linux, macOS | `xterm -ti vt340` |
 
+> See **[Terminal Compatibility Matrix (`docs/guides/terminal-matrix.md`)](docs/guides/terminal-matrix.md)** for full details on Kitty `t=s` SHM, `f=101` JPEG, SGR-Pixels `1016h`, OSC 22/52/2, CSI u, and recommended `config.toml` presets per terminal.
+
 ### Host / Server Environment
 - Linux (x86_64, aarch64 / ARM64)
 - Rust toolchain (1.70 or later)
@@ -187,6 +189,12 @@ PKG_CONFIG_ALLOW_CROSS=1 PKG_CONFIG_PATH=/usr/lib/aarch64-linux-gnu/pkgconfig \
 ```
 
 The compiled binary will be placed at `target/aarch64-unknown-linux-gnu/release/termway`.
+
+### Distribution Packages & musl Static Build
+
+- **Static `x86_64-unknown-linux-musl` Binary**: Build a self-contained musl binary with Alpine `pixman-static` + `libxkbcommon-static` via `./scripts/build_musl_static.sh` (see [`packaging/musl/Dockerfile`](packaging/musl/Dockerfile)).
+- **Debian / Ubuntu (`.deb`)**: Generate `.deb` packages via `./scripts/package_deb.sh target/release/termway v0.28.0 amd64 dist/` (also published in GitHub Releases).
+- **Fedora / RHEL (`.rpm`) & Arch Linux (AUR)**: RPM spec and Arch `PKGBUILD` live in [`packaging/rpm/termway.spec`](packaging/rpm/termway.spec) and [`packaging/aur/PKGBUILD`](packaging/aur/PKGBUILD) (see [`packaging/README.md`](packaging/README.md)).
 
 ---
 
@@ -478,6 +486,7 @@ Full technical documentation lives under [`docs/`](docs/README.md):
 - **[System Architecture & Design (`docs/architecture.md`)](docs/architecture.md)**: Static structure (module layering, class/ownership diagrams) and dynamic structure (startup sequence, async render pipeline, window state machine, hit-test routing).
 - **[Requirements (`docs/requirements.md`)](docs/requirements.md) & [Testing (`docs/testing.md`)](docs/testing.md)**: Functional/non-functional requirements, traceability matrix, and suite specs (latest snapshot in [test-results.md](docs/reports/test-results.md)).
 - **[User Guide (`docs/guides/usage.md`)](docs/guides/usage.md)**: Terminal compatibility, CLI flags, `TERMWAY_*` environment variables, shortcuts, and troubleshooting.
+- **[Terminal Compatibility Matrix (`docs/guides/terminal-matrix.md`)](docs/guides/terminal-matrix.md)**: Primary-source protocol, mouse precision, OSC, and preset matrix across terminals.
 - **[Architecture Decision Records (`docs/adr/`)](docs/adr/README.md)**: Key architectural decisions and trade-offs (e.g. [ADR-0001: Hybrid D-Bus Session Routing](docs/adr/0001-hybrid-dbus-session-routing.md), [ADR-0003: Zero-Allocation Timeline Tracer](docs/adr/0003-zero-allocation-time-line-tracer.md)).
 - **[Subsystem Design Packs (`docs/design/`)](docs/design/README.md)**: Deep design packs for the [Async Pipeline & SIMD JPEG (`docs/design/pipeline/`)](docs/design/pipeline/README.md) and [Timeline Tracing (`docs/design/trace/`)](docs/design/trace/README.md).
 - **[Reports (`docs/reports/`)](docs/reports/README.md)**: Quantitative pipeline benchmarks and test execution snapshots.

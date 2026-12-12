@@ -131,6 +131,8 @@ termway は高速グラフィックスプロトコル（**Kitty** および **Si
 | | **RLogin** | Windows | 日本で広く使われている Sixel 対応 SSH クライアント |
 | | **Alacritty** (Sixelパッチ版) / **xterm** | Linux, macOS | `xterm -ti vt340` モード |
 
+> 各端末における Kitty `t=s` SHM・`f=101` JPEG・SGR-Pixels `1016h`・OSC 22/52/2・CSI u の対応状況と推奨 `config.toml` プリセットは **[端末互換性マトリクス (`docs/guides/terminal-matrix.md`)](docs/guides/terminal-matrix.md)** を参照してください。
+
 ### サーバー / 実行環境
 - Linux (x86_64, aarch64 / ARM64)
 - Rust ツールチェーン (1.70 以上)
@@ -187,6 +189,12 @@ PKG_CONFIG_ALLOW_CROSS=1 PKG_CONFIG_PATH=/usr/lib/aarch64-linux-gnu/pkgconfig \
 ```
 
 バイナリは `target/aarch64-unknown-linux-gnu/release/termway` に生成されます。
+
+### ディストロ配布パッケージ ＆ musl スタティックビルド
+
+- **自己完結 `x86_64-unknown-linux-musl` バイナリ**: Alpine の `pixman-static` + `libxkbcommon-static` を静的リンクした musl バイナリを `./scripts/build_musl_static.sh`（[`packaging/musl/Dockerfile`](packaging/musl/Dockerfile)）で生成できます。
+- **Debian / Ubuntu (`.deb`)**: `./scripts/package_deb.sh target/release/termway v0.28.0 amd64 dist/` で `.deb` パッケージを生成できます（GitHub Releases でも配布）。
+- **Fedora / RHEL (`.rpm`) ・ Arch Linux (AUR)**: [`packaging/rpm/termway.spec`](packaging/rpm/termway.spec) および [`packaging/aur/PKGBUILD`](packaging/aur/PKGBUILD) を収録しています（詳細は [`packaging/README.md`](packaging/README.md)）。
 
 ---
 
@@ -485,6 +493,7 @@ cargo test --release
 - **[システムアーキテクチャ詳細設計書 (`docs/architecture.md`)](docs/architecture.md)**: 静的構造（レイヤー構成・クラス図・責務分割）および動的構造（起動シーケンス・非同期レンダリングパイプライン・ウィンドウ状態遷移・ヒットテスト優先順位）。
 - **[要求仕様書 (`docs/requirements.md`)](docs/requirements.md) ・ [テスト仕様 (`docs/testing.md`)](docs/testing.md)**: 機能・非機能要件、トレーサビリティマトリクス、テストスイート一覧（最新実行ログは [test-results.md](docs/reports/test-results.md)）。
 - **[利用ガイド (`docs/guides/usage.md`)](docs/guides/usage.md)**: 対応端末、CLI オプション、`TERMWAY_*` 環境変数、ショートカット、トラブルシューティング。
+- **[端末互換性マトリクス (`docs/guides/terminal-matrix.md`)](docs/guides/terminal-matrix.md)**: 主要端末別のプロトコル・マウス精度・OSC 対応一覧と推奨設定。
 - **[Architecture Decision Records (`docs/adr/`)](docs/adr/README.md)**: 設計上の意思決定とトレードオフの記録（[ADR-0001: ハイブリッド D-Bus セッションルーティング](docs/adr/0001-hybrid-dbus-session-routing.md), [ADR-0003: ゼロアロケーション・タイムライントレーサー](docs/adr/0003-zero-allocation-time-line-tracer.md) 等）。
 - **[サブシステム設計パック (`docs/design/`)](docs/design/README.md)**: [非同期パイプライン＆SIMD JPEG (`docs/design/pipeline/`)](docs/design/pipeline/README.md) と [タイムライン・トレーシング (`docs/design/trace/`)](docs/design/trace/README.md) の詳細設計。
 - **[計測・検証レポート (`docs/reports/`)](docs/reports/README.md)**: パイプライン最適化ベンチマークおよびテスト実行結果スナップショット。

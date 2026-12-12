@@ -1,0 +1,51 @@
+Name:           termway
+Version:        0.28.0
+Release:        1%{?dist}
+Summary:        In-terminal Wayland and X11 GUI bridge powered by Smithay
+
+License:        MIT
+URL:            https://github.com/totatake/termway
+Source0:        %{url}/archive/refs/tags/v%{version}.tar.gz
+
+ExclusiveArch:  x86_64 aarch64
+
+BuildRequires:  cargo
+BuildRequires:  rust >= 1.70
+BuildRequires:  gcc
+BuildRequires:  pkgconfig
+BuildRequires:  pkgconfig(pixman-1)
+BuildRequires:  pkgconfig(xkbcommon)
+
+Requires:       pixman
+Requires:       libxkbcommon
+Recommends:     xorg-x11-server-Xwayland
+Recommends:     dbus-daemon
+Recommends:     polkit-gnome
+
+%description
+termway is a high-performance terminal GUI bridge that embeds and renders
+Wayland and X11 GUI applications directly inside modern terminal emulators
+using the Kitty Graphics Protocol or Sixel. It integrates a headless Smithay
+Wayland compositor, XWayland support, hybrid D-Bus session routing,
+SGR-Pixels 1px mouse tracking, and OSC 52 clipboard synchronization.
+
+%prep
+%autosetup -n termway-%{version}
+
+%build
+cargo build --release --locked
+
+%install
+install -Dm0755 target/release/termway %{buildroot}%{_bindir}/termway
+install -Dm0644 README.md %{buildroot}%{_docdir}/%{name}/README.md
+install -Dm0644 README.ja.md %{buildroot}%{_docdir}/%{name}/README.ja.md
+
+%files
+%license LICENSE
+%doc %{_docdir}/%{name}/README.md
+%doc %{_docdir}/%{name}/README.ja.md
+%{_bindir}/termway
+
+%changelog
+* Sat Dec 12 2026 termway developers <noreply@github.com> - 0.28.0-1
+- Initial RPM spec with minimal runtime dependencies (pixman, libxkbcommon)

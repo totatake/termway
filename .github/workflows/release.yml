@@ -17,10 +17,12 @@ jobs:
         include:
           - target: x86_64-unknown-linux-gnu
             arch: x86_64
+            deb_arch: amd64
             strip_cmd: strip
             is_cross: false
           - target: aarch64-unknown-linux-gnu
             arch: aarch64
+            deb_arch: arm64
             strip_cmd: aarch64-linux-gnu-strip
             is_cross: true
 
@@ -87,6 +89,9 @@ jobs:
           # Generate SHA256 checksum
           sha256sum "${ARCHIVE_DIR}.tar.gz" > "${ARCHIVE_DIR}.tar.gz.sha256"
 
+          # Package .deb archive
+          ./scripts/package_deb.sh "${ARCHIVE_DIR}/termway" "${TAG_NAME}" "${{ matrix.deb_arch }}" .
+
       - name: Upload release artifact
         uses: actions/upload-artifact@v4
         with:
@@ -94,11 +99,67 @@ jobs:
           path: |
             termway-*-${{ matrix.target }}.tar.gz
             termway-*-${{ matrix.target }}.tar.gz.sha256
+            termway_*_${{ matrix.deb_arch }}.deb
+            termway_*_${{ matrix.deb_arch }}.deb.sha256
+          retention-days: 1
+
+  build-musl:
+    name: Build (x86_64-unknown-linux-musl)
+    runs-on: ubuntu-22.04
+    container:
+      image: rust:1-alpine3.20
+    steps:
+      - name: Install Alpine static build dependencies
+        run: |
+          apk add --no-cache \
+            build-base \
+            musl-dev \
+            pkgconf \
+            pixman-dev \
+            pixman-static \
+            libxkbcommon-dev \
+            libxkbcommon-static \
+            binutils \
+            git
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Add musl target
+        run: rustup target add x86_64-unknown-linux-musl
+
+      - name: Build static musl release binary
+        env:
+          PKG_CONFIG_ALL_STATIC: "1"
+          RUSTFLAGS: "-C target-feature=+crt-static"
+        run: cargo build --release --locked --target x86_64-unknown-linux-musl
+
+      - name: Package static musl artifact
+        run: |
+          TAG_NAME="${{ github.ref_name }}"
+          ARCH="x86_64-unknown-linux-musl"
+          ARCHIVE_DIR="termway-${TAG_NAME}-${ARCH}"
+          mkdir -p "${ARCHIVE_DIR}"
+
+          strip "target/${ARCH}/release/termway"
+          cp "target/${ARCH}/release/termway" "${ARCHIVE_DIR}/"
+          cp README.md README.ja.md LICENSE "${ARCHIVE_DIR}/"
+
+          tar -czf "${ARCHIVE_DIR}.tar.gz" "${ARCHIVE_DIR}"
+          sha256sum "${ARCHIVE_DIR}.tar.gz" > "${ARCHIVE_DIR}.tar.gz.sha256"
+
+      - name: Upload musl release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: termway-x86_64-unknown-linux-musl
+          path: |
+            termway-*-x86_64-unknown-linux-musl.tar.gz
+            termway-*-x86_64-unknown-linux-musl.tar.gz.sha256
           retention-days: 1
 
   publish-release:
     name: Publish GitHub Release
-    needs: build-release
+    needs: [build-release, build-musl]
     runs-on: ubuntu-22.04
     steps:
       - name: Download all built artifacts
@@ -113,6 +174,8 @@ jobs:
           files: |
             release-artifacts/termway-*.tar.gz
             release-artifacts/termway-*.tar.gz.sha256
+            release-artifacts/termway_*.deb
+            release-artifacts/termway_*.deb.sha256
           generate_release_notes: true
           draft: false
           prerelease: false

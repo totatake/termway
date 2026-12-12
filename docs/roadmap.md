@@ -398,7 +398,7 @@ CI の盲点（特に `aarch64` SIMD の INV-4 未検証）を塞ぎ、CPU 合�
 
 | フェーズ | 項目 | 優先度 | 期待効果 | ステータス |
 | :--- | :--- | :---: | :--- | :--- |
-| **フェーズ 38**（musl スタティック ＆ ディストロ配布 ＆ 端末互換マトリクス） | `x86_64-unknown-linux-musl` ビルド追加、deb / rpm / AUR パッケージ、`docs/guides/terminal-matrix.md`（Kitty / Ghostty / WezTerm / Foot / Windows Terminal / VS Code / iTerm2 × プロトコル機能対応表）の整備 | 中 | glibc 非互換環境での導入障壁除去、端末別機能差異の一次情報整備 | 計画済み |
+| **フェーズ 38**（musl スタティック ＆ ディストロ配布 ＆ 端末互換マトリクス） | `x86_64-unknown-linux-musl` ビルド追加、deb / rpm / AUR パッケージ、`docs/guides/terminal-matrix.md`（Kitty / Ghostty / WezTerm / Foot / Windows Terminal / VS Code / iTerm2 × プロトコル機能対応表）の整備 | 中 | glibc 非互換環境での導入障壁除去、端末別機能差異の一次情報整備 | **実装済み (v0.29.0 予定)** |
 | **フェーズ 39**（実験的 GPU/dmabuf レンダラ：`zwp_linux_dmabuf_v1` ＋ オプショナル EGL/GBM） | 既定の軽量ヘッドレス `PixmanRenderer`（GPU 不要の SSH 先サーバ互換）を維持した上で、オプトイン `--gpu` バックエンドとして EGL/GBM 初期化＋GPU-to-CPU リードバック付き `zwp_linux_dmabuf_v1` を実装（G-1） | 中 | GPU 搭載ローカル／仮想環境での Wayland GPU クライアント動作と 3D アクセラレーション対応 | 計画済み |
 
 ### 16.3 実施順序と依存関係

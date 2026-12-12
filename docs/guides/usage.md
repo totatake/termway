@@ -6,6 +6,7 @@
 
 - **Kitty Graphics Protocol 対応端末**: Kitty, Ghostty, WezTerm, Noctty など（`--kitty` で強制可）
 - **Sixel 対応端末**: Windows Terminal, iTerm2, Foot, mlterm, RLogin, VS Code 統合ターミナルなど（`--sixel` で強制可）
+- 端末別の詳細な機能対応一覧（SHM `t=s` / JPEG `f=101` / SGR-Pixels `1016h` / OSC 22 / OSC 52 / CSI u / 推奨 `config.toml` 例）は **[端末互換性マトリクス (`terminal-matrix.md`)](terminal-matrix.md)** を参照してください。
 - 端末の診断レポートを確認する場合:
   ```bash
   termway --query

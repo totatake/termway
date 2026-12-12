@@ -1,0 +1,45 @@
+# Maintainer: termway developers <noreply@github.com>
+pkgname=termway
+pkgver=0.28.0
+pkgrel=1
+pkgdesc='In-terminal Wayland and X11 GUI bridge powered by Smithay'
+arch=('x86_64' 'aarch64')
+url='https://github.com/totatake/termway'
+license=('MIT')
+depends=('pixman' 'libxkbcommon')
+makedepends=('cargo' 'pkgconf')
+optdepends=(
+  'xorg-xwayland: Run legacy X11 GUI applications'
+  'dbus: Hybrid session bus isolation and host keyring forwarding'
+  'polkit-gnome: Authentication agent for privileged GUI apps'
+)
+source=("${pkgname}-${pkgver}.tar.gz::${url}/archive/refs/tags/v${pkgver}.tar.gz")
+sha256sums=('SKIP')
+
+prepare() {
+  cd "${srcdir}/${pkgname}-${pkgver}"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd "${srcdir}/${pkgname}-${pkgver}"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  cargo build --frozen --release --all-features
+}
+
+check() {
+  cd "${srcdir}/${pkgname}-${pkgver}"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  cargo test --frozen --test unit_pipeline --test unit_config
+}
+
+package() {
+  cd "${srcdir}/${pkgname}-${pkgver}"
+  install -Dm0755 "target/release/${pkgname}" "${pkgdir}/usr/bin/${pkgname}"
+  install -Dm0644 LICENSE "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+  install -Dm0644 README.md "${pkgdir}/usr/share/doc/${pkgname}/README.md"
+  install -Dm0644 README.ja.md "${pkgdir}/usr/share/doc/${pkgname}/README.ja.md"
+}
