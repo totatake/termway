@@ -245,3 +245,10 @@ Ubuntu VM 上の Firefox で YouTube 720p 動画を再生し、SSH 経由の Noc
    * **xeyes / 動的 UI**: ダーティ矩形の移動を即座に検知して全画面キャンバス更新へフォールバックし、**残像・二重瞳を 100% 根絶**。
    * **端末安定性**: 全画面・差分ともに `p=1` によるインプレース置換が徹底され、**完全なクラッシュフリー動作**を達成。
 
+### 8.5 WezTerm における `p=1` 付き画像の倍増と配置 ID の省略
+* **現象**: WezTerm で部分オーバーレイ転送を有効にすると、約 1 分で GPU 頂点バッファの確保に失敗し panic する（`wezterm-gui/src/termwindow/render/draw.rs:258`）。ステータスバーのように同じセルへオーバーレイを再配置するたびに quad 数が 2 倍になる。
+* **原因**: WezTerm の `assign_image_to_cells`（`term/src/terminalstate/image.rs`）はセルを複製して新しい画像を付与し、`set_cell` で書き戻す。`VecStorage::set_cell`（`wezterm-surface/src/line/vecstorage.rs`、`clear_image_placement=false`）は旧セルの配置 ID 付き画像をすべて再付与するため、配置 ID 付き画像の上に別の画像を配置するたびに下の画像が複製される。キャンバス（`i=1, p=1`）の上でオーバーレイを再配置すると、キャンバスのコピーが毎回倍増する。
+* **改修**: WezTerm では全配置（キャンバス、オーバーレイ、1x1 透明ダミー）で `p=` を省略する。WezTerm は `p` なしの配置でも同一画像 ID の既存配置をすべて置換してから配置するため、8.3 の配置増殖は起きない。Noctty では 8.3 のとおり `p=1` が必須なので、他の端末の出力は変更しない。
+* **検出**: XTVERSION（`CSI > 0 q`、バリアは他のプローブと衝突しない Secondary DA）を優先する。SSH 越しでも描画中の端末を示し、WezTerm から起動した別端末に継承された環境変数にも左右されない。応答がない場合のみ `WEZTERM_PANE` / `TERM_PROGRAM` / `TERM` で判定し、`TERMWAY_KITTY_PLACEMENT_ID=0|1` で強制できる。
+* **検証**: `tests/unit_kitty_partial_overlays.rs` の WezTerm セルモデル（`p=1` で 2, 4, 8, 16 倍、`p` なしで常に 1 コピー）、および実機 WezTerm（ssh_domain、240x43 セル、120 秒、部分転送有効）で quad 数の倍増が消えたことを確認。
+

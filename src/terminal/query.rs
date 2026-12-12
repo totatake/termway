@@ -557,3 +557,146 @@ pub fn query_kitty_shm_support() -> bool {
     }
     supported
 }
+
+/// Decides whether Kitty placements carry an explicit placement id (`p=1`).
+///
+/// WezTerm duplicates every image with a placement id that sits under a new placement, so the
+/// placement id is omitted there (see `KittyStreamEncoder::set_placement_id`).
+///
+/// Priority:
+/// 1. `TERMWAY_KITTY_PLACEMENT_ID`: `"1"`/`"true"` -> true, `"0"`/`"false"` -> false.
+/// 2. XTVERSION (`CSI > 0 q`), when the terminal answers it: false only for WezTerm. It names
+///    the terminal actually drawing, also through SSH, where the client's environment variables
+///    do not reach the remote host, and unlike the environment it is not inherited by another
+///    terminal started from a WezTerm shell.
+/// 3. No XTVERSION answer: WezTerm environment (`WEZTERM_PANE`, `TERM_PROGRAM`, `TERM`) -> false.
+/// 4. Otherwise -> true.
+pub fn query_kitty_placement_id() -> bool {
+    if let Ok(v) = env::var("TERMWAY_KITTY_PLACEMENT_ID") {
+        let v = v.trim();
+        if v == "1" || v.eq_ignore_ascii_case("true") {
+            return true;
+        }
+        if v == "0" || v.eq_ignore_ascii_case("false") {
+            return false;
+        }
+    }
+    match query_xtversion() {
+        Some(reply) if reply.contains("\x1bP>|") => !xtversion_is_wezterm(&reply),
+        _ => {
+            let term_program = env::var("TERM_PROGRAM").unwrap_or_default().to_lowercase();
+            let term = env::var("TERM").unwrap_or_default().to_lowercase();
+            env::var_os("WEZTERM_PANE").is_none()
+                && !term_program.contains("wezterm")
+                && !term.contains("wezterm")
+        }
+    }
+}
+
+/// Returns `true` when an XTVERSION reply (`DCS > | name ST`) names WezTerm.
+pub fn xtversion_is_wezterm(reply: &str) -> bool {
+    reply
+        .find("\x1bP>|")
+        .map(|start| &reply[start + 4..])
+        .is_some_and(|name| name.to_ascii_lowercase().starts_with("wezterm"))
+}
+
+/// Returns `true` once `reply` holds a Secondary DA reply (`CSI > Pp ; Pv ; Pc c`).
+pub fn da2_reply_seen(reply: &str) -> bool {
+    reply.match_indices("\x1b[>").any(|(start, _)| {
+        let rest = &reply[start + 3..];
+        let params = rest.len()
+            - rest
+                .trim_start_matches(|c: char| c.is_ascii_digit() || c == ';')
+                .len();
+        rest[params..].starts_with('c')
+    })
+}
+
+/// Sends XTVERSION (`CSI > 0 q`) followed by Secondary DA as a barrier and returns the raw reply,
+/// or `None` when stdin is not a TTY.
+///
+/// The barrier is Secondary DA, not the Primary DA (`CSI c`) of the other probes: over a slow SSH
+/// link their Primary DA replies can still be in flight, and taking one of them as this probe's
+/// barrier would stop it before the XTVERSION reply arrives.
+fn query_xtversion() -> Option<String> {
+    let stdin_fd = io::stdin().as_raw_fd();
+    if !nix::unistd::isatty(stdin_fd).unwrap_or(false) {
+        return None;
+    }
+    let mut termios = std::mem::MaybeUninit::<libc::termios>::uninit();
+    if unsafe { libc::tcgetattr(stdin_fd, termios.as_mut_ptr()) } != 0 {
+        return None;
+    }
+    let orig_termios = unsafe { termios.assume_init() };
+    let mut raw = orig_termios;
+    unsafe { libc::cfmakeraw(&mut raw) };
+    unsafe { libc::tcsetattr(stdin_fd, libc::TCSANOW, &raw) };
+
+    let mut stdout = io::stdout();
+    let _ = write!(stdout, "\x1b[>0q\x1b[>c");
+    let _ = stdout.flush();
+
+    // Over SSH the reply takes a round trip: wait longer than the local-only probes.
+    let mut buffer = Vec::new();
+    let mut chunk = [0u8; 256];
+    let start_time = std::time::Instant::now();
+    while start_time.elapsed().as_millis() < 300 {
+        let mut poll_fds = [nix::poll::PollFd::new(
+            unsafe { std::os::fd::BorrowedFd::borrow_raw(stdin_fd) },
+            nix::poll::PollFlags::POLLIN,
+        )];
+        let ready = nix::poll::poll(
+            &mut poll_fds,
+            nix::poll::PollTimeout::try_from(30).unwrap_or(nix::poll::PollTimeout::NONE),
+        )
+        .is_ok_and(|n| n > 0);
+        if !ready {
+            continue;
+        }
+        let n = unsafe {
+            libc::read(
+                stdin_fd,
+                chunk.as_mut_ptr() as *mut libc::c_void,
+                chunk.len(),
+            )
+        };
+        if n <= 0 {
+            break;
+        }
+        buffer.extend_from_slice(&chunk[..n as usize]);
+        // The DA2 reply comes after the XTVERSION reply: once it is in, nothing else is pending.
+        if da2_reply_seen(&String::from_utf8_lossy(&buffer)) {
+            break;
+        }
+    }
+
+    // Drain any remaining bytes (late replies of earlier probes) so they do not reach the
+    // compositor's input as keystrokes.
+    loop {
+        let mut poll_drain = [nix::poll::PollFd::new(
+            unsafe { std::os::fd::BorrowedFd::borrow_raw(stdin_fd) },
+            nix::poll::PollFlags::POLLIN,
+        )];
+        if let Ok(1) = nix::poll::poll(
+            &mut poll_drain,
+            nix::poll::PollTimeout::try_from(0).unwrap_or(nix::poll::PollTimeout::NONE),
+        ) {
+            let n = unsafe {
+                libc::read(
+                    stdin_fd,
+                    chunk.as_mut_ptr() as *mut libc::c_void,
+                    chunk.len(),
+                )
+            };
+            if n <= 0 {
+                break;
+            }
+        } else {
+            break;
+        }
+    }
+
+    unsafe { libc::tcsetattr(stdin_fd, libc::TCSANOW, &orig_termios) };
+    Some(String::from_utf8_lossy(&buffer).into_owned())
+}

@@ -405,6 +405,13 @@ impl TermwayCompositor {
         let mut backend = TerminalBackend::new(term_size, config.use_sixel, use_jpeg, jpeg_quality);
         backend.set_kitty_shm(use_shm);
         backend.set_kitty_no_compress(no_compress);
+        if !config.use_sixel {
+            let placement_id = crate::terminal::query::query_kitty_placement_id();
+            backend.set_kitty_placement_id(placement_id);
+            if !placement_id {
+                log_line("[termway] Kitty placement id: omitted (WezTerm)");
+            }
+        }
         backend.set_jpeg_subsampling(config.jpeg_subsampling);
         backend.set_sixel_palette_mode(config.sixel_palette);
         backend.reserve_bottom_row =
