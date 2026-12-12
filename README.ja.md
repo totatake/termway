@@ -417,6 +417,8 @@ TERMWAY_TRACE_FILE=/tmp/termway_trace.json.gz \
 | `--hud` | - | 画面上部にリアルタイムパフォーマンスインジケータ（FPS・エンコード時間・帯域・Damageタイル数・トレースリング溢れ `Ovf`）を表示 | 無効 |
 | `--adaptive` | - | 適応制御ループ（FPS・JPEG 品質・部分矩形閾値の動的調整）を有効化（`TERMWAY_ADAPTIVE=1` でも可） | 無効 |
 | `--profile` | - | 終了時にパイプライン各段（描画・差分検出・エンコード・端末書込）のレイテンシと帯域統計を stderr に表示（`TERMWAY_PROFILE=1` でも有効化可。`TERMWAY_PROFILE_FILE=<PATH>` で JSON 出力可） | 無効 |
+| `--gpu` / `--no-gpu` | - | 実験的ランタイム EGL/GBM + `zwp_linux_dmabuf_v1` リードバックの有効/無効（`TERMWAY_GPU=1` でも可） | 無効（CPU Pixman） |
+| `--gpu-device` | `<PATH>` | `--gpu` 使用時の DRM レンダーノード指定（例: `/dev/dri/renderD128`、`TERMWAY_GPU_DEVICE` も可） | 自動検出 |
 | `--trace` | - | ゼロアロケーション・タイムライントレースを有効化（Perfetto 互換 Chrome Trace Event JSON） | 無効 |
 | `--trace-file` | `<PATH>` | トレース出力先パス（`.gz` 指定時は自動圧縮。未指定時は `/tmp/termway_trace.json`） | `/tmp/termway_trace.json` |
 | `--trace-buffer` | `<N>` | スレッド毎のトレースリング容量（例: `64k`, `256k`, `1m`） | `65536` |
@@ -454,7 +456,7 @@ command = "mount -o remount,rw /tmp/.X11-unix"
 本プロジェクトは要求仕様からシステム受入テストまでの厳密なトレーサビリティを確保して開発されており、単体テスト・結合テスト・ベンチマークテスト・E2Eシステムテストが整備されています。
 
 ```bash
-# 全テスト (単体・結合・ベンチマーク・E2E: 計186テスト + 無視指定のエンコーダベンチマーク 1 件) の実行
+# 全テスト (単体・結合・ベンチマーク・E2E: 計191テスト + 無視指定のエンコーダベンチマーク 1 件) の実行
 cargo test --release
 ```
 

@@ -399,7 +399,7 @@ CI の盲点（特に `aarch64` SIMD の INV-4 未検証）を塞ぎ、CPU 合�
 | フェーズ | 項目 | 優先度 | 期待効果 | ステータス |
 | :--- | :--- | :---: | :--- | :--- |
 | **フェーズ 38**（musl スタティック ＆ ディストロ配布 ＆ 端末互換マトリクス） | `x86_64-unknown-linux-musl` ビルド追加、deb / rpm / AUR パッケージ、`docs/guides/terminal-matrix.md`（Kitty / Ghostty / WezTerm / Foot / Windows Terminal / VS Code / iTerm2 × プロトコル機能対応表）の整備 | 中 | glibc 非互換環境での導入障壁除去、端末別機能差異の一次情報整備 | **実装済み (v0.29.0 予定)** |
-| **フェーズ 39**（実験的 GPU/dmabuf レンダラ：`zwp_linux_dmabuf_v1` ＋ オプショナル EGL/GBM） | 既定の軽量ヘッドレス `PixmanRenderer`（GPU 不要の SSH 先サーバ互換）を維持した上で、オプトイン `--gpu` バックエンドとして EGL/GBM 初期化＋GPU-to-CPU リードバック付き `zwp_linux_dmabuf_v1` を実装（G-1） | 中 | GPU 搭載ローカル／仮想環境での Wayland GPU クライアント動作と 3D アクセラレーション対応 | 計画済み |
+| **フェーズ 39**（実験的 GPU/dmabuf レンダラ：`zwp_linux_dmabuf_v1` ＋ オプショナル EGL/GBM） | 既定の軽量ヘッドレス `PixmanRenderer`（GPU 不要の SSH 先サーバ互換）を維持した上で、オプトイン `--gpu` バックエンドとして実行時 `dlopen` による EGL/GBM 初期化＋GPU-to-CPU リードバック（非対応時は線形 dmabuf CPU フォールバック）付き `zwp_linux_dmabuf_v1` を実装（G-1） | 中 | GPU 搭載ローカル／仮想環境での Wayland GPU クライアント動作とコンパイル時 GPU 依存・既定バイナリ軽量性への悪影響ゼロの両立 | **実装済み (v0.29.0 予定)** |
 
 ### 16.3 実施順序と依存関係
 
@@ -434,7 +434,7 @@ flowchart LR
 | テーマ | 判断 | 理由 |
 | :--- | :--- | :--- |
 | **ビルトイン WM キーボードショートカット**（`Alt+Tab` 等） | 非対応（意図的見送り） | ホスト OS / 端末側ショートカットと衝突して届かず、またネスト WM（`sway` 等）やアプリ側への `Alt`/`Super` 透過操作を奪うため。ウィンドウ切替はタスクバー UI、キーボード駆動は `--no-wm` + 外部 WM で対応する |
-| **DRM / KMS バックエンド**（§17） | P39 完了後に再評価 | `smithay` の renderer 抽象を越える大改造。`pixman` CPU 合成から GPU 合成への移行が前提となり、P39 の EGL/GBM ＋ dmabuf 知見に依存する |
+| **DRM / KMS バックエンド**（§17） | 引き続き将来検討（独立バックエンド） | P39 で `dlopen` ベースのオプトイン EGL/GBM＋dmabuf リードバックを確立し、`PixmanRenderer` との共存知見を獲得。一方 DRM/KMS 直接出力は DRM マスタ取得・VT 切替・GPU 合成全面移行を伴い「TTY/SSH 内の端末画像表示」とは別系統の起動パスとなるため、必要に応じて独立モードとして再検討する |
 | **Zstandard / LZ4 / QOI 圧縮**（§17） | 標準化観測のみ（`docs/adr/` に調査記録） | Kitty Graphics Protocol が RFC 1950 zlib 以外を定義しておらず、対応端末が独自拡張フォークに限定されるため、実装しても後方互換フォールバックが必須で効果が出ない |
 
 ---

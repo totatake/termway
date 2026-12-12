@@ -411,6 +411,8 @@ TERMWAY_TRACE_FILE=/tmp/termway_trace.json.gz \
 | `--hud` | - | Show real-time performance HUD overlay (FPS, encode time, bandwidth, damage tiles, and trace buffer overflow `Ovf`) | Disabled |
 | `--adaptive` | - | Enable adaptive FPS, JPEG quality, and partial-overlay control loop (also `TERMWAY_ADAPTIVE=1`) | Disabled |
 | `--profile` | - | Print stage-by-stage performance profiling report to stderr on exit (also enabled via `TERMWAY_PROFILE=1`; set `TERMWAY_PROFILE_FILE=<PATH>` for JSON output) | Disabled |
+| `--gpu` / `--no-gpu` | - | Opt in/out of experimental runtime EGL/GBM + `zwp_linux_dmabuf_v1` GPU readback (`TERMWAY_GPU=1`) | Disabled (CPU Pixman) |
+| `--gpu-device` | `<PATH>` | Override DRM render node path for `--gpu` (e.g. `/dev/dri/renderD128`; also `TERMWAY_GPU_DEVICE`) | Auto-detected |
 | `--trace` | - | Enable zero-allocation timeline tracing (Chrome Trace Event JSON compatible with Perfetto) | Disabled |
 | `--trace-file` | `<PATH>` | Trace output file destination (supports `.gz`; defaults to `/tmp/termway_trace.json`) | `/tmp/termway_trace.json` |
 | `--trace-buffer` | `<N>` | Per-thread trace ring capacity (e.g. `64k`, `256k`, `1m`) | `65536` |
@@ -445,7 +447,7 @@ command = "mount -o remount,rw /tmp/.X11-unix"
 
 ## Running Tests
 
-`termway` comes with a comprehensive test suite (unit, integration, benchmark, and end-to-end tests: 186 tests total, plus 1 ignored encoder benchmark):
+`termway` comes with a comprehensive test suite (unit, integration, benchmark, and end-to-end tests: 191 tests total, plus 1 ignored encoder benchmark):
 
 ```bash
 cargo test --release

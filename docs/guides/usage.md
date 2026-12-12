@@ -67,6 +67,8 @@ termway --cell-size 10x22 -- gvim
 | `--hud` | — | FPS・エンコード・帯域・`Ovf` オーバーレイ表示 | 無効 |
 | `--adaptive` | `TERMWAY_ADAPTIVE=1` | FPS・JPEG 品質・部分矩形閾値の適応制御ループを有効化 | 無効 |
 | `--profile` | `TERMWAY_PROFILE=1`, `TERMWAY_PROFILE_FILE` | パイプライン統計サマリー / JSON 出力 | 無効 |
+| `--gpu` / `--no-gpu` | `TERMWAY_GPU=1` | 実験的 EGL/GBM + `zwp_linux_dmabuf_v1` リードバック有効化（オプトイン） | 無効（CPU Pixman） |
+| `--gpu-device <PATH>` | `TERMWAY_GPU_DEVICE` | DRM レンダーノードの明示指定（例: `/dev/dri/renderD128`） | 自動検出 |
 | `--trace` | `TERMWAY_TRACE=1` | Perfetto 互換タイムライントレース有効化 | 無効 |
 | `--trace-file <PATH>` | `TERMWAY_TRACE_FILE` | 出力先（`.gz` 対応） | `/tmp/termway_trace.json` |
 | `--trace-buffer <N>` | `TERMWAY_TRACE_BUFFER` | スレッド毎リング容量（例: `64k`） | `65536` |
@@ -118,6 +120,8 @@ hud = false                   # --hud
 adaptive = false              # --adaptive
 profile = false               # --profile
 no_splash = false             # --no-splash
+gpu = false                   # true で --gpu（実験的 EGL/GBM + dmabuf リードバック）
+# gpu_device = "/dev/dri/renderD128"  # --gpu-device
 
 [security]
 no_host_keyring = false       # --no-host-keyring

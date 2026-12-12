@@ -2,6 +2,7 @@ pub mod adaptive;
 pub mod bitmap_font;
 pub mod decoration;
 pub mod env;
+pub mod gpu;
 mod handlers;
 pub mod input;
 pub mod profile;
@@ -71,6 +72,8 @@ pub struct EngineConfig {
     pub hud: bool,
     pub adaptive: bool,
     pub profile: bool,
+    pub gpu: bool,
+    pub gpu_device: Option<String>,
     pub no_splash: bool,
     pub no_host_keyring: bool,
     pub no_osc52: bool,
@@ -128,6 +131,16 @@ impl Default for EngineConfig {
         let virtual_size = std::env::var("TERMWAY_VIRTUAL_SIZE")
             .ok()
             .and_then(|v| crate::config::parse_virtual_size_str(&v));
+        let gpu = std::env::var("TERMWAY_GPU")
+            .map(|v| {
+                let v = v.trim();
+                v == "1" || v.eq_ignore_ascii_case("true") || v.eq_ignore_ascii_case("yes")
+            })
+            .unwrap_or(false);
+        let gpu_device = std::env::var("TERMWAY_GPU_DEVICE")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
 
         Self {
             width: None,
@@ -147,6 +160,8 @@ impl Default for EngineConfig {
             hud: false,
             adaptive,
             profile: false,
+            gpu,
+            gpu_device,
             no_splash: false,
             no_host_keyring,
             no_osc52,
@@ -332,6 +347,10 @@ impl TermwayCompositor {
             TermwayState::with_scale(&dh, width, height, config.enable_wm, config.scale);
         state.pixel_mouse = pixel_mouse;
         state.enable_osc52 = !config.no_osc52 && std::env::var("TERMWAY_NO_OSC52").is_err();
+        if config.gpu {
+            let gpu_msg = state.enable_gpu(config.gpu_device.as_deref());
+            log_line(format!("[termway] GPU/dmabuf: {}", gpu_msg));
+        }
         if pixel_mouse {
             log_line("[termway] Mouse tracking: SGR-Pixels (DECSET 1016h) enabled");
         } else {

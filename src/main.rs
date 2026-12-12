@@ -42,6 +42,9 @@ OPTIONS:
     --hud                     Enable real-time performance HUD indicator
     --adaptive                Enable adaptive fps / JPEG quality / partial-overlay control
     --profile                 Enable performance profiling and latency breakdown
+    --gpu                     Opt in to experimental EGL/GBM + zwp_linux_dmabuf_v1 support
+    --no-gpu                  Disable GPU/dmabuf mode (keep default CPU Pixman renderer)
+    --gpu-device <PATH>       Override DRM render node path (e.g. /dev/dri/renderD128)
     --trace                   Enable zero-allocation timeline tracing (Chrome Trace JSON)
     --trace-file <PATH>       Output path for trace JSON (supports .gz; default: /tmp/termway_trace.json)
     --trace-buffer <N>        Per-thread trace ring capacity (e.g. 64k, 256k, 1m; default: 65536)
@@ -129,6 +132,9 @@ fn print_capability_report(resolved: &ResolvedConfig) -> Result<()> {
             None => "Not found in standard paths".to_string(),
         };
 
+    let gpu_probe =
+        termway::compositor::gpu::probe_gpu_capability(resolved.config.gpu_device.as_deref());
+
     println!("termway diagnostic capability report:");
     println!(
         "  Terminal Size     : {}x{} cells, font cell {}x{} px, total {}x{} px",
@@ -146,6 +152,7 @@ fn print_capability_report(resolved: &ResolvedConfig) -> Result<()> {
     println!("  XWayland Server   : {}", xwayland_info);
     println!("  D-Bus Session     : {}", dbus_info);
     println!("  Polkit Agent      : {}", polkit_agent);
+    println!("  GPU / dmabuf      : {}", gpu_probe.summary);
     print!("{}", resolved.format_report());
 
     Ok(())
@@ -351,6 +358,17 @@ fn main() -> Result<()> {
             cli.adaptive = Some(true);
         } else if arg == "--profile" {
             cli.profile = Some(true);
+        } else if arg == "--gpu" {
+            cli.gpu = Some(true);
+        } else if arg == "--no-gpu" {
+            cli.gpu = Some(false);
+        } else if arg == "--gpu-device" {
+            i += 1;
+            if i >= args.len() || args[i].trim().is_empty() {
+                eprintln!("Error: --gpu-device requires a DRM render node path (e.g. /dev/dri/renderD128)");
+                std::process::exit(1);
+            }
+            cli.gpu_device = Some(args[i].clone());
         } else if arg == "--trace" {
             cli.trace = Some(true);
         } else if arg == "--trace-file" {

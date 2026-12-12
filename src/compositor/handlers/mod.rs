@@ -10,10 +10,11 @@ mod seat;
 mod xdg_shell;
 
 use smithay::{
-    delegate_compositor, delegate_cursor_shape, delegate_data_device, delegate_fractional_scale,
-    delegate_output, delegate_pointer_constraints, delegate_presentation,
-    delegate_primary_selection, delegate_relative_pointer, delegate_seat, delegate_shm,
-    delegate_viewporter, delegate_xdg_activation, delegate_xdg_decoration, delegate_xdg_shell,
+    delegate_compositor, delegate_cursor_shape, delegate_data_device, delegate_dmabuf,
+    delegate_fractional_scale, delegate_output, delegate_pointer_constraints,
+    delegate_presentation, delegate_primary_selection, delegate_relative_pointer, delegate_seat,
+    delegate_shm, delegate_viewporter, delegate_xdg_activation, delegate_xdg_decoration,
+    delegate_xdg_shell,
 };
 
 use super::state::TermwayState;
@@ -21,6 +22,7 @@ use super::state::TermwayState;
 delegate_compositor!(TermwayState);
 delegate_xdg_shell!(TermwayState);
 delegate_shm!(TermwayState);
+delegate_dmabuf!(TermwayState);
 delegate_seat!(TermwayState);
 delegate_output!(TermwayState);
 delegate_data_device!(TermwayState);

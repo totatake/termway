@@ -9,6 +9,7 @@
 //!
 //! Protocol handler trait implementations live in `compositor::handlers`.
 
+use std::collections::HashMap;
 use std::io::Write;
 
 use smithay::{
@@ -19,9 +20,9 @@ use smithay::{
         zwp_text_input_manager_v3::ZwpTextInputManagerV3, zwp_text_input_v3::ZwpTextInputV3,
     },
     reexports::wayland_server::{
-        backend::{ClientData, ClientId, DisconnectReason},
+        backend::{ClientData, ClientId, DisconnectReason, ObjectId},
         protocol::{wl_shm, wl_surface::WlSurface},
-        DisplayHandle,
+        DisplayHandle, Resource,
     },
     utils::{Logical, Point, Rectangle, Transform},
     wayland::{
@@ -30,6 +31,7 @@ use smithay::{
             TraversalAction,
         },
         cursor_shape::CursorShapeManagerState,
+        dmabuf::{DmabufFeedbackBuilder, DmabufGlobal, DmabufState},
         output::OutputManagerState,
         pointer_constraints::{with_pointer_constraint, PointerConstraintsState},
         presentation::PresentationState,
@@ -78,6 +80,7 @@ impl ClientData for ClientState {
     fn disconnected(&self, _client_id: ClientId, _reason: DisconnectReason) {}
 }
 
+use super::gpu::{linear_dmabuf_formats, readback_linear_dmabuf, DmabufReadbackFrame, GpuBackend};
 use super::window::{ManagedWindow, WindowSurface};
 use super::window_manager::WindowManager;
 
@@ -87,6 +90,13 @@ pub struct TermwayState {
     pub xdg_shell_state: XdgShellState,
     pub xdg_decoration_state: XdgDecorationState,
     pub shm_state: ShmState,
+    pub dmabuf_state: DmabufState,
+    pub dmabuf_global: Option<DmabufGlobal>,
+    pub gpu_enabled: bool,
+    pub gpu_backend: Option<GpuBackend>,
+    pub gpu_status: Option<String>,
+    /// Pre-allocated per-surface CPU RGBA8888 frames read back from committed dmabufs.
+    pub dmabuf_readbacks: HashMap<ObjectId, DmabufReadbackFrame>,
     pub popups: PopupManager,
     pub seat_state: SeatState<Self>,
     pub seat: Seat<Self>,
@@ -185,6 +195,7 @@ impl TermwayState {
         let xdg_decoration_state = XdgDecorationState::new::<Self>(dh);
         let shm_state =
             ShmState::new::<Self>(dh, vec![wl_shm::Format::Abgr8888, wl_shm::Format::Xbgr8888]);
+        let dmabuf_state = DmabufState::new();
         let output_manager_state = OutputManagerState::new_with_xdg_output::<Self>(dh);
         let cursor_shape_manager_state = CursorShapeManagerState::new::<Self>(dh);
         let xdg_activation_state = XdgActivationState::new::<Self>(dh);
@@ -248,6 +259,12 @@ impl TermwayState {
             xdg_shell_state,
             xdg_decoration_state,
             shm_state,
+            dmabuf_state,
+            dmabuf_global: None,
+            gpu_enabled: false,
+            gpu_backend: None,
+            gpu_status: None,
+            dmabuf_readbacks: HashMap::new(),
             popups: PopupManager::default(),
             fractional_scale_manager_state,
             viewporter_state,
@@ -318,6 +335,138 @@ impl TermwayState {
         };
         state.init_unicode_keymap_cache();
         state
+    }
+
+    /// Opts into `zwp_linux_dmabuf_v1` and runtime EGL/GBM dmabuf readback.
+    ///
+    /// Default CPU mode never calls this so GPU-less SSH hosts stay unaffected.
+    /// If EGL/GBM initialization fails when `--gpu` is requested, this falls back
+    /// cleanly to advertising linear dmabuf v3 backed by CPU mmap readback.
+    pub fn enable_gpu(&mut self, device_override: Option<&str>) -> String {
+        if let Some(ref existing) = self.gpu_status {
+            return existing.clone();
+        }
+
+        let status = match GpuBackend::open(device_override) {
+            Ok(backend) => {
+                let dev_node = backend.device_path().display().to_string();
+                let fmt_count = backend.supported_formats().len();
+                let feedback = DmabufFeedbackBuilder::new(
+                    backend.render_node_dev_t(),
+                    backend.supported_formats().iter().copied(),
+                )
+                .build();
+
+                let global = match feedback {
+                    Ok(fb) => self
+                        .dmabuf_state
+                        .create_global_with_default_feedback::<Self>(&self.dh, &fb),
+                    Err(_) => self
+                        .dmabuf_state
+                        .create_global::<Self>(&self.dh, backend.supported_formats().to_vec()),
+                };
+
+                self.gpu_backend = Some(backend);
+                self.dmabuf_global = Some(global);
+                self.gpu_enabled = true;
+                format!(
+                    "Enabled EGL/GBM on {} ({} dmabuf formats, GPU-to-CPU readback)",
+                    dev_node, fmt_count
+                )
+            }
+            Err(err) => {
+                let global = self
+                    .dmabuf_state
+                    .create_global::<Self>(&self.dh, linear_dmabuf_formats());
+                self.gpu_backend = None;
+                self.dmabuf_global = Some(global);
+                self.gpu_enabled = true;
+                format!(
+                    "EGL/GBM unavailable ({}); enabled linear-only zwp_linux_dmabuf_v1 v3 CPU fallback",
+                    err
+                )
+            }
+        };
+
+        self.gpu_status = Some(status.clone());
+        status
+    }
+
+    /// Registers linear-only `zwp_linux_dmabuf_v1` v3 without opening `/dev/dri` (for deterministic tests).
+    pub fn enable_dmabuf_linear_only(&mut self) {
+        if self.dmabuf_global.is_none() {
+            let global = self
+                .dmabuf_state
+                .create_global::<Self>(&self.dh, linear_dmabuf_formats());
+            self.dmabuf_global = Some(global);
+        }
+        self.gpu_backend = None;
+        self.gpu_enabled = true;
+        if self.gpu_status.is_none() {
+            self.gpu_status = Some("Linear-only zwp_linux_dmabuf_v1 v3 CPU fallback".into());
+        }
+    }
+
+    /// Reads back a committed dmabuf into `self.dmabuf_readbacks` (reusing buffer capacity),
+    /// or clears any cached entry if the surface switched back to SHM / unmapped.
+    pub fn refresh_dmabuf_readback(&mut self, surface: &WlSurface) {
+        let maybe_dmabuf =
+            smithay::backend::renderer::utils::with_renderer_surface_state(surface, |surf_state| {
+                surf_state
+                    .buffer()
+                    .and_then(|buf| smithay::wayland::dmabuf::get_dmabuf(buf).ok().cloned())
+            })
+            .flatten();
+
+        let sid = surface.id();
+        let Some(dmabuf) = maybe_dmabuf else {
+            self.dmabuf_readbacks.remove(&sid);
+            return;
+        };
+
+        // Only populate explicit readback cache when EGL backend is active or when
+        // Pixman cannot directly sample the dmabuf natively (modifier / multi-plane / y_inverted).
+        let needs_readback = self.gpu_backend.is_some()
+            || dmabuf.has_modifier()
+            || dmabuf.y_inverted()
+            || dmabuf.num_planes() > 1;
+        if !needs_readback {
+            self.dmabuf_readbacks.remove(&sid);
+            return;
+        }
+
+        let frame =
+            self.dmabuf_readbacks
+                .entry(sid.clone())
+                .or_insert_with(|| DmabufReadbackFrame {
+                    width: 0,
+                    height: 0,
+                    rgba: Vec::new(),
+                });
+
+        let res = if let Some(ref mut gpu) = self.gpu_backend {
+            gpu.readback_dmabuf(&dmabuf, &mut frame.rgba)
+                .or_else(|egl_err| {
+                    if !dmabuf.has_modifier() && dmabuf.num_planes() == 1 {
+                        readback_linear_dmabuf(&dmabuf, &mut frame.rgba)
+                    } else {
+                        Err(egl_err)
+                    }
+                })
+        } else {
+            readback_linear_dmabuf(&dmabuf, &mut frame.rgba)
+        };
+
+        match res {
+            Ok((w, h)) => {
+                frame.width = w;
+                frame.height = h;
+            }
+            Err(err) => {
+                self.dmabuf_readbacks.remove(&sid);
+                super::env::log_line(format!("[gpu] dmabuf readback failed: {}", err));
+            }
+        }
     }
 
     /// Dynamically synchronizes host terminal mouse cursor shape via OSC 22 (`\x1b]22;<name>\x07`).

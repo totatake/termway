@@ -2,19 +2,30 @@ use smithay::{
     backend::{
         allocator::Fourcc,
         renderer::{
-            element::surface::{render_elements_from_surface_tree, WaylandSurfaceRenderElement},
-            pixman::PixmanRenderer,
-            utils::draw_render_elements,
-            Bind, Color32F, Frame, Offscreen, Renderer,
+            element::{
+                surface::{render_elements_from_surface_tree, WaylandSurfaceRenderElement},
+                texture::{TextureBuffer, TextureRenderElement},
+                Kind,
+            },
+            pixman::{PixmanRenderer, PixmanTexture},
+            utils::{draw_render_elements, with_renderer_surface_state},
+            Bind, Color32F, Frame, ImportMem, Offscreen, Renderer,
         },
     },
-    utils::{Buffer, Physical, Point, Rectangle, Size, Transform},
+    reexports::wayland_server::{protocol::wl_surface::WlSurface, Resource},
+    utils::{Buffer, Logical, Physical, Point, Rectangle, Size, Transform},
 };
+
+smithay::render_elements! {
+    pub TermwayRenderElement<=PixmanRenderer>;
+    Surface=WaylandSurfaceRenderElement<PixmanRenderer>,
+    Texture=TextureRenderElement<PixmanTexture>,
+}
 
 use super::decoration::DecorationRenderer;
 use super::state::TermwayState;
 use super::window::WindowSurface;
-use crate::error::{Result, TermwayError};
+use crate::error::TermwayError;
 
 pub struct TermwayRenderer {
     renderer: PixmanRenderer,
@@ -25,7 +36,7 @@ pub struct TermwayRenderer {
 }
 
 impl TermwayRenderer {
-    pub fn new(width: u32, height: u32) -> Result<Self> {
+    pub fn new(width: u32, height: u32) -> crate::error::Result<Self> {
         let mut renderer = PixmanRenderer::new()?;
         let buffer_size: Size<i32, Buffer> = Size::from((width as i32, height as i32));
         // Use Abgr8888 so that in little-endian the bytes in memory are [R, G, B, A]
@@ -41,7 +52,7 @@ impl TermwayRenderer {
         })
     }
 
-    pub fn resize(&mut self, width: u32, height: u32) -> Result<()> {
+    pub fn resize(&mut self, width: u32, height: u32) -> crate::error::Result<()> {
         if self.width == width && self.height == height {
             return Ok(());
         }
@@ -52,13 +63,68 @@ impl TermwayRenderer {
         Ok(())
     }
 
-    pub fn render(&mut self, state: &TermwayState) -> Result<&[u8]> {
+    fn collect_surface_elements(
+        &mut self,
+        state: &TermwayState,
+        surface: &WlSurface,
+        phys_loc: Point<i32, Physical>,
+        scale: f64,
+    ) -> Vec<TermwayRenderElement> {
+        if !state.dmabuf_readbacks.is_empty() {
+            if let Some(frame) = state.dmabuf_readbacks.get(&surface.id()) {
+                let expected = (frame.width as usize).saturating_mul(frame.height as usize) * 4;
+                if frame.width > 0 && frame.height > 0 && frame.rgba.len() >= expected {
+                    if let Ok(tex) = self.renderer.import_memory(
+                        &frame.rgba,
+                        Fourcc::Abgr8888,
+                        Size::from((frame.width as i32, frame.height as i32)),
+                        false,
+                    ) {
+                        let tex_buf = TextureBuffer::from_texture(
+                            &self.renderer,
+                            tex,
+                            1,
+                            Transform::Normal,
+                            None,
+                        );
+                        let src_rect: Rectangle<f64, Logical> = Rectangle::from_size(Size::from((
+                            frame.width as f64,
+                            frame.height as f64,
+                        )));
+                        let logical_size =
+                            with_renderer_surface_state(surface, |s| s.surface_size())
+                                .flatten()
+                                .filter(|s| s.w > 0 && s.h > 0);
+                        let elem = TextureRenderElement::from_texture_buffer(
+                            phys_loc.to_f64(),
+                            &tex_buf,
+                            Some(1.0),
+                            Some(src_rect),
+                            logical_size,
+                            Kind::Unspecified,
+                        );
+                        return vec![TermwayRenderElement::Texture(elem)];
+                    }
+                }
+            }
+        }
+
+        render_elements_from_surface_tree(
+            &mut self.renderer,
+            surface,
+            phys_loc,
+            scale,
+            1.0,
+            Kind::Unspecified,
+        )
+    }
+
+    pub fn render(&mut self, state: &TermwayState) -> crate::error::Result<&[u8]> {
         let phys_size: Size<i32, Physical> = Size::from((self.width as i32, self.height as i32));
         let screen_damage: Rectangle<i32, Physical> = Rectangle::from_size(phys_size);
 
-        type PixmanSurfaceElement = WaylandSurfaceRenderElement<PixmanRenderer>;
-        type SurfaceLayer = (Vec<PixmanSurfaceElement>, Vec<Rectangle<i32, Physical>>);
-        type PopupLayer = (Vec<PixmanSurfaceElement>, Rectangle<i32, Physical>);
+        type SurfaceLayer = (Vec<TermwayRenderElement>, Vec<Rectangle<i32, Physical>>);
+        type PopupLayer = (Vec<TermwayRenderElement>, Rectangle<i32, Physical>);
 
         struct ManagedWindowRenderLayer {
             window_index: usize,
@@ -133,15 +199,8 @@ impl TermwayRenderer {
                     }
                 };
                 if !clips.is_empty() {
-                    let elems: Vec<WaylandSurfaceRenderElement<PixmanRenderer>> =
-                        render_elements_from_surface_tree(
-                            &mut self.renderer,
-                            &surface,
-                            to_phys(window.loc),
-                            scale,
-                            1.0,
-                            smithay::backend::renderer::element::Kind::Unspecified,
-                        );
+                    let elems =
+                        self.collect_surface_elements(state, &surface, to_phys(window.loc), scale);
                     if !elems.is_empty() {
                         any_surface_elems = true;
                         surface_layer = Some((elems, clips));
@@ -161,15 +220,12 @@ impl TermwayRenderer {
                     let popup_phys_loc = to_phys(Point::from((popup_x, popup_y)));
                     let popup_clip: Rectangle<i32, Physical> =
                         Rectangle::new(popup_phys_loc, to_phys_size(bbox.size));
-                    let elems: Vec<WaylandSurfaceRenderElement<PixmanRenderer>> =
-                        render_elements_from_surface_tree(
-                            &mut self.renderer,
-                            popup.wl_surface(),
-                            popup_phys_loc,
-                            scale,
-                            1.0,
-                            smithay::backend::renderer::element::Kind::Unspecified,
-                        );
+                    let elems = self.collect_surface_elements(
+                        state,
+                        popup.wl_surface(),
+                        popup_phys_loc,
+                        scale,
+                    );
                     if !elems.is_empty() {
                         popup_layers.push((elems, popup_clip));
                     }
@@ -208,15 +264,7 @@ impl TermwayRenderer {
                     let x11_clip: Rectangle<i32, Physical> =
                         Rectangle::new(phys_loc, to_phys_size(Size::from((w, h))));
 
-                    let elems: Vec<WaylandSurfaceRenderElement<PixmanRenderer>> =
-                        render_elements_from_surface_tree(
-                            &mut self.renderer,
-                            &surface,
-                            phys_loc,
-                            scale,
-                            1.0,
-                            smithay::backend::renderer::element::Kind::Unspecified,
-                        );
+                    let elems = self.collect_surface_elements(state, &surface, phys_loc, scale);
                     if !elems.is_empty() {
                         x11_layers.push((elems, x11_clip));
                     }
@@ -242,15 +290,12 @@ impl TermwayRenderer {
                 if managed_surfaces.contains(surface) {
                     continue;
                 }
-                let elems: Vec<WaylandSurfaceRenderElement<PixmanRenderer>> =
-                    render_elements_from_surface_tree(
-                        &mut self.renderer,
-                        surface,
-                        to_phys(Point::from((0, 0))),
-                        scale,
-                        1.0,
-                        smithay::backend::renderer::element::Kind::Unspecified,
-                    );
+                let elems = self.collect_surface_elements(
+                    state,
+                    surface,
+                    to_phys(Point::from((0, 0))),
+                    scale,
+                );
                 if !elems.is_empty() {
                     fallback_layers.push((elems, screen_damage));
                 }

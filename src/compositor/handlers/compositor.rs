@@ -2,6 +2,7 @@
 //! `wl_shm` and `wl_output`.
 
 use smithay::{
+    backend::allocator::{dmabuf::Dmabuf, Buffer as _},
     reexports::wayland_server::{
         protocol::{wl_buffer, wl_surface::WlSurface},
         Client,
@@ -9,12 +10,14 @@ use smithay::{
     wayland::{
         buffer::BufferHandler,
         compositor::{CompositorClientState, CompositorHandler, CompositorState},
+        dmabuf::{DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier},
         output::OutputHandler,
         shell::xdg::XDG_POPUP_ROLE,
         shm::{ShmHandler, ShmState},
     },
 };
 
+use crate::compositor::gpu::LINEAR_DMABUF_FOURCCS;
 use crate::compositor::state::{ClientState, TermwayState};
 use crate::compositor::window::{
     ManagedWindow, ResizeEdge, WindowDragState, WindowSurface, BORDER_WIDTH, TITLEBAR_HEIGHT,
@@ -35,8 +38,16 @@ impl CompositorHandler for TermwayState {
         &client.get_data::<ClientState>().unwrap().compositor_state
     }
 
+    fn destroyed(&mut self, surface: &WlSurface) {
+        use smithay::reexports::wayland_server::Resource;
+        self.dmabuf_readbacks.remove(&surface.id());
+    }
+
     fn commit(&mut self, surface: &WlSurface) {
         smithay::backend::renderer::utils::on_commit_buffer_handler::<Self>(surface);
+        if self.gpu_enabled {
+            self.refresh_dmabuf_readback(surface);
+        }
         self.popups.commit(surface);
         self.output.enter(surface);
         let scale = self.scale;
@@ -313,6 +324,29 @@ impl CompositorHandler for TermwayState {
 impl ShmHandler for TermwayState {
     fn shm_state(&self) -> &ShmState {
         &self.shm_state
+    }
+}
+
+// 5. DmabufHandler (opt-in via --gpu)
+impl DmabufHandler for TermwayState {
+    fn dmabuf_state(&mut self) -> &mut DmabufState {
+        &mut self.dmabuf_state
+    }
+
+    fn dmabuf_imported(
+        &mut self,
+        _global: &DmabufGlobal,
+        dmabuf: Dmabuf,
+        notifier: ImportNotifier,
+    ) {
+        let format_ok = LINEAR_DMABUF_FOURCCS.contains(&dmabuf.format().code);
+        let can_accept = format_ok
+            && (self.gpu_backend.is_some() || (!dmabuf.has_modifier() && dmabuf.num_planes() == 1));
+        if can_accept {
+            let _ = notifier.successful::<Self>();
+        } else {
+            notifier.failed();
+        }
     }
 }
 

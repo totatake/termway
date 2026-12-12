@@ -5,6 +5,18 @@ All notable changes to **termway** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **Phase 38 (musl Static Build, Distro Packaging & Terminal Matrix)**:
+  - Added primary-source terminal compatibility matrix ([`docs/guides/terminal-matrix.md`](docs/guides/terminal-matrix.md)) covering Kitty, Ghostty, WezTerm, Noctty, Foot, Windows Terminal, VS Code Integrated Terminal, iTerm2, mlterm, RLogin, xterm, and GNOME Terminal/VTE.
+  - Added Debian/Ubuntu packaging script ([`scripts/package_deb.sh`](scripts/package_deb.sh)), Fedora/RHEL RPM spec ([`packaging/rpm/termway.spec`](packaging/rpm/termway.spec)), Arch Linux AUR recipe ([`packaging/aur/PKGBUILD`](packaging/aur/PKGBUILD)), and Alpine-based `x86_64-unknown-linux-musl` static build Dockerfile & helper ([`packaging/musl/Dockerfile`](packaging/musl/Dockerfile), [`scripts/build_musl_static.sh`](scripts/build_musl_static.sh)).
+  - Updated [`.github/workflows/release.yml`](.github/workflows/release.yml) to emit `.deb` packages (`amd64` / `arm64`) and static `x86_64-unknown-linux-musl` release archives on `v*` tags.
+- **Phase 39 (Experimental Opt-In `--gpu` / `zwp_linux_dmabuf_v1` & Runtime EGL/GBM Readback)**:
+  - Added [`src/compositor/gpu.rs`](src/compositor/gpu.rs) with zero-new-crate runtime `dlopen`/`dlsym` loader for `libgbm.so.1`, `libEGL.so.1`, and `libGLESv2.so.2`, GPU-to-CPU dmabuf readback into pre-allocated RGBA8888 buffers, and pure-CPU linear dmabuf `mmap`/`sync` fallback (`readback_linear_dmabuf`).
+  - Wired opt-in `zwp_linux_dmabuf_v1` (`DmabufState` / `DmabufHandler` / Z-order `TermwayRenderElement` compositing) behind `--gpu` / `--no-gpu` / `--gpu-device <PATH>` (`TERMWAY_GPU`, `TERMWAY_GPU_DEVICE`, and `gpu` / `gpu_device` in `config.toml`), plus `GPU / dmabuf` capability probing in `termway --query`, preserving default GPU-less CPU `PixmanRenderer` behavior for headless SSH hosts.
+  - Added [`tests/unit_gpu_dmabuf.rs`](tests/unit_gpu_dmabuf.rs) covering GPU probing, linear `Argb8888`/`Xrgb8888`/`Abgr8888` + `Y_INVERT` dmabuf readback, opt-in dmabuf global gating, fallback behavior, and config precedence.
+
 ## [0.28.0] - 2026-12-12
 
 ### Added

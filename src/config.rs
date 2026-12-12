@@ -90,6 +90,8 @@ pub struct CliOverrides {
     pub hud: Option<bool>,
     pub adaptive: Option<bool>,
     pub profile: Option<bool>,
+    pub gpu: Option<bool>,
+    pub gpu_device: Option<String>,
     pub no_splash: Option<bool>,
     pub no_host_keyring: Option<bool>,
     pub no_osc52: Option<bool>,
@@ -126,6 +128,8 @@ pub struct FileConfig {
     pub hud: Option<bool>,
     pub adaptive: Option<bool>,
     pub profile: Option<bool>,
+    pub gpu: Option<bool>,
+    pub gpu_device: Option<String>,
     pub no_splash: Option<bool>,
     pub no_host_keyring: Option<bool>,
     pub no_osc52: Option<bool>,
@@ -484,6 +488,16 @@ pub fn parse_config_str(content: &str, path: &Path) -> Result<FileConfig> {
             "hud" => as_bool(&val, "hud").map(|b| cfg.hud = Some(b)),
             "adaptive" => as_bool(&val, "adaptive").map(|b| cfg.adaptive = Some(b)),
             "profile" => as_bool(&val, "profile").map(|b| cfg.profile = Some(b)),
+            "gpu" => as_bool(&val, "gpu").map(|b| cfg.gpu = Some(b)),
+            "gpu_device" => as_str(&val, "gpu_device").and_then(|s| {
+                let t = s.trim();
+                if t.is_empty() {
+                    Err("'gpu_device' must not be empty".into())
+                } else {
+                    cfg.gpu_device = Some(t.to_string());
+                    Ok(())
+                }
+            }),
             "no_splash" => as_bool(&val, "no_splash").map(|b| cfg.no_splash = Some(b)),
             "no_host_keyring" => {
                 as_bool(&val, "no_host_keyring").map(|b| cfg.no_host_keyring = Some(b))
@@ -1092,6 +1106,43 @@ where
         source: tni_src,
     });
 
+    // 27. gpu
+    let env_gpu = env_get("TERMWAY_GPU").map(|v| parse_env_bool_flag(&v));
+    let (gpu, gpu_src) = if let Some(g) = cli.gpu {
+        (g, ConfigSource::Cli(if g { "--gpu" } else { "--no-gpu" }))
+    } else if let Some(g) = env_gpu {
+        (g, ConfigSource::Env("TERMWAY_GPU"))
+    } else if let Some(g) = file_cfg.gpu {
+        (g, file_src(&loaded_path))
+    } else {
+        (false, ConfigSource::Default)
+    };
+    entries.push(ResolvedEntry {
+        key: "gpu",
+        value: gpu.to_string(),
+        source: gpu_src,
+    });
+
+    // 28. gpu_device
+    let env_gpu_dev = env_get("TERMWAY_GPU_DEVICE").and_then(|s| {
+        let t = s.trim();
+        (!t.is_empty()).then(|| t.to_string())
+    });
+    let (gpu_device, gpu_dev_src) = if let Some(ref d) = cli.gpu_device {
+        (Some(d.clone()), ConfigSource::Cli("--gpu-device"))
+    } else if let Some(d) = env_gpu_dev {
+        (Some(d), ConfigSource::Env("TERMWAY_GPU_DEVICE"))
+    } else if let Some(ref d) = file_cfg.gpu_device {
+        (Some(d.clone()), file_src(&loaded_path))
+    } else {
+        (None, ConfigSource::Default)
+    };
+    entries.push(ResolvedEntry {
+        key: "gpu_device",
+        value: gpu_device.as_deref().unwrap_or("auto").to_string(),
+        source: gpu_dev_src,
+    });
+
     let config = EngineConfig {
         width,
         height,
@@ -1110,6 +1161,8 @@ where
         hud,
         adaptive,
         profile,
+        gpu,
+        gpu_device,
         no_splash,
         no_host_keyring,
         no_osc52,
