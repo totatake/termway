@@ -213,3 +213,44 @@ fn test_default_config_path_selection() {
     let p2 = default_config_path_with_env(&|k| env2.get(k).map(|s| (*s).to_string())).unwrap();
     assert_eq!(p2, PathBuf::from("/home/alice/.config/termway/config.toml"));
 }
+
+#[test]
+fn test_virtual_size_config_parsing_and_precedence() {
+    let mut env_map = HashMap::new();
+    env_map.insert("TERMWAY_VIRTUAL_SIZE", "2560x1440");
+
+    let file_path = PathBuf::from("/tmp/vsize.toml");
+    let toml_text = r#"
+[display]
+virtual_size = "1920x1080"
+"#;
+
+    // Env overrides File
+    let cli_none = CliOverrides::default();
+    let r1 = resolve_config_with(
+        &cli_none,
+        |k| env_map.get(k).map(|s| (*s).to_string()),
+        Some((file_path.clone(), toml_text)),
+    )
+    .unwrap();
+    assert_eq!(r1.config.virtual_size, Some((2560, 1440)));
+
+    // CLI overrides Env
+    let cli_override = CliOverrides {
+        virtual_size: Some((3840, 2160)),
+        ..Default::default()
+    };
+    let r2 = resolve_config_with(
+        &cli_override,
+        |k| env_map.get(k).map(|s| (*s).to_string()),
+        Some((file_path, toml_text)),
+    )
+    .unwrap();
+    assert_eq!(r2.config.virtual_size, Some((3840, 2160)));
+
+    // Invalid virtual_size in TOML is rejected
+    let err = parse_config_str("virtual_size = \"100x100\"", Path::new("/tmp/bad.toml"))
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("virtual_size"));
+}

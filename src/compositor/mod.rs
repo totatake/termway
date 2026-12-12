@@ -19,7 +19,7 @@ pub use self::env::{
     CAPTURE_REQUESTED, STATE_DUMP_REQUESTED,
 };
 pub use self::profile::{CompositorMetrics, LatencyHistogram};
-pub use self::taskbar::{Taskbar, TaskbarChip};
+pub use self::taskbar::{Taskbar, TaskbarChip, TaskbarPanAction, TaskbarPanControl};
 
 use crate::terminal::winsize::WINCH_RECEIVED;
 use std::io::{self, Read};
@@ -56,6 +56,7 @@ const MAX_PASTE_BUFFER_BYTES: usize = 1024 * 1024;
 pub struct EngineConfig {
     pub width: Option<u32>,
     pub height: Option<u32>,
+    pub virtual_size: Option<(u32, u32)>,
     pub cell_size: Option<(u16, u16)>,
     pub fps: u32,
     pub scale: f64,
@@ -124,10 +125,14 @@ impl Default for EngineConfig {
             .ok()
             .and_then(|v| crate::protocol::SixelPaletteMode::from_str_opt(&v))
             .unwrap_or_default();
+        let virtual_size = std::env::var("TERMWAY_VIRTUAL_SIZE")
+            .ok()
+            .and_then(|v| crate::config::parse_virtual_size_str(&v));
 
         Self {
             width: None,
             height: None,
+            virtual_size,
             cell_size: None,
             fps,
             scale: 1.0,
@@ -257,7 +262,7 @@ impl TermwayCompositor {
             .clamp(320, MAX_DISPLAY_WIDTH);
         // The bottom row is kept for the taskbar (and, with Sixel, to avoid scrolling);
         // without the WM and with Kitty graphics (C=1, cursor never moves) it is usable too.
-        let avail_rows = if config.enable_wm || config.use_sixel {
+        let avail_rows = if config.enable_wm || config.use_sixel || config.virtual_size.is_some() {
             term_size.rows.saturating_sub(1).max(1)
         } else {
             term_size.rows.max(1)
@@ -341,6 +346,13 @@ impl TermwayCompositor {
             .output
             .change_current_state(Some(mode), None, None, None);
         state.output.set_preferred(mode);
+        if let Some((vw, vh)) = config.virtual_size {
+            state.set_virtual_size(vw, vh);
+            log_line(format!(
+                "[termway] Virtual desktop: {}x{} logical px (viewport {}x{})",
+                state.width, state.height, state.viewport_width, state.viewport_height
+            ));
+        }
 
         // 3. Initialize Pixman Offscreen Renderer
         let renderer = TermwayRenderer::new(width, height)?;
@@ -376,7 +388,8 @@ impl TermwayCompositor {
         backend.set_kitty_no_compress(no_compress);
         backend.set_jpeg_subsampling(config.jpeg_subsampling);
         backend.set_sixel_palette_mode(config.sixel_palette);
-        backend.reserve_bottom_row = config.enable_wm || config.use_sixel;
+        backend.reserve_bottom_row =
+            config.enable_wm || config.use_sixel || config.virtual_size.is_some();
         if config.hud {
             backend.set_hud_enabled(true);
         }
@@ -1116,11 +1129,18 @@ impl TermwayCompositor {
                 }
                 let w = self.renderer.width();
                 let h = self.renderer.height();
-                let taskbar = self.taskbar.build(
+                let viewport_info = self.state.is_virtual_panning().then_some((
+                    self.state.viewport_x,
+                    self.state.viewport_y,
+                    self.state.width,
+                    self.state.height,
+                ));
+                let taskbar = self.taskbar.build_with_viewport(
                     &self.state.wm.windows,
                     self.state.enable_wm,
                     self.backend.name(),
                     self.term_cols,
+                    viewport_info,
                 );
                 let t_r0 = std::time::Instant::now();
                 let fid = if crate::trace::enabled() {
@@ -1412,11 +1432,12 @@ impl TermwayCompositor {
                 .min(max_grid_w)
                 .clamp(320, MAX_DISPLAY_WIDTH)) as u16;
         }
-        let avail_rows = if self.state.enable_wm || self.backend.is_sixel() {
-            new_size.rows.saturating_sub(1).max(1)
-        } else {
-            new_size.rows.max(1)
-        };
+        let avail_rows =
+            if self.state.enable_wm || self.backend.is_sixel() || self.state.is_virtual_panning() {
+                new_size.rows.saturating_sub(1).max(1)
+            } else {
+                new_size.rows.max(1)
+            };
         let raw_h = (avail_rows as u32).saturating_mul(new_size.cell_height_px as u32);
         if self.backend.is_sixel() {
             new_size.height_px = ((raw_h / 6 * 6).clamp(240, MAX_DISPLAY_HEIGHT)) as u16;
@@ -1439,8 +1460,10 @@ impl TermwayCompositor {
         self.term_rows = new_size.rows;
         self.state.physical_width = phys_w;
         self.state.physical_height = phys_h;
-        self.state.width = ((phys_w as f64 / self.state.scale).round() as u32).max(1);
-        self.state.height = ((phys_h as f64 / self.state.scale).round() as u32).max(1);
+        let new_vp_w = ((phys_w as f64 / self.state.scale).round() as u32).max(1);
+        let new_vp_h = ((phys_h as f64 / self.state.scale).round() as u32).max(1);
+        self.state.viewport_width = new_vp_w;
+        self.state.viewport_height = new_vp_h;
 
         let _ = self.renderer.resize(phys_w, phys_h);
         self.damage_tracker.resize(phys_w, phys_h);
@@ -1448,14 +1471,22 @@ impl TermwayCompositor {
 
         let refresh_mhz =
             (1_000_000_000u64 / self.target_frame_duration.as_nanos().max(1) as u64 * 1000) as i32;
-        let new_mode = smithay::output::Mode {
-            size: (phys_w as i32, phys_h as i32).into(),
-            refresh: refresh_mhz,
-        };
-        self.state
-            .output
-            .change_current_state(Some(new_mode), None, None, None);
-        self.state.output.set_preferred(new_mode);
+        if let Some((vw, vh)) = self.state.configured_virtual_size {
+            self.state.set_virtual_size(vw, vh);
+        } else {
+            self.state.width = new_vp_w;
+            self.state.height = new_vp_h;
+            self.state.viewport_x = 0;
+            self.state.viewport_y = 0;
+            let new_mode = smithay::output::Mode {
+                size: (phys_w as i32, phys_h as i32).into(),
+                refresh: refresh_mhz,
+            };
+            self.state
+                .output
+                .change_current_state(Some(new_mode), None, None, None);
+            self.state.output.set_preferred(new_mode);
+        }
 
         if self.state.enable_wm {
             self.state
@@ -1729,11 +1760,12 @@ impl TermwayCompositor {
     }
 
     fn dispatch_mouse_event(&mut self, ev: &crate::protocol::MouseEvent) {
-        let avail_rows = if self.state.enable_wm || self.backend.is_sixel() {
-            self.term_rows.saturating_sub(1).max(1)
-        } else {
-            self.term_rows.max(1)
-        };
+        let avail_rows =
+            if self.state.enable_wm || self.backend.is_sixel() || self.state.is_virtual_panning() {
+                self.term_rows.saturating_sub(1).max(1)
+            } else {
+                self.term_rows.max(1)
+            };
         let cell_w = self.renderer.width() as f64 / self.term_cols.max(1) as f64;
 
         let (taskbar_col, is_bottom_row) = if self.state.pixel_mouse {
@@ -1751,6 +1783,29 @@ impl TermwayCompositor {
             && matches!(ev.button, crate::protocol::MouseButton::Left)
             && is_bottom_row
         {
+            if let Some(pan_action) = self.taskbar.find_pan_action_at_col(taskbar_col) {
+                let step_x = (self.state.viewport_width as i32 / 4).max(32);
+                let step_y = (self.state.viewport_height as i32 / 4).max(32);
+                match pan_action {
+                    TaskbarPanAction::Left => {
+                        self.state.pan_viewport_by(-step_x, 0);
+                    }
+                    TaskbarPanAction::Right => {
+                        self.state.pan_viewport_by(step_x, 0);
+                    }
+                    TaskbarPanAction::Up => {
+                        self.state.pan_viewport_by(0, -step_y);
+                    }
+                    TaskbarPanAction::Down => {
+                        self.state.pan_viewport_by(0, step_y);
+                    }
+                    TaskbarPanAction::Reset => {
+                        self.state.set_viewport(0, 0);
+                    }
+                }
+                self.state.dirty = true;
+                return;
+            }
             if let Some(chip_id) = self.taskbar.find_chip_at_col(taskbar_col) {
                 if let Some(win) = self.state.wm.windows.iter().find(|w| w.id == chip_id) {
                     if win.is_minimized {
@@ -1761,6 +1816,7 @@ impl TermwayCompositor {
                         self.state.raise_window(chip_id);
                     }
                 }
+                self.state.pan_viewport_to_window(chip_id);
                 self.state.dirty = true;
                 return;
             }

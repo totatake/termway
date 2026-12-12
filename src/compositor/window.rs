@@ -40,6 +40,10 @@ pub enum WindowDragState {
         start_cursor: (f64, f64),
         start_window_geo: Rectangle<i32, Logical>,
     },
+    Panning {
+        start_screen_cursor: (f64, f64),
+        start_viewport: (i32, i32),
+    },
 }
 
 #[derive(Clone)]

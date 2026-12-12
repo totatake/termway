@@ -117,6 +117,11 @@ pub struct TermwayState {
     pub physical_height: u32,
     pub width: u32,
     pub height: u32,
+    pub viewport_width: u32,
+    pub viewport_height: u32,
+    pub viewport_x: i32,
+    pub viewport_y: i32,
+    pub configured_virtual_size: Option<(u32, u32)>,
     pub enable_wm: bool,
     pub show_splash: bool,
     pub splash_info: String,
@@ -261,6 +266,11 @@ impl TermwayState {
             physical_height: height,
             width: logical_width,
             height: logical_height,
+            viewport_width: logical_width,
+            viewport_height: logical_height,
+            viewport_x: 0,
+            viewport_y: 0,
+            configured_virtual_size: None,
             enable_wm,
             show_splash: true,
             splash_info: if (scale - 1.0).abs() < 1e-5 {
@@ -432,6 +442,97 @@ impl TermwayState {
     pub fn set_keyboard_focus(&mut self, surface: Option<WlSurface>) {
         let keyboard = self.keyboard.clone();
         keyboard.set_focus(self, surface, smithay::utils::SERIAL_COUNTER.next_serial());
+    }
+
+    /// Configures an oversized virtual desktop logical resolution for viewport panning (`--virtual-size`).
+    pub fn set_virtual_size(&mut self, virtual_w: u32, virtual_h: u32) {
+        self.configured_virtual_size = Some((virtual_w, virtual_h));
+        self.width = virtual_w
+            .clamp(320, super::MAX_DISPLAY_WIDTH)
+            .max(self.viewport_width);
+        self.height = virtual_h
+            .clamp(240, super::MAX_DISPLAY_HEIGHT)
+            .max(self.viewport_height);
+
+        let scale = self.scale.max(0.1);
+        let mode_phys_w = ((self.width as f64 * scale).round() as i32).max(1);
+        let mode_phys_h = ((self.height as f64 * scale).round() as i32).max(1);
+        let refresh = self
+            .output
+            .current_mode()
+            .map(|m| m.refresh)
+            .unwrap_or(60000);
+        let mode = Mode {
+            size: (mode_phys_w, mode_phys_h).into(),
+            refresh,
+        };
+        self.output
+            .change_current_state(Some(mode), None, None, None);
+        self.output.set_preferred(mode);
+
+        let (vx, vy) = (self.viewport_x, self.viewport_y);
+        let _ = self.set_viewport(vx, vy);
+        self.dirty = true;
+    }
+
+    /// Returns `true` when the virtual desktop exceeds the visible terminal viewport.
+    pub fn is_virtual_panning(&self) -> bool {
+        self.width > self.viewport_width || self.height > self.viewport_height
+    }
+
+    /// Returns maximum `(viewport_x, viewport_y)` offsets within the virtual desktop.
+    pub fn max_viewport_offset(&self) -> (i32, i32) {
+        (
+            self.width.saturating_sub(self.viewport_width) as i32,
+            self.height.saturating_sub(self.viewport_height) as i32,
+        )
+    }
+
+    /// Clamps and updates viewport origin inside `[0..=max_x, 0..=max_y]`.
+    pub fn set_viewport(&mut self, x: i32, y: i32) -> bool {
+        let (max_x, max_y) = self.max_viewport_offset();
+        let nx = x.clamp(0, max_x);
+        let ny = y.clamp(0, max_y);
+        if nx != self.viewport_x || ny != self.viewport_y {
+            self.viewport_x = nx;
+            self.viewport_y = ny;
+            self.needs_clear = true;
+            self.dirty = true;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Pans the viewport by `(dx, dy)` logical pixels.
+    pub fn pan_viewport_by(&mut self, dx: i32, dy: i32) -> bool {
+        self.set_viewport(
+            self.viewport_x.saturating_add(dx),
+            self.viewport_y.saturating_add(dy),
+        )
+    }
+
+    /// Pans the viewport if needed so that window `id` becomes visible.
+    pub fn pan_viewport_to_window(&mut self, id: usize) -> bool {
+        if !self.is_virtual_panning() {
+            return false;
+        }
+        let Some(win) = self.wm.windows.iter().find(|w| w.id == id) else {
+            return false;
+        };
+        let frame = win.frame_geometry();
+        let vp_w = self.viewport_width as i32;
+        let vp_h = self.viewport_height as i32;
+        let mut nx = self.viewport_x;
+        let mut ny = self.viewport_y;
+
+        if frame.loc.x < nx || frame.loc.x >= nx + vp_w {
+            nx = frame.loc.x.saturating_sub(16);
+        }
+        if frame.loc.y < ny || frame.loc.y >= ny + vp_h {
+            ny = frame.loc.y.saturating_sub(16);
+        }
+        self.set_viewport(nx, ny)
     }
 
     /// Dismisses the startup splash screen (no-op if already hidden).
@@ -613,6 +714,13 @@ impl TermwayState {
         let mut out = String::from("{\n");
         out.push_str(&format!("  \"screen_width\": {},\n", self.width));
         out.push_str(&format!("  \"screen_height\": {},\n", self.height));
+        out.push_str(&format!("  \"viewport_x\": {},\n", self.viewport_x));
+        out.push_str(&format!("  \"viewport_y\": {},\n", self.viewport_y));
+        out.push_str(&format!("  \"viewport_width\": {},\n", self.viewport_width));
+        out.push_str(&format!(
+            "  \"viewport_height\": {},\n",
+            self.viewport_height
+        ));
 
         // Windows
         out.push_str("  \"windows\": [\n");

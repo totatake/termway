@@ -741,8 +741,10 @@ pub fn dispatch_mouse_event(
     };
 
     let scale = state.scale.max(0.1);
-    let loc_x = px / scale;
-    let loc_y = py / scale;
+    let screen_loc_x = px / scale;
+    let screen_loc_y = py / scale;
+    let loc_x = screen_loc_x + state.viewport_x as f64;
+    let loc_y = screen_loc_y + state.viewport_y as f64;
     let loc: Point<f64, Logical> = Point::from((loc_x, loc_y));
     let loc_i32 = Point::<i32, Logical>::from((loc_x as i32, loc_y as i32));
 
@@ -850,6 +852,16 @@ pub fn dispatch_mouse_event(
                         top_win.configure_geometry(Point::from((new_x, new_y)), new_w, new_h);
                         state.dirty = true;
                     }
+                    return;
+                }
+                WindowDragState::Panning {
+                    start_screen_cursor,
+                    start_viewport,
+                } => {
+                    state.update_cursor_shape("grabbing");
+                    let dx = (screen_loc_x - start_screen_cursor.0).round() as i32;
+                    let dy = (screen_loc_y - start_screen_cursor.1).round() as i32;
+                    state.set_viewport(start_viewport.0 - dx, start_viewport.1 - dy);
                     return;
                 }
                 WindowDragState::None => {
@@ -996,6 +1008,16 @@ pub fn dispatch_mouse_event(
                     .v120(axis, v120);
                 pointer.axis(state, frame);
                 pointer.frame(state);
+                state.dirty = true;
+                return;
+            }
+
+            if state.is_virtual_panning() && ev.shift && matches!(ev.button, MouseButton::Middle) {
+                state.wm.drag_state = WindowDragState::Panning {
+                    start_screen_cursor: (screen_loc_x, screen_loc_y),
+                    start_viewport: (state.viewport_x, state.viewport_y),
+                };
+                state.update_cursor_shape("grabbing");
                 state.dirty = true;
                 return;
             }

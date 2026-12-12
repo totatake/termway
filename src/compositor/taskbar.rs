@@ -7,9 +7,26 @@ pub struct TaskbarChip {
     pub end_col: u16,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TaskbarPanAction {
+    Left,
+    Right,
+    Up,
+    Down,
+    Reset,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TaskbarPanControl {
+    pub action: TaskbarPanAction,
+    pub start_col: u16,
+    pub end_col: u16,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Taskbar {
     pub chips: Vec<TaskbarChip>,
+    pub pan_controls: Vec<TaskbarPanControl>,
 }
 
 impl Taskbar {
@@ -24,7 +41,10 @@ impl Taskbar {
     }
 
     pub fn new() -> Self {
-        Self { chips: Vec::new() }
+        Self {
+            chips: Vec::new(),
+            pan_controls: Vec::new(),
+        }
     }
 
     /// Builds the bottom row taskbar chip string and records chip click bounds
@@ -35,8 +55,23 @@ impl Taskbar {
         backend_name: &str,
         term_cols: u16,
     ) -> Option<String> {
-        if !enable_wm || windows.is_empty() {
+        self.build_with_viewport(windows, enable_wm, backend_name, term_cols, None)
+    }
+
+    /// Builds the bottom row taskbar string with optional virtual-desktop pan controls
+    /// (`viewport_info = Some((viewport_x, viewport_y, virtual_w, virtual_h))`).
+    pub fn build_with_viewport(
+        &mut self,
+        windows: &[ManagedWindow],
+        enable_wm: bool,
+        backend_name: &str,
+        term_cols: u16,
+        viewport_info: Option<(i32, i32, u32, u32)>,
+    ) -> Option<String> {
+        let show_windows = enable_wm && !windows.is_empty();
+        if !show_windows && viewport_info.is_none() {
             self.chips.clear();
+            self.pan_controls.clear();
             return None;
         }
 
@@ -48,70 +83,107 @@ impl Taskbar {
         let max_cols = overlay_col.saturating_sub(2);
         if max_cols < 6 {
             self.chips.clear();
+            self.pan_controls.clear();
             return None;
         }
 
         let mut chips = Vec::new();
+        let mut pan_controls = Vec::new();
         let mut out = String::new();
         let mut cur_col: u16 = 2;
 
-        let mut sorted_windows = windows.to_vec();
-        sorted_windows.sort_by_key(|w| w.id);
-
-        for win in &sorted_windows {
-            let sanitized = crate::terminal::sanitize_terminal_text(win.title.trim());
-            let raw_title = if sanitized.is_empty() {
-                "Window"
-            } else {
-                &sanitized
-            };
-            // Limit title display width to 8 terminal columns (handles CJK wide characters accurately)
-            let short_title = crate::terminal::truncate_to_column_width(raw_title, 8);
-            let state_suffix = match (win.is_minimized, win.urgent && !win.active) {
-                (true, true) => " _!",
-                (true, false) => " _",
-                (false, true) => " !",
-                (false, false) => "",
-            };
-            let chip_label = format!("[{}: {}{}]", win.id, short_title, state_suffix);
-            let chip_len = crate::terminal::str_column_width(&chip_label) as u16;
-
-            if cur_col + chip_len > max_cols {
-                break;
+        if let Some((vx, vy, _vw, _vh)) = viewport_info {
+            let status_label = format!("[Pan:{},{}]", vx, vy);
+            let items: [(&str, TaskbarPanAction); 5] = [
+                ("[<]", TaskbarPanAction::Left),
+                ("[>]", TaskbarPanAction::Right),
+                ("[^]", TaskbarPanAction::Up),
+                ("[v]", TaskbarPanAction::Down),
+                (&status_label, TaskbarPanAction::Reset),
+            ];
+            for (label, action) in items {
+                let label_len = crate::terminal::str_column_width(label) as u16;
+                if cur_col + label_len > max_cols {
+                    break;
+                }
+                out.push_str(&format!(" \x1b[45;37;1m{}\x1b[0m", label));
+                pan_controls.push(TaskbarPanControl {
+                    action,
+                    start_col: cur_col,
+                    end_col: cur_col + label_len - 1,
+                });
+                cur_col += label_len + 1;
             }
+        }
 
-            // Colors:
-            // Urgent (inactive/minimized): yellow bg (\x1b[43;30;1m)
-            // Minimized: cyan bg (\x1b[46;30m)
-            // Active: blue bg (\x1b[44;37;1m)
-            // Inactive: dark gray bg (\x1b[100;37m)
-            let color_code = if win.urgent && !win.active {
-                "\x1b[43;30;1m"
-            } else if win.is_minimized {
-                "\x1b[46;30m"
-            } else if win.active {
-                "\x1b[44;37;1m"
-            } else {
-                "\x1b[100;37m"
-            };
+        if show_windows {
+            let mut sorted_windows = windows.to_vec();
+            sorted_windows.sort_by_key(|w| w.id);
 
-            out.push_str(&format!(" {}{}\x1b[0m", color_code, chip_label));
+            for win in &sorted_windows {
+                let sanitized = crate::terminal::sanitize_terminal_text(win.title.trim());
+                let raw_title = if sanitized.is_empty() {
+                    "Window"
+                } else {
+                    &sanitized
+                };
+                // Limit title display width to 8 terminal columns (handles CJK wide characters accurately)
+                let short_title = crate::terminal::truncate_to_column_width(raw_title, 8);
+                let state_suffix = match (win.is_minimized, win.urgent && !win.active) {
+                    (true, true) => " _!",
+                    (true, false) => " _",
+                    (false, true) => " !",
+                    (false, false) => "",
+                };
+                let chip_label = format!("[{}: {}{}]", win.id, short_title, state_suffix);
+                let chip_len = crate::terminal::str_column_width(&chip_label) as u16;
 
-            chips.push(TaskbarChip {
-                window_id: win.id,
-                start_col: cur_col,
-                end_col: cur_col + chip_len - 1,
-            });
+                if cur_col + chip_len > max_cols {
+                    break;
+                }
 
-            cur_col += chip_len + 1;
+                // Colors:
+                // Urgent (inactive/minimized): yellow bg (\x1b[43;30;1m)
+                // Minimized: cyan bg (\x1b[46;30m)
+                // Active: blue bg (\x1b[44;37;1m)
+                // Inactive: dark gray bg (\x1b[100;37m)
+                let color_code = if win.urgent && !win.active {
+                    "\x1b[43;30;1m"
+                } else if win.is_minimized {
+                    "\x1b[46;30m"
+                } else if win.active {
+                    "\x1b[44;37;1m"
+                } else {
+                    "\x1b[100;37m"
+                };
+
+                out.push_str(&format!(" {}{}\x1b[0m", color_code, chip_label));
+
+                chips.push(TaskbarChip {
+                    window_id: win.id,
+                    start_col: cur_col,
+                    end_col: cur_col + chip_len - 1,
+                });
+
+                cur_col += chip_len + 1;
+            }
         }
 
         self.chips = chips;
+        self.pan_controls = pan_controls;
         if out.is_empty() {
             None
         } else {
             Some(out)
         }
+    }
+
+    /// Finds the pan control clicked at `col`, if any.
+    pub fn find_pan_action_at_col(&self, col: u16) -> Option<TaskbarPanAction> {
+        self.pan_controls
+            .iter()
+            .find(|ctrl| col >= ctrl.start_col && col <= ctrl.end_col)
+            .map(|ctrl| ctrl.action)
     }
 
     /// Finds the window ID of the taskbar chip clicked at `col`, if any.

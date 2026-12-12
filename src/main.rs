@@ -2,7 +2,8 @@ use std::env;
 use std::path::PathBuf;
 use termway::compositor::TermwayCompositor;
 use termway::config::{
-    parse_cell_size_str, resolve_config, CliOverrides, ProtocolChoice, ResolvedConfig,
+    parse_cell_size_str, parse_virtual_size_str, resolve_config, CliOverrides, ProtocolChoice,
+    ResolvedConfig,
 };
 use termway::Result;
 
@@ -17,6 +18,7 @@ OPTIONS:
     --config <PATH>           Load TOML config file (default: ~/.config/termway/config.toml)
     --width <PIXELS>          Virtual display width (320..=7680, default: auto from terminal)
     --height <PIXELS>         Virtual display height (240..=4320, default: auto from terminal)
+    --virtual-size <WxH>      Oversized virtual desktop for viewport panning (e.g. 1920x1080)
     --cell-size <WxH>         Font cell pixel size (e.g. 10x20, default: auto/env/10x20)
     --fps <FPS>               Target frame rate (default: 30)
     --scale <FACTOR>          Wayland output scale factor (e.g. 1.0, 1.25, 1.5, 2.0; default: 1.0)
@@ -207,6 +209,23 @@ fn main() -> Result<()> {
                 _ => {
                     eprintln!(
                         "Error: --height must be an integer >= 240 (up to {})",
+                        termway::compositor::MAX_DISPLAY_HEIGHT
+                    );
+                    std::process::exit(1);
+                }
+            }
+        } else if arg == "--virtual-size" {
+            i += 1;
+            if i >= args.len() {
+                eprintln!("Error: --virtual-size requires a WxH argument (e.g. 1920x1080)");
+                std::process::exit(1);
+            }
+            match parse_virtual_size_str(&args[i]) {
+                Some(dim) => cli.virtual_size = Some(dim),
+                None => {
+                    eprintln!(
+                        "Error: --virtual-size must be WxH within 320..={} x 240..={}",
+                        termway::compositor::MAX_DISPLAY_WIDTH,
                         termway::compositor::MAX_DISPLAY_HEIGHT
                     );
                     std::process::exit(1);

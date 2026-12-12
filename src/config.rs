@@ -74,6 +74,7 @@ pub struct CliOverrides {
     pub config_path: Option<PathBuf>,
     pub width: Option<u32>,
     pub height: Option<u32>,
+    pub virtual_size: Option<(u32, u32)>,
     pub cell_size: Option<(u16, u16)>,
     pub fps: Option<u32>,
     pub scale: Option<f64>,
@@ -106,6 +107,7 @@ pub struct CliOverrides {
 pub struct FileConfig {
     pub width: Option<u32>,
     pub height: Option<u32>,
+    pub virtual_size: Option<(u32, u32)>,
     pub cell_size: Option<(u16, u16)>,
     pub fps: Option<u32>,
     pub scale: Option<f64>,
@@ -175,6 +177,21 @@ pub fn parse_cell_size_str(val: &str) -> Option<(u16, u16)> {
     let w = parts[0].trim().parse::<u16>().ok()?;
     let h = parts[1].trim().parse::<u16>().ok()?;
     if w > 0 && h > 0 {
+        Some((w, h))
+    } else {
+        None
+    }
+}
+
+/// Parses `"WxH"` virtual desktop dimensions (`320..=7680` x `240..=4320`).
+pub fn parse_virtual_size_str(val: &str) -> Option<(u32, u32)> {
+    let parts: Vec<&str> = val.trim().split(['x', 'X']).collect();
+    if parts.len() != 2 {
+        return None;
+    }
+    let w = parts[0].trim().parse::<u32>().ok()?;
+    let h = parts[1].trim().parse::<u32>().ok()?;
+    if (320..=MAX_DISPLAY_WIDTH).contains(&w) && (240..=MAX_DISPLAY_HEIGHT).contains(&h) {
         Some((w, h))
     } else {
         None
@@ -411,6 +428,16 @@ pub fn parse_config_str(content: &str, path: &Path) -> Result<FileConfig> {
                 .map(|v| cfg.width = Some(v as u32)),
             "height" => as_int_range(&val, "height", 240, MAX_DISPLAY_HEIGHT as i64)
                 .map(|v| cfg.height = Some(v as u32)),
+            "virtual_size" => as_str(&val, "virtual_size").and_then(|s| {
+                parse_virtual_size_str(s)
+                    .map(|dim| cfg.virtual_size = Some(dim))
+                    .ok_or_else(|| {
+                        format!(
+                            "'virtual_size' must be \"WxH\" within 320..={} x 240..={}",
+                            MAX_DISPLAY_WIDTH, MAX_DISPLAY_HEIGHT
+                        )
+                    })
+            }),
             "cell_size" => as_str(&val, "cell_size").and_then(|s| {
                 parse_cell_size_str(s)
                     .map(|dim| cfg.cell_size = Some(dim))
@@ -624,6 +651,23 @@ where
         key: "height",
         value: fmt_opt_u32(height),
         source: height_src,
+    });
+
+    // 2.5. virtual_size
+    let env_vsize = env_get("TERMWAY_VIRTUAL_SIZE").and_then(|s| parse_virtual_size_str(&s));
+    let (virtual_size, vs_src) = if let Some(vs) = cli.virtual_size {
+        (Some(vs), ConfigSource::Cli("--virtual-size"))
+    } else if let Some(vs) = env_vsize {
+        (Some(vs), ConfigSource::Env("TERMWAY_VIRTUAL_SIZE"))
+    } else if let Some(vs) = file_cfg.virtual_size {
+        (Some(vs), file_src(&loaded_path))
+    } else {
+        (None, ConfigSource::Default)
+    };
+    entries.push(ResolvedEntry {
+        key: "virtual_size",
+        value: virtual_size.map_or_else(|| "auto".into(), |(w, h)| format!("{}x{}", w, h)),
+        source: vs_src,
     });
 
     // 3. cell_size
@@ -1051,6 +1095,7 @@ where
     let config = EngineConfig {
         width,
         height,
+        virtual_size,
         cell_size,
         fps,
         scale,

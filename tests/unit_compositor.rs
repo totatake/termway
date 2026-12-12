@@ -2547,3 +2547,184 @@ fn test_compositor_wheel_skips_redundant_motion() {
         vec!["motion", "frame", "axis", "frame"]
     );
 }
+
+#[test]
+fn test_phase36_virtual_desktop_panning_and_coordinates() {
+    use smithay::utils::{Point, Size};
+    use termway::compositor::input::dispatch_mouse_event;
+    use termway::compositor::window::{ManagedWindow, WindowDragState};
+    use termway::compositor::{Taskbar, TaskbarPanAction};
+    use termway::protocol::{MouseAction, MouseButton, MouseEvent};
+
+    let display = Display::<TermwayState>::new().expect("Failed to create Wayland Display");
+    let dh = display.handle();
+
+    // 1. Viewport 800x600 (@2.0x -> logical viewport 400x300), virtual desktop 1600x900
+    let mut state = TermwayState::with_scale(&dh, 800, 600, true, 2.0);
+    assert_eq!(state.viewport_width, 400);
+    assert_eq!(state.viewport_height, 300);
+    assert!(!state.is_virtual_panning());
+
+    state.set_virtual_size(1600, 900);
+    assert!(state.is_virtual_panning());
+    assert_eq!(state.width, 1600);
+    assert_eq!(state.height, 900);
+    assert_eq!(state.max_viewport_offset(), (1200, 600));
+
+    // Clamping outside bounds
+    assert!(state.set_viewport(5000, -20));
+    assert_eq!((state.viewport_x, state.viewport_y), (1200, 0));
+
+    // 2. Dispatch mouse event with viewport offset (200, 100) and scale 2.0
+    state.set_viewport(200, 100);
+    state.pixel_mouse = true;
+    let mut child = None;
+    // Physical px (100, 60) -> screen logical (50, 30) -> desktop logical (250, 130)
+    dispatch_mouse_event(
+        &mut state,
+        800,
+        600,
+        80,
+        24,
+        &MouseEvent {
+            button: MouseButton::None,
+            action: MouseAction::Move,
+            col: 101,
+            row: 61,
+            shift: false,
+            meta: false,
+            ctrl: false,
+        },
+        &mut child,
+    );
+    assert_eq!(state.pointer.current_location().x, 250.0);
+    assert_eq!(state.pointer.current_location().y, 130.0);
+
+    // 3. Shift + Middle drag initiates WindowDragState::Panning and pans viewport
+    dispatch_mouse_event(
+        &mut state,
+        800,
+        600,
+        80,
+        24,
+        &MouseEvent {
+            button: MouseButton::Middle,
+            action: MouseAction::Press,
+            col: 201, // screen logical x = 100
+            row: 201, // screen logical y = 100
+            shift: true,
+            meta: false,
+            ctrl: false,
+        },
+        &mut child,
+    );
+    assert!(matches!(
+        state.wm.drag_state,
+        WindowDragState::Panning { .. }
+    ));
+    dispatch_mouse_event(
+        &mut state,
+        800,
+        600,
+        80,
+        24,
+        &MouseEvent {
+            button: MouseButton::Middle,
+            action: MouseAction::Drag,
+            col: 101, // screen logical x = 50 (dx = -50 -> viewport_x + 50 = 250)
+            row: 161, // screen logical y = 80 (dy = -20 -> viewport_y + 20 = 120)
+            shift: true,
+            meta: false,
+            ctrl: false,
+        },
+        &mut child,
+    );
+    assert_eq!((state.viewport_x, state.viewport_y), (250, 120));
+    dispatch_mouse_event(
+        &mut state,
+        800,
+        600,
+        80,
+        24,
+        &MouseEvent {
+            button: MouseButton::Middle,
+            action: MouseAction::Release,
+            col: 101,
+            row: 161,
+            shift: true,
+            meta: false,
+            ctrl: false,
+        },
+        &mut child,
+    );
+    assert!(matches!(state.wm.drag_state, WindowDragState::None));
+
+    // 4. pan_viewport_to_window brings off-screen window into view
+    let mut win = ManagedWindow::new_dummy(
+        1,
+        "Offscreen".into(),
+        Point::from((1100, 700)),
+        Size::from((300, 200)),
+    );
+    win.has_ssd = true;
+    state.wm.windows.push(win);
+    assert!(state.pan_viewport_to_window(1));
+    assert!(state.viewport_x >= 900);
+    assert!(state.viewport_y >= 500);
+
+    // 5. Taskbar::build_with_viewport & hit testing
+    let mut taskbar = Taskbar::new();
+    let bar = taskbar
+        .build_with_viewport(
+            &state.wm.windows,
+            true,
+            "Kitty",
+            120,
+            Some((
+                state.viewport_x,
+                state.viewport_y,
+                state.width,
+                state.height,
+            )),
+        )
+        .expect("taskbar should render pan controls");
+    assert!(bar.contains("[<]"));
+    assert!(bar.contains("[Pan:"));
+    let left_col = taskbar
+        .pan_controls
+        .iter()
+        .find(|c| c.action == TaskbarPanAction::Left)
+        .unwrap()
+        .start_col;
+    assert_eq!(
+        taskbar.find_pan_action_at_col(left_col),
+        Some(TaskbarPanAction::Left)
+    );
+    let reset_col = taskbar
+        .pan_controls
+        .iter()
+        .find(|c| c.action == TaskbarPanAction::Reset)
+        .unwrap()
+        .start_col;
+    assert_eq!(
+        taskbar.find_pan_action_at_col(reset_col),
+        Some(TaskbarPanAction::Reset)
+    );
+
+    // 6. TermwayRenderer::render with viewport offset and SSD window renders titlebar at shifted pos
+    let mut renderer = TermwayRenderer::new(800, 600).expect("renderer");
+    state.scale = 1.0;
+    state.viewport_width = 800;
+    state.viewport_height = 600;
+    state.set_viewport(900, 600);
+    let pixels = renderer
+        .render(&state)
+        .expect("render with viewport offset");
+    assert_eq!(pixels.len(), 800 * 600 * 4);
+    // Right scrollbar thumb should be drawn at x = 796..799 (color differs from bg ~[20,20,25])
+    let off = (100 * 800 + 797) * 4;
+    assert!(
+        pixels[off] >= 40 || pixels[off + 2] >= 60,
+        "viewport indicator should be rendered at right edge"
+    );
+}

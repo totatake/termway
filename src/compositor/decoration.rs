@@ -1,6 +1,8 @@
 use super::bitmap_font::BitmapCanvas;
+use super::state::TermwayState;
 use super::window::{ManagedWindow, BORDER_WIDTH, BUTTON_SIZE, TITLEBAR_HEIGHT};
 use pixman::Image;
+use smithay::utils::{Logical, Point};
 
 pub struct WindowTheme {
     pub active_titlebar_bg: [u8; 4], // RGBA (Openbox/Fluxbox dark steel blue)
@@ -59,6 +61,25 @@ impl DecorationRenderer {
         window: &ManagedWindow,
         scale: f64,
     ) {
+        self.draw_decorations_at_viewport(
+            target_image,
+            target_w,
+            target_h,
+            window,
+            scale,
+            Point::from((0, 0)),
+        );
+    }
+
+    pub fn draw_decorations_at_viewport(
+        &self,
+        target_image: &mut Image<'static, 'static>,
+        target_w: u32,
+        target_h: u32,
+        window: &ManagedWindow,
+        scale: f64,
+        viewport: Point<i32, Logical>,
+    ) {
         if !window.has_ssd() {
             return;
         }
@@ -69,8 +90,15 @@ impl DecorationRenderer {
             std::slice::from_raw_parts_mut(ptr, (target_h as usize) * stride)
         };
 
-        let mut canvas =
-            DecorationCanvas::new(data, stride, target_w as i32, target_h as i32, scale);
+        let mut canvas = DecorationCanvas::with_offset(
+            data,
+            stride,
+            target_w as i32,
+            target_h as i32,
+            scale,
+            viewport.x,
+            viewport.y,
+        );
 
         let frame = window.frame_geometry();
         let titlebar = window.titlebar_geometry();
@@ -196,12 +224,57 @@ impl DecorationRenderer {
         };
         let max_chars = ((titlebar.size.w - (BUTTON_SIZE + 4) * 3 - 20).max(0) / 8) as usize;
         canvas.inner.render_text(
-            canvas.s(titlebar.loc.x + 8),
-            canvas.s(titlebar.loc.y + (TITLEBAR_HEIGHT - 8) / 2),
+            canvas.sx(titlebar.loc.x + 8),
+            canvas.sy(titlebar.loc.y + (TITLEBAR_HEIGHT - 8) / 2),
             &window.title,
             text_color,
             max_chars,
         );
+    }
+
+    /// Draws compact scrollbar edge indicators when virtual desktop panning (`--virtual-size`)
+    /// is active so the user can see their viewport position within the virtual desktop.
+    pub fn draw_viewport_indicators(
+        &self,
+        target_image: &mut Image<'static, 'static>,
+        screen_w: u32,
+        screen_h: u32,
+        state: &TermwayState,
+    ) {
+        if !state.is_virtual_panning() || screen_w < 24 || screen_h < 24 {
+            return;
+        }
+        let stride = target_image.stride();
+        let data_ptr = unsafe { target_image.data() };
+        let slice = unsafe {
+            std::slice::from_raw_parts_mut(data_ptr as *mut u8, (screen_h as usize) * stride)
+        };
+        let mut canvas =
+            DecorationCanvas::new(slice, stride, screen_w as i32, screen_h as i32, 1.0);
+        let track_color = [40, 48, 64, 255];
+        let thumb_color = [110, 175, 245, 255];
+
+        if state.height > state.viewport_height {
+            let track_h = (screen_h as i32 - 8).max(8);
+            let max_y = state.height.saturating_sub(state.viewport_height).max(1) as i64;
+            let thumb_h = ((state.viewport_height as i64 * track_h as i64) / state.height as i64)
+                .clamp(12, track_h as i64) as i32;
+            let thumb_y =
+                4 + ((state.viewport_y as i64 * (track_h - thumb_h) as i64) / max_y) as i32;
+            canvas.fill_rect(screen_w as i32 - 4, 4, 3, track_h, track_color);
+            canvas.fill_rect(screen_w as i32 - 4, thumb_y, 3, thumb_h, thumb_color);
+        }
+
+        if state.width > state.viewport_width {
+            let track_w = (screen_w as i32 - 8).max(8);
+            let max_x = state.width.saturating_sub(state.viewport_width).max(1) as i64;
+            let thumb_w = ((state.viewport_width as i64 * track_w as i64) / state.width as i64)
+                .clamp(12, track_w as i64) as i32;
+            let thumb_x =
+                4 + ((state.viewport_x as i64 * (track_w - thumb_w) as i64) / max_x) as i32;
+            canvas.fill_rect(4, screen_h as i32 - 4, track_w, 3, track_color);
+            canvas.fill_rect(thumb_x, screen_h as i32 - 4, thumb_w, 3, thumb_color);
+        }
     }
 
     /// Renders a borderless, futuristic startup splash screen featuring a large gradient logo
@@ -432,13 +505,29 @@ impl DecorationRenderer {
 struct DecorationCanvas<'a> {
     inner: BitmapCanvas<'a>,
     scale: f64,
+    offset_x: i32,
+    offset_y: i32,
 }
 
 impl<'a> DecorationCanvas<'a> {
     fn new(data: &'a mut [u8], stride: usize, width: i32, height: i32, scale: f64) -> Self {
+        Self::with_offset(data, stride, width, height, scale, 0, 0)
+    }
+
+    fn with_offset(
+        data: &'a mut [u8],
+        stride: usize,
+        width: i32,
+        height: i32,
+        scale: f64,
+        offset_x: i32,
+        offset_y: i32,
+    ) -> Self {
         Self {
             inner: BitmapCanvas::new(data, stride, width, height),
             scale: if scale <= 0.0 { 1.0 } else { scale },
+            offset_x,
+            offset_y,
         }
     }
 
@@ -449,6 +538,16 @@ impl<'a> DecorationCanvas<'a> {
         } else {
             (val as f64 * self.scale).round() as i32
         }
+    }
+
+    #[inline]
+    fn sx(&self, val: i32) -> i32 {
+        self.s(val - self.offset_x)
+    }
+
+    #[inline]
+    fn sy(&self, val: i32) -> i32 {
+        self.s(val - self.offset_y)
     }
 
     #[inline]
@@ -464,7 +563,7 @@ impl<'a> DecorationCanvas<'a> {
     }
 
     fn fill_rect(&mut self, rx: i32, ry: i32, rw: i32, rh: i32, color: [u8; 4]) {
-        let (rx, ry, rw, rh) = (self.s(rx), self.s(ry), self.s(rw), self.s(rh));
+        let (rx, ry, rw, rh) = (self.sx(rx), self.sy(ry), self.s(rw), self.s(rh));
         let x0 = rx.max(0);
         let y0 = ry.max(0);
         let x1 = (rx + rw).min(self.inner.width);
@@ -480,7 +579,7 @@ impl<'a> DecorationCanvas<'a> {
     }
 
     fn draw_rect_outline(&mut self, rx: i32, ry: i32, rw: i32, rh: i32, color: [u8; 4]) {
-        let (rx, ry, rw, rh) = (self.s(rx), self.s(ry), self.s(rw), self.s(rh));
+        let (rx, ry, rw, rh) = (self.sx(rx), self.sy(ry), self.s(rw), self.s(rh));
         let w = self.inner.width;
         let h = self.inner.height;
         // Top and bottom horizontal lines
@@ -508,7 +607,7 @@ impl<'a> DecorationCanvas<'a> {
     }
 
     fn draw_cross(&mut self, x: i32, y: i32, size: i32, color: [u8; 4]) {
-        let (x, y, size) = (self.s(x), self.s(y), self.s(size));
+        let (x, y, size) = (self.sx(x), self.sy(y), self.s(size));
         let w = self.inner.width;
         let h = self.inner.height;
         for i in 0..size {
@@ -526,7 +625,7 @@ impl<'a> DecorationCanvas<'a> {
     }
 
     fn draw_resize_grip(&mut self, x: i32, y: i32, size: i32, color: [u8; 4]) {
-        let (x, y, size) = (self.s(x), self.s(y), self.s(size));
+        let (x, y, size) = (self.sx(x), self.sy(y), self.s(size));
         let w = self.inner.width;
         let h = self.inner.height;
         for d in [3, 6, 9] {

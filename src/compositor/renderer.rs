@@ -73,13 +73,17 @@ impl TermwayRenderer {
         let mut any_surface_elems = false;
 
         let scale = state.scale;
+        let vp_x = state.viewport_x;
+        let vp_y = state.viewport_y;
         let to_phys = |p: Point<i32, smithay::utils::Logical>| -> Point<i32, Physical> {
+            let sx = p.x - vp_x;
+            let sy = p.y - vp_y;
             if (scale - 1.0).abs() < 1e-5 {
-                Point::from((p.x, p.y))
+                Point::from((sx, sy))
             } else {
                 Point::from((
-                    (p.x as f64 * scale).round() as i32,
-                    (p.y as f64 * scale).round() as i32,
+                    (sx as f64 * scale).round() as i32,
+                    (sy as f64 * scale).round() as i32,
                 ))
             }
         };
@@ -242,7 +246,7 @@ impl TermwayRenderer {
                     render_elements_from_surface_tree(
                         &mut self.renderer,
                         surface,
-                        (0, 0),
+                        to_phys(Point::from((0, 0))),
                         scale,
                         1.0,
                         smithay::backend::renderer::element::Kind::Unspecified,
@@ -281,12 +285,13 @@ impl TermwayRenderer {
                 let _ = frame.finish()?;
                 drop(target);
 
-                self.decoration_renderer.draw_decorations(
+                self.decoration_renderer.draw_decorations_at_viewport(
                     &mut self.buffer,
                     self.width,
                     self.height,
                     window,
                     scale,
+                    Point::from((vp_x, vp_y)),
                 );
 
                 target = self.renderer.bind(&mut self.buffer)?;
@@ -313,6 +318,15 @@ impl TermwayRenderer {
 
         let _ = frame.finish()?;
         drop(target);
+
+        if state.is_virtual_panning() {
+            self.decoration_renderer.draw_viewport_indicators(
+                &mut self.buffer,
+                self.width,
+                self.height,
+                state,
+            );
+        }
 
         // 5. Draw startup splash screen if active
         if state.show_splash {
