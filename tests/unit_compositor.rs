@@ -2728,3 +2728,289 @@ fn test_phase36_virtual_desktop_panning_and_coordinates() {
         "viewport indicator should be rendered at right edge"
     );
 }
+
+#[test]
+fn test_phase37_ime_preedit_hud_and_pointer_capture() {
+    use smithay::input::pointer::{
+        AxisFrame, ButtonEvent, Focus, GestureHoldBeginEvent, GestureHoldEndEvent,
+        GesturePinchBeginEvent, GesturePinchEndEvent, GesturePinchUpdateEvent,
+        GestureSwipeBeginEvent, GestureSwipeEndEvent, GestureSwipeUpdateEvent, GrabStartData,
+        MotionEvent, PointerGrab, PointerInnerHandle, RelativeMotionEvent,
+    };
+    use smithay::input::SeatHandler;
+    use smithay::reexports::wayland_server::Client;
+    use smithay::utils::{Logical, Point, Rectangle, Size, SERIAL_COUNTER};
+    use smithay::wayland::compositor::{RectangleKind, RegionAttributes};
+    use std::sync::{Arc, Mutex};
+    use termway::compositor::input::{clamp_point_to_confinement, dispatch_mouse_event};
+    use termway::compositor::state::ImePreeditState;
+    use termway::compositor::Taskbar;
+    use termway::protocol::{MouseAction, MouseButton, MouseEvent};
+
+    // 1. Verify pointer constraints + relative pointer manager registration
+    let display = Display::<TermwayState>::new().expect("Failed to create Wayland Display");
+    let dh = display.handle();
+    let mut state = TermwayState::new(&dh, 800, 600, true);
+    let _pc_id = state.pointer_constraints_state.global();
+    let _rp_id = state.relative_pointer_manager_state.global();
+    let _: Option<Client> = None;
+
+    // 2. Verify PointerGrab::relative_motion receives exact (dx, dy) deltas and zero calls on duplicate Move
+    struct RelGrab {
+        deltas: Arc<Mutex<Vec<(f64, f64)>>>,
+        start_data: GrabStartData<TermwayState>,
+    }
+
+    impl PointerGrab<TermwayState> for RelGrab {
+        fn motion(
+            &mut self,
+            data: &mut TermwayState,
+            handle: &mut PointerInnerHandle<'_, TermwayState>,
+            focus: Option<(
+                <TermwayState as SeatHandler>::PointerFocus,
+                Point<f64, Logical>,
+            )>,
+            event: &MotionEvent,
+        ) {
+            handle.motion(data, focus, event);
+        }
+
+        fn relative_motion(
+            &mut self,
+            data: &mut TermwayState,
+            handle: &mut PointerInnerHandle<'_, TermwayState>,
+            focus: Option<(
+                <TermwayState as SeatHandler>::PointerFocus,
+                Point<f64, Logical>,
+            )>,
+            event: &RelativeMotionEvent,
+        ) {
+            self.deltas
+                .lock()
+                .unwrap()
+                .push((event.delta.x, event.delta.y));
+            handle.relative_motion(data, focus, event);
+        }
+
+        fn button(
+            &mut self,
+            data: &mut TermwayState,
+            handle: &mut PointerInnerHandle<'_, TermwayState>,
+            event: &ButtonEvent,
+        ) {
+            handle.button(data, event);
+        }
+
+        fn axis(
+            &mut self,
+            data: &mut TermwayState,
+            handle: &mut PointerInnerHandle<'_, TermwayState>,
+            details: AxisFrame,
+        ) {
+            handle.axis(data, details);
+        }
+
+        fn frame(
+            &mut self,
+            data: &mut TermwayState,
+            handle: &mut PointerInnerHandle<'_, TermwayState>,
+        ) {
+            handle.frame(data);
+        }
+
+        fn gesture_swipe_begin(
+            &mut self,
+            _data: &mut TermwayState,
+            _handle: &mut PointerInnerHandle<'_, TermwayState>,
+            _event: &GestureSwipeBeginEvent,
+        ) {
+        }
+        fn gesture_swipe_update(
+            &mut self,
+            _data: &mut TermwayState,
+            _handle: &mut PointerInnerHandle<'_, TermwayState>,
+            _event: &GestureSwipeUpdateEvent,
+        ) {
+        }
+        fn gesture_swipe_end(
+            &mut self,
+            _data: &mut TermwayState,
+            _handle: &mut PointerInnerHandle<'_, TermwayState>,
+            _event: &GestureSwipeEndEvent,
+        ) {
+        }
+        fn gesture_pinch_begin(
+            &mut self,
+            _data: &mut TermwayState,
+            _handle: &mut PointerInnerHandle<'_, TermwayState>,
+            _event: &GesturePinchBeginEvent,
+        ) {
+        }
+        fn gesture_pinch_update(
+            &mut self,
+            _data: &mut TermwayState,
+            _handle: &mut PointerInnerHandle<'_, TermwayState>,
+            _event: &GesturePinchUpdateEvent,
+        ) {
+        }
+        fn gesture_pinch_end(
+            &mut self,
+            _data: &mut TermwayState,
+            _handle: &mut PointerInnerHandle<'_, TermwayState>,
+            _event: &GesturePinchEndEvent,
+        ) {
+        }
+        fn gesture_hold_begin(
+            &mut self,
+            _data: &mut TermwayState,
+            _handle: &mut PointerInnerHandle<'_, TermwayState>,
+            _event: &GestureHoldBeginEvent,
+        ) {
+        }
+        fn gesture_hold_end(
+            &mut self,
+            _data: &mut TermwayState,
+            _handle: &mut PointerInnerHandle<'_, TermwayState>,
+            _event: &GestureHoldEndEvent,
+        ) {
+        }
+        fn start_data(&self) -> &GrabStartData<TermwayState> {
+            &self.start_data
+        }
+        fn unset(&mut self, _data: &mut TermwayState) {}
+    }
+
+    state.pixel_mouse = true;
+    let deltas = Arc::new(Mutex::new(Vec::new()));
+    let ptr = state.pointer.clone();
+    ptr.set_grab(
+        &mut state,
+        RelGrab {
+            deltas: Arc::clone(&deltas),
+            start_data: GrabStartData {
+                focus: None,
+                button: 0,
+                location: Point::from((0.0, 0.0)),
+            },
+        },
+        SERIAL_COUNTER.next_serial(),
+        Focus::Keep,
+    );
+
+    let mut child = None;
+    dispatch_mouse_event(
+        &mut state,
+        800,
+        600,
+        80,
+        24,
+        &MouseEvent {
+            button: MouseButton::None,
+            action: MouseAction::Move,
+            col: 101,
+            row: 101,
+            shift: false,
+            meta: false,
+            ctrl: false,
+        },
+        &mut child,
+    );
+    assert!(deltas.lock().unwrap().is_empty());
+
+    dispatch_mouse_event(
+        &mut state,
+        800,
+        600,
+        80,
+        24,
+        &MouseEvent {
+            button: MouseButton::None,
+            action: MouseAction::Move,
+            col: 126,
+            row: 91,
+            shift: false,
+            meta: false,
+            ctrl: false,
+        },
+        &mut child,
+    );
+    assert_eq!(deltas.lock().unwrap().as_slice(), &[(25.0, -10.0)]);
+
+    // Duplicate move emits no relative_motion delta
+    deltas.lock().unwrap().clear();
+    dispatch_mouse_event(
+        &mut state,
+        800,
+        600,
+        80,
+        24,
+        &MouseEvent {
+            button: MouseButton::None,
+            action: MouseAction::Move,
+            col: 126,
+            row: 91,
+            shift: false,
+            meta: false,
+            ctrl: false,
+        },
+        &mut child,
+    );
+    assert!(deltas.lock().unwrap().is_empty());
+
+    // 3. clamp_point_to_confinement with full surface bounds and custom RegionAttributes
+    let p_bounds = clamp_point_to_confinement(
+        Point::from((500.0, -10.0)),
+        Point::from((100.0, 50.0)),
+        Size::from((200, 100)),
+        None,
+    );
+    assert_eq!(p_bounds, Point::from((299.0, 50.0)));
+
+    let custom_reg = RegionAttributes {
+        rects: vec![(
+            RectangleKind::Add,
+            Rectangle::new((10, 20).into(), (40, 30).into()),
+        )],
+    };
+    let p_reg = clamp_point_to_confinement(
+        Point::from((100.0, 120.0)),
+        Point::from((100.0, 50.0)),
+        Size::from((200, 100)),
+        Some(&custom_reg),
+    );
+    assert_eq!(p_reg, Point::from((110.0, 99.0)));
+
+    // 4. IME preedit HUD rendering, taskbar badge, and commit flash expiration
+    state.show_splash = false;
+    state.ime_preedit = Some(ImePreeditState {
+        text: "日本語".to_string(),
+        cursor_begin: 0,
+        cursor_end: 3,
+        is_commit_flash: false,
+        updated_at: std::time::Instant::now(),
+    });
+    let mut taskbar = Taskbar::new();
+    let bar = taskbar
+        .build_full(&[], false, "Kitty", 80, None, Some("日本語"))
+        .expect("taskbar should render IME preedit badge");
+    assert!(bar.contains("[IME: 日本語]"));
+
+    let mut renderer = TermwayRenderer::new(800, 600).expect("renderer");
+    let pixels = renderer.render(&state).expect("render with IME HUD");
+    // Fallback HUD is drawn near bottom-left (x=12.., y=600-18-10=572..) with amber border [240, 185, 70]
+    let hud_off = (572 * 800 + 14) * 4;
+    assert_eq!(pixels[hud_off], 240);
+    assert_eq!(pixels[hud_off + 1], 185);
+    assert_eq!(pixels[hud_off + 2], 70);
+
+    // Expired commit flash is cleared by expire_ime_commit_flash()
+    state.ime_preedit = Some(ImePreeditState {
+        text: "確定".to_string(),
+        cursor_begin: 0,
+        cursor_end: 0,
+        is_commit_flash: true,
+        updated_at: std::time::Instant::now() - std::time::Duration::from_millis(800),
+    });
+    assert!(state.expire_ime_commit_flash());
+    assert!(state.ime_preedit.is_none());
+}

@@ -23,7 +23,7 @@ use smithay::{
         protocol::{wl_shm, wl_surface::WlSurface},
         DisplayHandle,
     },
-    utils::{Logical, Point, Transform},
+    utils::{Logical, Point, Rectangle, Transform},
     wayland::{
         compositor::{
             with_surface_tree_downward, CompositorClientState, CompositorState, SurfaceAttributes,
@@ -31,7 +31,9 @@ use smithay::{
         },
         cursor_shape::CursorShapeManagerState,
         output::OutputManagerState,
+        pointer_constraints::{with_pointer_constraint, PointerConstraintsState},
         presentation::PresentationState,
+        relative_pointer::RelativePointerManagerState,
         selection::{data_device::DataDeviceState, primary_selection::PrimarySelectionState},
         shell::xdg::{decoration::XdgDecorationState, XdgShellState},
         shm::ShmState,
@@ -45,6 +47,18 @@ pub struct TrackedTextInput {
     pub serial: u32,
     pub enabled: bool,
     pub pending_enable: Option<bool>,
+    pub pending_cursor_rect: Option<Rectangle<i32, Logical>>,
+    pub cursor_rect: Option<Rectangle<i32, Logical>>,
+}
+
+/// Active `zwp_text_input_v3` preedit or brief commit flash shown in the IME HUD.
+#[derive(Debug, Clone)]
+pub struct ImePreeditState {
+    pub text: String,
+    pub cursor_begin: i32,
+    pub cursor_end: i32,
+    pub is_commit_flash: bool,
+    pub updated_at: std::time::Instant,
 }
 
 #[derive(Debug, Clone)]
@@ -85,10 +99,15 @@ pub struct TermwayState {
     pub xdg_activation_state: XdgActivationState,
     pub presentation_state: PresentationState,
     pub presentation_seq: u64,
+    pub pointer_constraints_state: PointerConstraintsState,
+    pub relative_pointer_manager_state: RelativePointerManagerState,
+    pub last_raw_pointer_loc: Option<Point<f64, Logical>>,
+    pub locked_cursor_hint: Option<Point<f64, Logical>>,
     pub data_device_state: DataDeviceState,
     pub primary_selection_state: PrimarySelectionState,
     pub focused_surface: Option<WlSurface>,
     pub text_inputs: Vec<TrackedTextInput>,
+    pub ime_preedit: Option<ImePreeditState>,
     pub clipboard_text: Vec<u8>,
     pub primary_selection_text: Vec<u8>,
     pub base_keymap_string: String,
@@ -170,6 +189,8 @@ impl TermwayState {
         let cursor_shape_manager_state = CursorShapeManagerState::new::<Self>(dh);
         let xdg_activation_state = XdgActivationState::new::<Self>(dh);
         let presentation_state = PresentationState::new::<Self>(dh, libc::CLOCK_MONOTONIC as u32);
+        let pointer_constraints_state = PointerConstraintsState::new::<Self>(dh);
+        let relative_pointer_manager_state = RelativePointerManagerState::new::<Self>(dh);
         let xwayland_shell_state =
             smithay::wayland::xwayland_shell::XWaylandShellState::new::<Self>(dh);
         let fractional_scale_manager_state =
@@ -240,10 +261,15 @@ impl TermwayState {
             xdg_activation_state,
             presentation_state,
             presentation_seq: 0,
+            pointer_constraints_state,
+            relative_pointer_manager_state,
+            last_raw_pointer_loc: None,
+            locked_cursor_hint: None,
             data_device_state,
             primary_selection_state,
             focused_surface: None,
             text_inputs: Vec::new(),
+            ime_preedit: None,
             clipboard_text: Vec::new(),
             primary_selection_text: Vec::new(),
             base_keymap_string: String::new(),
@@ -535,6 +561,54 @@ impl TermwayState {
         self.set_viewport(nx, ny)
     }
 
+    /// Returns the window-origin + cursor-local rectangle for the active `zwp_text_input_v3`, if set.
+    pub fn active_text_input_cursor_rect(
+        &self,
+    ) -> Option<(Point<i32, Logical>, Rectangle<i32, Logical>)> {
+        use smithay::reexports::wayland_server::Resource;
+        let focus = self.focused_surface.as_ref()?;
+        let ti = self.text_inputs.iter().find(|ti| {
+            ti.instance.is_alive()
+                && ti.instance.id().same_client_as(&focus.id())
+                && (ti.enabled || ti.pending_enable == Some(true))
+                && ti.cursor_rect.is_some()
+        })?;
+        let rect = ti.cursor_rect?;
+        let win_origin = self
+            .wm
+            .windows
+            .iter()
+            .find(|w| self.surface_for_managed_window(w).as_ref() == Some(focus))
+            .map(|w| w.loc)
+            .unwrap_or_else(|| Point::from((0, 0)));
+        Some((win_origin, rect))
+    }
+
+    /// Expires a temporary IME commit flash after 600ms and marks the compositor dirty.
+    pub fn expire_ime_commit_flash(&mut self) -> bool {
+        if self.ime_preedit.as_ref().is_some_and(|p| {
+            p.is_commit_flash && p.updated_at.elapsed() >= std::time::Duration::from_millis(600)
+        }) {
+            self.ime_preedit = None;
+            self.needs_clear = true;
+            self.dirty = true;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Deactivates any active pointer lock or confinement held on `surface`.
+    pub fn deactivate_pointer_constraint_on(&mut self, surface: &WlSurface) {
+        with_pointer_constraint(surface, &self.pointer, |constraint| {
+            if let Some(c) = constraint {
+                if c.is_active() {
+                    c.deactivate();
+                }
+            }
+        });
+    }
+
     /// Dismisses the startup splash screen (no-op if already hidden).
     pub fn dismiss_splash(&mut self) {
         if self.show_splash {
@@ -546,6 +620,15 @@ impl TermwayState {
     pub fn minimize_window(&mut self, id: usize) {
         if !self.enable_wm {
             return;
+        }
+        if let Some(surf) = self
+            .wm
+            .windows
+            .iter()
+            .find(|w| w.id == id)
+            .and_then(|w| self.surface_for_managed_window(w))
+        {
+            self.deactivate_pointer_constraint_on(&surf);
         }
         self.wm.set_minimized(id, true);
         // Focus the next available non-minimized window (from top to bottom of Z-order)

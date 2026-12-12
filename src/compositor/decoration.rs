@@ -277,6 +277,78 @@ impl DecorationRenderer {
         }
     }
 
+    /// Renders a lightweight IME preedit / commit-flash overlay HUD anchored below the active
+    /// `zwp_text_input_v3` cursor rectangle (or bottom-left fallback when unset).
+    pub fn draw_ime_preedit_hud(
+        &self,
+        target_image: &mut Image<'static, 'static>,
+        screen_w: u32,
+        screen_h: u32,
+        state: &TermwayState,
+    ) {
+        let Some(ref preedit) = state.ime_preedit else {
+            return;
+        };
+        if preedit.text.is_empty() || screen_w < 80 || screen_h < 32 {
+            return;
+        }
+
+        let safe_text = crate::terminal::sanitize_terminal_text(&preedit.text);
+        let prefix = if preedit.is_commit_flash {
+            "OK: "
+        } else {
+            "IME: "
+        };
+        let mut ascii_label = String::from(prefix);
+        for ch in safe_text.chars() {
+            if ch.is_ascii() && !ch.is_ascii_control() {
+                ascii_label.push(ch);
+            } else {
+                ascii_label.push('*');
+            }
+        }
+        let max_label_chars = ((screen_w as i32 - 24) / 8).clamp(8, 36) as usize;
+        let visible_chars = ascii_label.chars().count().min(max_label_chars);
+        let box_w = (visible_chars as i32 * 8 + 12).clamp(64, screen_w as i32 - 8);
+        let box_h = 18;
+
+        let scale = state.scale.max(0.1);
+        let (anchor_x, anchor_y) = match state.active_text_input_cursor_rect() {
+            Some((win_origin, rect)) => {
+                let lx = win_origin.x + rect.loc.x - state.viewport_x;
+                let ly = win_origin.y + rect.loc.y + rect.size.h + 4 - state.viewport_y;
+                (
+                    (lx as f64 * scale).round() as i32,
+                    (ly as f64 * scale).round() as i32,
+                )
+            }
+            None => (12, screen_h as i32 - box_h - 10),
+        };
+        let px = anchor_x.clamp(4, (screen_w as i32 - box_w - 4).max(4));
+        let py = anchor_y.clamp(4, (screen_h as i32 - box_h - 4).max(4));
+
+        let stride = target_image.stride();
+        let data_ptr = unsafe { target_image.data() };
+        let slice = unsafe {
+            std::slice::from_raw_parts_mut(data_ptr as *mut u8, (screen_h as usize) * stride)
+        };
+        let mut canvas =
+            DecorationCanvas::new(slice, stride, screen_w as i32, screen_h as i32, 1.0);
+        let bg = [24, 28, 38, 255];
+        let border = if preedit.is_commit_flash {
+            [80, 210, 120, 255]
+        } else {
+            [240, 185, 70, 255]
+        };
+        let fg = [240, 245, 255, 255];
+
+        canvas.fill_rect(px, py, box_w, box_h, bg);
+        canvas.draw_rect_outline(px, py, box_w, box_h, border);
+        canvas
+            .inner
+            .render_text(px + 6, py + 5, &ascii_label, fg, max_label_chars);
+    }
+
     /// Renders a borderless, futuristic startup splash screen featuring a large gradient logo
     /// and Linux kernel / systemd style boot telemetry logs below.
     pub fn draw_splash(

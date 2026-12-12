@@ -16,7 +16,7 @@ impl Drop for ClipboardReaderGuard {
 }
 
 use smithay::{
-    input::{Seat, SeatHandler, SeatState},
+    input::{pointer::PointerHandle, Seat, SeatHandler, SeatState},
     reexports::{
         wayland_protocols::wp::text_input::zv3::server::{
             zwp_text_input_manager_v3::{self, ZwpTextInputManagerV3},
@@ -27,7 +27,9 @@ use smithay::{
             Resource,
         },
     },
+    utils::{Logical, Point, Rectangle},
     wayland::{
+        pointer_constraints::{with_pointer_constraint, PointerConstraintsHandler},
         selection::{
             data_device::{
                 ClientDndGrabHandler, DataDeviceHandler, DataDeviceState, ServerDndGrabHandler,
@@ -57,8 +59,11 @@ impl SeatHandler for TermwayState {
         self.text_inputs.retain(|ti| ti.instance.is_alive());
         let new_focus = focused.cloned();
         if self.focused_surface != new_focus {
-            if let Some(ref old_surface) = self.focused_surface {
+            self.ime_preedit = None;
+            let prev_focus = self.focused_surface.take();
+            if let Some(ref old_surface) = prev_focus {
                 if old_surface.is_alive() {
+                    self.deactivate_pointer_constraint_on(old_surface);
                     for ti in &mut self.text_inputs {
                         if ti.instance.id().same_client_as(&old_surface.id()) {
                             ti.instance.leave(old_surface);
@@ -115,6 +120,30 @@ impl SeatHandler for TermwayState {
 
 impl TabletSeatHandler for TermwayState {}
 
+impl PointerConstraintsHandler for TermwayState {
+    fn new_constraint(&mut self, surface: &WlSurface, pointer: &PointerHandle<Self>) {
+        let is_focused = pointer.current_focus().as_ref() == Some(surface);
+        if is_focused {
+            with_pointer_constraint(surface, pointer, |constraint| {
+                if let Some(c) = constraint {
+                    if !c.is_active() {
+                        c.activate();
+                    }
+                }
+            });
+        }
+    }
+
+    fn cursor_position_hint(
+        &mut self,
+        _surface: &WlSurface,
+        _pointer: &PointerHandle<Self>,
+        location: Point<f64, Logical>,
+    ) {
+        self.locked_cursor_hint = Some(location);
+    }
+}
+
 // 6. zwp_text_input_v3 (Wayland native IME / UTF-8 text input)
 impl GlobalDispatch<ZwpTextInputManagerV3, ()> for TermwayState {
     fn bind(
@@ -151,6 +180,8 @@ impl smithay::reexports::wayland_server::Dispatch<ZwpTextInputManagerV3, ()> for
                 serial: 0,
                 enabled: false,
                 pending_enable: None,
+                pending_cursor_rect: None,
+                cursor_rect: None,
             });
         }
     }
@@ -182,10 +213,25 @@ impl smithay::reexports::wayland_server::Dispatch<ZwpTextInputV3, ()> for Termwa
                 zwp_text_input_v3::Request::Disable => {
                     ti.pending_enable = Some(false);
                 }
+                zwp_text_input_v3::Request::SetCursorRectangle {
+                    x,
+                    y,
+                    width,
+                    height,
+                } => {
+                    ti.pending_cursor_rect =
+                        Some(Rectangle::new((x, y).into(), (width, height).into()));
+                }
                 zwp_text_input_v3::Request::Commit => {
                     ti.serial = ti.serial.wrapping_add(1);
                     if let Some(en) = ti.pending_enable.take() {
                         ti.enabled = en;
+                        if !en {
+                            state.ime_preedit = None;
+                        }
+                    }
+                    if let Some(rect) = ti.pending_cursor_rect.take() {
+                        ti.cursor_rect = Some(rect);
                     }
                 }
                 _ => {}

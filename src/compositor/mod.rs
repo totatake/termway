@@ -1111,6 +1111,7 @@ impl TermwayCompositor {
             self.state.process_pending_selection_reads();
             let _ = self.display.flush_clients();
             self.state.popups.cleanup();
+            self.state.expire_ime_commit_flash();
 
             // F. Render if damaged and frame pacing interval has elapsed
             // Allow a 500us sub-millisecond tolerance so integer millisecond timer wakeup jitter
@@ -1135,12 +1136,19 @@ impl TermwayCompositor {
                     self.state.width,
                     self.state.height,
                 ));
-                let taskbar = self.taskbar.build_with_viewport(
+                let ime_text = self
+                    .state
+                    .ime_preedit
+                    .as_ref()
+                    .filter(|p| !p.is_commit_flash && !p.text.is_empty())
+                    .map(|p| p.text.as_str());
+                let taskbar = self.taskbar.build_full(
                     &self.state.wm.windows,
                     self.state.enable_wm,
                     self.backend.name(),
                     self.term_cols,
                     viewport_info,
+                    ime_text,
                 );
                 let t_r0 = std::time::Instant::now();
                 let fid = if crate::trace::enabled() {

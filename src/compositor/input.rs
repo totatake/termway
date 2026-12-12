@@ -2,14 +2,18 @@ use smithay::{
     backend::input::{Axis, AxisSource, ButtonState, KeyState, Keycode},
     input::{
         keyboard::FilterResult,
-        pointer::{AxisFrame, ButtonEvent, MotionEvent},
+        pointer::{AxisFrame, ButtonEvent, MotionEvent, RelativeMotionEvent},
     },
     reexports::wayland_server::protocol::wl_surface::WlSurface,
     utils::{Logical, Point, Rectangle, Size, SERIAL_COUNTER},
+    wayland::{
+        compositor::{RectangleKind, RegionAttributes},
+        pointer_constraints::{with_pointer_constraint, PointerConstraint},
+    },
 };
 use std::process::Child;
 
-use super::state::TermwayState;
+use super::state::{ImePreeditState, TermwayState};
 use super::window::{ManagedWindow, WindowDragState, WindowSurface};
 use crate::protocol::{KeyCode, MouseAction, MouseButton, MouseEvent};
 
@@ -388,6 +392,53 @@ pub fn build_patched_xkb_keymap(
     Some(out)
 }
 
+/// Updates active composition preedit via `zwp_text_input_v3` and stores HUD state.
+pub fn set_preedit_via_text_input_v3(
+    state: &mut TermwayState,
+    text: &str,
+    cursor_begin: i32,
+    cursor_end: i32,
+) -> bool {
+    use smithay::reexports::wayland_server::Resource;
+    state.text_inputs.retain(|ti| ti.instance.is_alive());
+    let Some(ref focus) = state.focused_surface else {
+        return false;
+    };
+    if !focus.is_alive() {
+        return false;
+    }
+    let focus_id = focus.id();
+    let mut updated = false;
+    for ti in &state.text_inputs {
+        if ti.instance.id().same_client_as(&focus_id)
+            && (ti.enabled || ti.pending_enable == Some(true))
+        {
+            ti.instance.preedit_string(
+                (!text.is_empty()).then(|| text.to_string()),
+                cursor_begin,
+                cursor_end,
+            );
+            ti.instance.done(ti.serial);
+            updated = true;
+        }
+    }
+    if updated {
+        state.ime_preedit = if text.is_empty() {
+            None
+        } else {
+            Some(ImePreeditState {
+                text: text.to_string(),
+                cursor_begin,
+                cursor_end,
+                is_commit_flash: false,
+                updated_at: std::time::Instant::now(),
+            })
+        };
+        state.dirty = true;
+    }
+    updated
+}
+
 /// Attempts to commit `text` directly via Wayland `zwp_text_input_v3` if the focused client
 /// has an enabled `ZwpTextInputV3` instance.
 pub fn commit_via_text_input_v3(state: &mut TermwayState, text: &str) -> bool {
@@ -399,16 +450,33 @@ pub fn commit_via_text_input_v3(state: &mut TermwayState, text: &str) -> bool {
     if !focus.is_alive() {
         return false;
     }
+    let had_preedit = state
+        .ime_preedit
+        .as_ref()
+        .is_some_and(|p| !p.is_commit_flash);
     let focus_id = focus.id();
     let mut committed = false;
     for ti in &state.text_inputs {
         if ti.instance.id().same_client_as(&focus_id)
             && (ti.enabled || ti.pending_enable == Some(true))
         {
+            if had_preedit {
+                ti.instance.preedit_string(None, 0, 0);
+            }
             ti.instance.commit_string(Some(text.to_string()));
             ti.instance.done(ti.serial);
             committed = true;
         }
+    }
+    if committed {
+        state.ime_preedit = Some(ImePreeditState {
+            text: text.to_string(),
+            cursor_begin: 0,
+            cursor_end: 0,
+            is_commit_flash: true,
+            updated_at: std::time::Instant::now(),
+        });
+        state.dirty = true;
     }
     committed
 }
@@ -696,6 +764,43 @@ fn pointer_motion_needed(
         || pointer.current_location() != loc
 }
 
+/// Clamps `point` (virtual desktop logical coords) to a pointer confinement region or surface bounds.
+pub fn clamp_point_to_confinement(
+    point: Point<f64, Logical>,
+    surface_origin: Point<f64, Logical>,
+    surface_size: Size<i32, Logical>,
+    region: Option<&RegionAttributes>,
+) -> Point<f64, Logical> {
+    let mut min_x = i32::MAX;
+    let mut min_y = i32::MAX;
+    let mut max_x = i32::MIN;
+    let mut max_y = i32::MIN;
+    let mut has_add = false;
+
+    if let Some(reg) = region {
+        for (kind, rect) in &reg.rects {
+            if matches!(kind, RectangleKind::Add) && rect.size.w > 0 && rect.size.h > 0 {
+                has_add = true;
+                min_x = min_x.min(rect.loc.x);
+                min_y = min_y.min(rect.loc.y);
+                max_x = max_x.max(rect.loc.x + rect.size.w);
+                max_y = max_y.max(rect.loc.y + rect.size.h);
+            }
+        }
+    }
+
+    if !has_add {
+        min_x = 0;
+        min_y = 0;
+        max_x = surface_size.w.max(1);
+        max_y = surface_size.h.max(1);
+    }
+
+    let local_x = (point.x - surface_origin.x).clamp(min_x as f64, (max_x - 1).max(min_x) as f64);
+    let local_y = (point.y - surface_origin.y).clamp(min_y as f64, (max_y - 1).max(min_y) as f64);
+    Point::from((surface_origin.x + local_x, surface_origin.y + local_y))
+}
+
 /// Sends `pointer.motion` and keeps `state.last_pointer_surface_origin` synchronized.
 fn send_pointer_motion(
     pointer: &smithay::input::pointer::PointerHandle<TermwayState>,
@@ -913,17 +1018,127 @@ pub fn dispatch_mouse_event(
                 }
             }
 
-            // 2. Normal pointer motion: check popups, managed windows, and fallback
-            let focus = find_pointer_focus(state, loc_i32);
-            if pointer_motion_needed(&pointer, state, &focus, loc) {
-                let motion = MotionEvent {
-                    location: loc,
-                    serial,
-                    time,
-                };
-                send_pointer_motion(&pointer, state, focus.clone(), &motion);
-                pointer.frame(state);
+            // 2. Normal pointer motion: check active pointer constraints, relative motion, and focus
+            let raw_delta = state
+                .last_raw_pointer_loc
+                .map(|prev| Point::from((loc.x - prev.x, loc.y - prev.y)));
+            state.last_raw_pointer_loc = Some(loc);
+            let utime = state.start_time.elapsed().as_micros() as u64;
+            let has_delta = raw_delta.is_some_and(|d| d.x != 0.0 || d.y != 0.0);
+
+            enum ConstraintAction {
+                None,
+                Locked(WlSurface),
+                Confined(Point<f64, Logical>),
             }
+
+            let constraint_action = if let Some(cur_surface) = pointer.current_focus() {
+                let cur_origin = state
+                    .last_pointer_surface_origin
+                    .unwrap_or_else(|| Point::from((0.0, 0.0)));
+                let cur_size = state
+                    .wm
+                    .windows
+                    .iter()
+                    .find(|w| state.surface_for_managed_window(w).as_ref() == Some(&cur_surface))
+                    .map(|w| w.size)
+                    .unwrap_or_else(|| Size::from((state.width as i32, state.height as i32)));
+                with_pointer_constraint(&cur_surface, &pointer, |constraint| match constraint {
+                    Some(c) if c.is_active() => match &*c {
+                        PointerConstraint::Locked(_) => {
+                            ConstraintAction::Locked(cur_surface.clone())
+                        }
+                        PointerConstraint::Confined(confined) => {
+                            ConstraintAction::Confined(clamp_point_to_confinement(
+                                loc,
+                                cur_origin,
+                                cur_size,
+                                confined.region(),
+                            ))
+                        }
+                    },
+                    _ => ConstraintAction::None,
+                })
+            } else {
+                ConstraintAction::None
+            };
+
+            let focus = match constraint_action {
+                ConstraintAction::Locked(locked_surf) => {
+                    if let Some(d) = raw_delta.filter(|_| has_delta) {
+                        let rel = RelativeMotionEvent {
+                            delta: d,
+                            delta_unaccel: d,
+                            utime,
+                        };
+                        let locked_origin = state
+                            .last_pointer_surface_origin
+                            .unwrap_or_else(|| Point::from((0.0, 0.0)));
+                        pointer.relative_motion(state, Some((locked_surf, locked_origin)), &rel);
+                        pointer.frame(state);
+                    }
+                    return;
+                }
+                ConstraintAction::Confined(clamped_loc) => {
+                    let clamped_i32 =
+                        Point::<i32, Logical>::from((clamped_loc.x as i32, clamped_loc.y as i32));
+                    let focus = find_pointer_focus(state, clamped_i32);
+                    let motion_needed = pointer_motion_needed(&pointer, state, &focus, clamped_loc);
+                    if motion_needed || has_delta {
+                        if let Some(d) = raw_delta.filter(|_| has_delta) {
+                            let rel = RelativeMotionEvent {
+                                delta: d,
+                                delta_unaccel: d,
+                                utime,
+                            };
+                            pointer.relative_motion(state, focus.clone(), &rel);
+                        }
+                        if motion_needed {
+                            let motion = MotionEvent {
+                                location: clamped_loc,
+                                serial,
+                                time,
+                            };
+                            send_pointer_motion(&pointer, state, focus.clone(), &motion);
+                        }
+                        pointer.frame(state);
+                    }
+                    focus
+                }
+                ConstraintAction::None => {
+                    let focus = find_pointer_focus(state, loc_i32);
+                    if let Some((ref f_surf, _)) = focus {
+                        with_pointer_constraint(f_surf, &pointer, |constraint| {
+                            if let Some(c) = constraint {
+                                if !c.is_active() {
+                                    c.activate();
+                                }
+                            }
+                        });
+                    }
+                    let motion_needed = pointer_motion_needed(&pointer, state, &focus, loc);
+                    if motion_needed || has_delta {
+                        if let Some(d) = raw_delta.filter(|_| has_delta) {
+                            let rel = RelativeMotionEvent {
+                                delta: d,
+                                delta_unaccel: d,
+                                utime,
+                            };
+                            pointer.relative_motion(state, focus.clone(), &rel);
+                        }
+                        if motion_needed {
+                            let motion = MotionEvent {
+                                location: loc,
+                                serial,
+                                time,
+                            };
+                            send_pointer_motion(&pointer, state, focus.clone(), &motion);
+                        }
+                        pointer.frame(state);
+                    }
+                    focus
+                }
+            };
 
             if crate::trace::input_enabled() {
                 let coords = (((loc_x as i32) as u32) << 16) | (((loc_y as i32) as u32) & 0xFFFF);

@@ -327,6 +327,14 @@ impl TermwayRenderer {
                 state,
             );
         }
+        if state.ime_preedit.is_some() {
+            self.decoration_renderer.draw_ime_preedit_hud(
+                &mut self.buffer,
+                self.width,
+                self.height,
+                state,
+            );
+        }
 
         // 5. Draw startup splash screen if active
         if state.show_splash {

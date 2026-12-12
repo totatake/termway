@@ -68,8 +68,30 @@ impl Taskbar {
         term_cols: u16,
         viewport_info: Option<(i32, i32, u32, u32)>,
     ) -> Option<String> {
+        self.build_full(
+            windows,
+            enable_wm,
+            backend_name,
+            term_cols,
+            viewport_info,
+            None,
+        )
+    }
+
+    /// Builds the bottom row taskbar string with optional virtual-desktop pan controls and
+    /// active `zwp_text_input_v3` IME preedit indicator.
+    pub fn build_full(
+        &mut self,
+        windows: &[ManagedWindow],
+        enable_wm: bool,
+        backend_name: &str,
+        term_cols: u16,
+        viewport_info: Option<(i32, i32, u32, u32)>,
+        ime_preedit: Option<&str>,
+    ) -> Option<String> {
         let show_windows = enable_wm && !windows.is_empty();
-        if !show_windows && viewport_info.is_none() {
+        let show_ime = ime_preedit.is_some_and(|s| !s.is_empty());
+        if !show_windows && viewport_info.is_none() && !show_ime {
             self.chips.clear();
             self.pan_controls.clear();
             return None;
@@ -91,6 +113,19 @@ impl Taskbar {
         let mut pan_controls = Vec::new();
         let mut out = String::new();
         let mut cur_col: u16 = 2;
+
+        if let Some(raw_ime) = ime_preedit.filter(|s| !s.is_empty()) {
+            let safe_ime = crate::terminal::sanitize_terminal_text(raw_ime.trim());
+            if !safe_ime.is_empty() {
+                let short_ime = crate::terminal::truncate_to_column_width(&safe_ime, 16);
+                let ime_label = format!("[IME: {}]", short_ime);
+                let ime_len = crate::terminal::str_column_width(&ime_label) as u16;
+                if cur_col + ime_len <= max_cols {
+                    out.push_str(&format!(" \x1b[43;30;1m{}\x1b[0m", ime_label));
+                    cur_col += ime_len + 1;
+                }
+            }
+        }
 
         if let Some((vx, vy, _vw, _vh)) = viewport_info {
             let status_label = format!("[Pan:{},{}]", vx, vy);
