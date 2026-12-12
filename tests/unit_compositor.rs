@@ -2246,3 +2246,304 @@ fn test_phase32_presentation_state_and_adaptive_controller() {
     assert!(cfg.adaptive);
     std::env::remove_var("TERMWAY_ADAPTIVE");
 }
+
+#[test]
+fn test_compositor_wheel_skips_redundant_motion() {
+    use smithay::input::pointer::{
+        AxisFrame, ButtonEvent, Focus, GestureHoldBeginEvent, GestureHoldEndEvent,
+        GesturePinchBeginEvent, GesturePinchEndEvent, GesturePinchUpdateEvent,
+        GestureSwipeBeginEvent, GestureSwipeEndEvent, GestureSwipeUpdateEvent, GrabStartData,
+        MotionEvent, PointerGrab, PointerInnerHandle, RelativeMotionEvent,
+    };
+    use smithay::input::SeatHandler;
+    use smithay::utils::{Logical, Point, SERIAL_COUNTER};
+    use std::sync::{Arc, Mutex};
+    use termway::compositor::input::dispatch_mouse_event;
+    use termway::protocol::{MouseAction, MouseButton, MouseEvent};
+
+    struct RecordingGrab {
+        events: Arc<Mutex<Vec<&'static str>>>,
+        start_data: GrabStartData<TermwayState>,
+    }
+
+    impl PointerGrab<TermwayState> for RecordingGrab {
+        fn motion(
+            &mut self,
+            data: &mut TermwayState,
+            handle: &mut PointerInnerHandle<'_, TermwayState>,
+            focus: Option<(
+                <TermwayState as SeatHandler>::PointerFocus,
+                Point<f64, Logical>,
+            )>,
+            event: &MotionEvent,
+        ) {
+            self.events.lock().unwrap().push("motion");
+            handle.motion(data, focus, event);
+        }
+
+        fn relative_motion(
+            &mut self,
+            data: &mut TermwayState,
+            handle: &mut PointerInnerHandle<'_, TermwayState>,
+            focus: Option<(
+                <TermwayState as SeatHandler>::PointerFocus,
+                Point<f64, Logical>,
+            )>,
+            event: &RelativeMotionEvent,
+        ) {
+            handle.relative_motion(data, focus, event);
+        }
+
+        fn button(
+            &mut self,
+            data: &mut TermwayState,
+            handle: &mut PointerInnerHandle<'_, TermwayState>,
+            event: &ButtonEvent,
+        ) {
+            self.events.lock().unwrap().push("button");
+            handle.button(data, event);
+        }
+
+        fn axis(
+            &mut self,
+            data: &mut TermwayState,
+            handle: &mut PointerInnerHandle<'_, TermwayState>,
+            details: AxisFrame,
+        ) {
+            self.events.lock().unwrap().push("axis");
+            handle.axis(data, details);
+        }
+
+        fn frame(
+            &mut self,
+            data: &mut TermwayState,
+            handle: &mut PointerInnerHandle<'_, TermwayState>,
+        ) {
+            self.events.lock().unwrap().push("frame");
+            handle.frame(data);
+        }
+
+        fn gesture_swipe_begin(
+            &mut self,
+            _data: &mut TermwayState,
+            _handle: &mut PointerInnerHandle<'_, TermwayState>,
+            _event: &GestureSwipeBeginEvent,
+        ) {
+        }
+
+        fn gesture_swipe_update(
+            &mut self,
+            _data: &mut TermwayState,
+            _handle: &mut PointerInnerHandle<'_, TermwayState>,
+            _event: &GestureSwipeUpdateEvent,
+        ) {
+        }
+
+        fn gesture_swipe_end(
+            &mut self,
+            _data: &mut TermwayState,
+            _handle: &mut PointerInnerHandle<'_, TermwayState>,
+            _event: &GestureSwipeEndEvent,
+        ) {
+        }
+
+        fn gesture_pinch_begin(
+            &mut self,
+            _data: &mut TermwayState,
+            _handle: &mut PointerInnerHandle<'_, TermwayState>,
+            _event: &GesturePinchBeginEvent,
+        ) {
+        }
+
+        fn gesture_pinch_update(
+            &mut self,
+            _data: &mut TermwayState,
+            _handle: &mut PointerInnerHandle<'_, TermwayState>,
+            _event: &GesturePinchUpdateEvent,
+        ) {
+        }
+
+        fn gesture_pinch_end(
+            &mut self,
+            _data: &mut TermwayState,
+            _handle: &mut PointerInnerHandle<'_, TermwayState>,
+            _event: &GesturePinchEndEvent,
+        ) {
+        }
+
+        fn gesture_hold_begin(
+            &mut self,
+            _data: &mut TermwayState,
+            _handle: &mut PointerInnerHandle<'_, TermwayState>,
+            _event: &GestureHoldBeginEvent,
+        ) {
+        }
+
+        fn gesture_hold_end(
+            &mut self,
+            _data: &mut TermwayState,
+            _handle: &mut PointerInnerHandle<'_, TermwayState>,
+            _event: &GestureHoldEndEvent,
+        ) {
+        }
+
+        fn start_data(&self) -> &GrabStartData<TermwayState> {
+            &self.start_data
+        }
+
+        fn unset(&mut self, _data: &mut TermwayState) {}
+    }
+
+    let display = Display::<TermwayState>::new().expect("Failed to create Wayland Display");
+    let dh = display.handle();
+    let mut state = TermwayState::new(&dh, 800, 600, true);
+
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let pointer = state.pointer.clone();
+    pointer.set_grab(
+        &mut state,
+        RecordingGrab {
+            events: Arc::clone(&events),
+            start_data: GrabStartData {
+                focus: None,
+                button: 0,
+                location: Point::from((0.0, 0.0)),
+            },
+        },
+        SERIAL_COUNTER.next_serial(),
+        Focus::Keep,
+    );
+
+    let mut child = None;
+    let take_events = |evs: &Arc<Mutex<Vec<&'static str>>>| -> Vec<&'static str> {
+        let mut guard = evs.lock().unwrap();
+        std::mem::take(&mut *guard)
+    };
+
+    // 1. Move to (40, 15) -> ["motion", "frame"]
+    dispatch_mouse_event(
+        &mut state,
+        800,
+        600,
+        80,
+        24,
+        &MouseEvent {
+            button: MouseButton::None,
+            action: MouseAction::Move,
+            col: 40,
+            row: 15,
+            shift: false,
+            meta: false,
+            ctrl: false,
+        },
+        &mut child,
+    );
+    assert_eq!(take_events(&events), vec!["motion", "frame"]);
+
+    // 2. Duplicate Move at (40, 15) -> []
+    dispatch_mouse_event(
+        &mut state,
+        800,
+        600,
+        80,
+        24,
+        &MouseEvent {
+            button: MouseButton::None,
+            action: MouseAction::Move,
+            col: 40,
+            row: 15,
+            shift: false,
+            meta: false,
+            ctrl: false,
+        },
+        &mut child,
+    );
+    assert!(take_events(&events).is_empty());
+
+    // 3. WheelDown at same (40, 15) -> ["axis", "frame"] (no redundant motion)
+    dispatch_mouse_event(
+        &mut state,
+        800,
+        600,
+        80,
+        24,
+        &MouseEvent {
+            button: MouseButton::WheelDown,
+            action: MouseAction::Press,
+            col: 40,
+            row: 15,
+            shift: false,
+            meta: false,
+            ctrl: false,
+        },
+        &mut child,
+    );
+    assert_eq!(take_events(&events), vec!["axis", "frame"]);
+
+    // 4. Second WheelDown at same (40, 15) -> ["axis", "frame"]
+    dispatch_mouse_event(
+        &mut state,
+        800,
+        600,
+        80,
+        24,
+        &MouseEvent {
+            button: MouseButton::WheelDown,
+            action: MouseAction::Press,
+            col: 40,
+            row: 15,
+            shift: false,
+            meta: false,
+            ctrl: false,
+        },
+        &mut child,
+    );
+    assert_eq!(take_events(&events), vec!["axis", "frame"]);
+
+    // 5. WheelUp at new cell (50, 20) -> ["motion", "frame", "axis", "frame"] (ADR-0004 separation preserved)
+    dispatch_mouse_event(
+        &mut state,
+        800,
+        600,
+        80,
+        24,
+        &MouseEvent {
+            button: MouseButton::WheelUp,
+            action: MouseAction::Press,
+            col: 50,
+            row: 20,
+            shift: false,
+            meta: false,
+            ctrl: false,
+        },
+        &mut child,
+    );
+    assert_eq!(
+        take_events(&events),
+        vec!["motion", "frame", "axis", "frame"]
+    );
+
+    // 6. Simulate window moving under stationary pointer (origin change) -> ["motion", "frame", "axis", "frame"]
+    state.last_pointer_surface_origin = Some(Point::from((10.0, 20.0)));
+    dispatch_mouse_event(
+        &mut state,
+        800,
+        600,
+        80,
+        24,
+        &MouseEvent {
+            button: MouseButton::WheelDown,
+            action: MouseAction::Press,
+            col: 50,
+            row: 20,
+            shift: false,
+            meta: false,
+            ctrl: false,
+        },
+        &mut child,
+    );
+    assert_eq!(
+        take_events(&events),
+        vec!["motion", "frame", "axis", "frame"]
+    );
+}

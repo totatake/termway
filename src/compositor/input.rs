@@ -676,6 +676,37 @@ fn find_pointer_focus(
     None
 }
 
+/// Returns `true` if `pointer.motion()` would change the focused surface, its origin,
+/// or the global pointer location.
+///
+/// Avoiding redundant no-op `wl_pointer.motion` frames prevents Xwayland from alternating
+/// between `xwayland-pointer` (motion) and `xwayland-relative-pointer` (wheel axis) on every
+/// scroll notch, which emits `XI_DeviceChanged` and causes Chromium Ozone/X11's
+/// `DeviceDataManagerX11` to invalidate its scroll valuator baseline (yielding zero deltas).
+fn pointer_motion_needed(
+    pointer: &smithay::input::pointer::PointerHandle<TermwayState>,
+    state: &TermwayState,
+    focus: &Option<(WlSurface, Point<f64, Logical>)>,
+    loc: Point<f64, Logical>,
+) -> bool {
+    let new_surface = focus.as_ref().map(|(s, _)| s);
+    let new_origin = focus.as_ref().map(|(_, origin)| *origin);
+    pointer.current_focus().as_ref() != new_surface
+        || state.last_pointer_surface_origin != new_origin
+        || pointer.current_location() != loc
+}
+
+/// Sends `pointer.motion` and keeps `state.last_pointer_surface_origin` synchronized.
+fn send_pointer_motion(
+    pointer: &smithay::input::pointer::PointerHandle<TermwayState>,
+    state: &mut TermwayState,
+    focus: Option<(WlSurface, Point<f64, Logical>)>,
+    motion: &MotionEvent,
+) {
+    state.last_pointer_surface_origin = focus.as_ref().map(|(_, origin)| *origin);
+    pointer.motion(state, focus, motion);
+}
+
 /// Dispatches a mouse event (motion, press, release) to the compositor.
 pub fn dispatch_mouse_event(
     state: &mut TermwayState,
@@ -872,13 +903,15 @@ pub fn dispatch_mouse_event(
 
             // 2. Normal pointer motion: check popups, managed windows, and fallback
             let focus = find_pointer_focus(state, loc_i32);
-            let motion = MotionEvent {
-                location: loc,
-                serial,
-                time,
-            };
-            pointer.motion(state, focus.clone(), &motion);
-            pointer.frame(state);
+            if pointer_motion_needed(&pointer, state, &focus, loc) {
+                let motion = MotionEvent {
+                    location: loc,
+                    serial,
+                    time,
+                };
+                send_pointer_motion(&pointer, state, focus.clone(), &motion);
+                pointer.frame(state);
+            }
 
             if crate::trace::input_enabled() {
                 let coords = (((loc_x as i32) as u32) << 16) | (((loc_y as i32) as u32) & 0xFFFF);
@@ -939,13 +972,15 @@ pub fn dispatch_mouse_event(
                     | MouseButton::WheelRight
             ) {
                 let focus = find_pointer_focus(state, loc_i32);
-                let motion = MotionEvent {
-                    location: loc,
-                    serial,
-                    time,
-                };
-                pointer.motion(state, focus, &motion);
-                pointer.frame(state);
+                if pointer_motion_needed(&pointer, state, &focus, loc) {
+                    let motion = MotionEvent {
+                        location: loc,
+                        serial,
+                        time,
+                    };
+                    send_pointer_motion(&pointer, state, focus, &motion);
+                    pointer.frame(state);
+                }
 
                 let (axis, value, v120) = match ev.button {
                     MouseButton::WheelUp => (Axis::Vertical, -15.0, -120),
@@ -975,7 +1010,7 @@ pub fn dispatch_mouse_event(
                     serial,
                     time,
                 };
-                pointer.motion(state, focus.clone(), &motion);
+                send_pointer_motion(&pointer, state, focus.clone(), &motion);
 
                 let btn = match ev.button {
                     MouseButton::Left => 0x110,
@@ -1178,7 +1213,7 @@ pub fn dispatch_mouse_event(
                             serial,
                             time,
                         };
-                        pointer.motion(state, focus.clone(), &motion);
+                        send_pointer_motion(&pointer, state, focus.clone(), &motion);
 
                         let btn = match ev.button {
                             MouseButton::Left => 0x110,
@@ -1210,7 +1245,7 @@ pub fn dispatch_mouse_event(
                 serial,
                 time,
             };
-            pointer.motion(state, focus.clone(), &motion);
+            send_pointer_motion(&pointer, state, focus.clone(), &motion);
             let btn = match ev.button {
                 MouseButton::Left => 0x110,
                 MouseButton::Middle => 0x112,
@@ -1290,7 +1325,7 @@ pub fn dispatch_mouse_event(
                         serial,
                         time,
                     };
-                    pointer.motion(state, focus, &motion);
+                    send_pointer_motion(&pointer, state, focus, &motion);
                     pointer.frame(state);
                 }
                 state.update_cursor_shape("default");
@@ -1305,7 +1340,7 @@ pub fn dispatch_mouse_event(
                 serial,
                 time,
             };
-            pointer.motion(state, focus, &motion);
+            send_pointer_motion(&pointer, state, focus, &motion);
             let btn = match ev.button {
                 MouseButton::Left => 0x110,
                 MouseButton::Middle => 0x112,

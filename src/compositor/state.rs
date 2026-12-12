@@ -23,7 +23,7 @@ use smithay::{
         protocol::{wl_shm, wl_surface::WlSurface},
         DisplayHandle,
     },
-    utils::Transform,
+    utils::{Logical, Point, Transform},
     wayland::{
         compositor::{
             with_surface_tree_downward, CompositorClientState, CompositorState, SurfaceAttributes,
@@ -127,6 +127,11 @@ pub struct TermwayState {
     /// Set from the input path *before* `pointer.motion()`; read by `cursor_image()` which is
     /// invoked by smithay while the pointer mutex is held (so it must never lock the pointer).
     pub pointer_on_decoration: bool,
+    /// Surface origin passed to the most recent `pointer.motion()` call.
+    /// Combined with `pointer.current_focus()` and `pointer.current_location()` to skip
+    /// redundant no-op `wl_pointer.motion` frames (which otherwise cause Xwayland to
+    /// bounce between `xwayland-pointer` and `xwayland-relative-pointer` on every wheel tick).
+    pub last_pointer_surface_origin: Option<Point<f64, Logical>>,
     /// Resize hit margin in logical px; widened when mouse tracking is cell-quantized.
     pub resize_margin: i32,
     pub current_terminal_title: String,
@@ -267,6 +272,7 @@ impl TermwayState {
             start_time: std::time::Instant::now(),
             current_cursor_shape: String::from("default"),
             pointer_on_decoration: false,
+            last_pointer_surface_origin: None,
             resize_margin: crate::compositor::window::DEFAULT_RESIZE_MARGIN,
             current_terminal_title: String::from("termway"),
             pixel_mouse: false,
