@@ -85,7 +85,7 @@ impl XwmHandler for TermwayState {
                 let is_transient_or_popup =
                     window.is_popup() || window.is_transient_for().is_some();
                 let should_maximize = is_first_window || !is_transient_or_popup;
-                let has_ssd = !window.is_decorated();
+                let has_ssd = self.enable_wm && !window.is_decorated();
                 let (loc, size, is_maximized, saved_geometry) = if self.enable_wm {
                     if should_maximize {
                         let saved_geo =
@@ -153,6 +153,7 @@ impl XwmHandler for TermwayState {
                     w.active = false;
                 }
                 let mut win = ManagedWindow::new_x11(id, window.clone(), loc, size);
+                win.has_ssd = has_ssd;
                 win.is_maximized = is_maximized;
                 win.saved_geometry = saved_geometry;
                 let rect = Rectangle::new(loc, size);
