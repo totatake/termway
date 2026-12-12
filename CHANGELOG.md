@@ -5,7 +5,7 @@ All notable changes to **termway** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.29.0] - 2026-12-12
 
 ### Added
 - **Phase 38 (musl Static Build, Distro Packaging & Terminal Matrix)**:
@@ -16,6 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Added [`src/compositor/gpu.rs`](src/compositor/gpu.rs) with zero-new-crate runtime `dlopen`/`dlsym` loader for `libgbm.so.1`, `libEGL.so.1`, and `libGLESv2.so.2`, GPU-to-CPU dmabuf readback into pre-allocated RGBA8888 buffers, and pure-CPU linear dmabuf `mmap`/`sync` fallback (`readback_linear_dmabuf`).
   - Wired opt-in `zwp_linux_dmabuf_v1` (`DmabufState` / `DmabufHandler` / Z-order `TermwayRenderElement` compositing) behind `--gpu` / `--no-gpu` / `--gpu-device <PATH>` (`TERMWAY_GPU`, `TERMWAY_GPU_DEVICE`, and `gpu` / `gpu_device` in `config.toml`), plus `GPU / dmabuf` capability probing in `termway --query`, preserving default GPU-less CPU `PixmanRenderer` behavior for headless SSH hosts.
   - Added [`tests/unit_gpu_dmabuf.rs`](tests/unit_gpu_dmabuf.rs) covering GPU probing, linear `Argb8888`/`Xrgb8888`/`Abgr8888` + `Y_INVERT` dmabuf readback, opt-in dmabuf global gating, fallback behavior, and config precedence.
+
+### Changed
+- Bumped version to `0.29.0` and verified all 191 active tests (+ 1 ignored benchmark) across 20 Rust test suites.
 
 ## [0.28.0] - 2026-12-12
 

@@ -193,7 +193,7 @@ The compiled binary will be placed at `target/aarch64-unknown-linux-gnu/release/
 ### Distribution Packages & musl Static Build
 
 - **Static `x86_64-unknown-linux-musl` Binary**: Build a self-contained musl binary with Alpine `pixman-static` + `libxkbcommon-static` via `./scripts/build_musl_static.sh` (see [`packaging/musl/Dockerfile`](packaging/musl/Dockerfile)).
-- **Debian / Ubuntu (`.deb`)**: Generate `.deb` packages via `./scripts/package_deb.sh target/release/termway v0.28.0 amd64 dist/` (also published in GitHub Releases).
+- **Debian / Ubuntu (`.deb`)**: Generate `.deb` packages via `./scripts/package_deb.sh target/release/termway v0.29.0 amd64 dist/` (also published in GitHub Releases).
 - **Fedora / RHEL (`.rpm`) & Arch Linux (AUR)**: RPM spec and Arch `PKGBUILD` live in [`packaging/rpm/termway.spec`](packaging/rpm/termway.spec) and [`packaging/aur/PKGBUILD`](packaging/aur/PKGBUILD) (see [`packaging/README.md`](packaging/README.md)).
 
 ---

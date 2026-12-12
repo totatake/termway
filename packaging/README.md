@@ -30,7 +30,7 @@
 
 ```bash
 cargo build --release --locked
-./scripts/package_deb.sh target/release/termway v0.28.0 amd64 dist/
+./scripts/package_deb.sh target/release/termway v0.29.0 amd64 dist/
 ```
 
 第 3 引数には `amd64` / `arm64`（または Rust ターゲットの `x86_64` / `aarch64`）を指定できます。

@@ -1,5 +1,5 @@
 Name:           termway
-Version:        0.28.0
+Version:        0.29.0
 Release:        1%{?dist}
 Summary:        In-terminal Wayland and X11 GUI bridge powered by Smithay
 
@@ -47,5 +47,8 @@ install -Dm0644 README.ja.md %{buildroot}%{_docdir}/%{name}/README.ja.md
 %{_bindir}/termway
 
 %changelog
+* Sat Dec 12 2026 termway developers <noreply@github.com> - 0.29.0-1
+- Add experimental opt-in --gpu / zwp_linux_dmabuf_v1 runtime EGL/GBM readback (v0.29.0)
+
 * Sat Dec 12 2026 termway developers <noreply@github.com> - 0.28.0-1
 - Initial RPM spec with minimal runtime dependencies (pixman, libxkbcommon)

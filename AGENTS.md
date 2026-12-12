@@ -6,8 +6,9 @@ This file provides concise repository structure, build/test commands, and archit
 
 - `src/main.rs` — CLI entrypoint, argument parsing, `--query`, signal/panic setup
 - `src/lib.rs` — Core library exports & public pipeline/JPEG modules
+- `src/config.rs` — Pure-Rust TOML config parser & CLI > Env > File > Default resolver
 - `src/error.rs` — Unified error types
-- `src/compositor/` — Smithay Wayland compositor + XWayland (`state.rs`, `window_manager.rs`, `window.rs`, `renderer.rs`, `input.rs`, `decoration.rs`, `taskbar.rs`, `xwayland.rs`, `env.rs`, `profile.rs`, `screenshot.rs`, `handlers/`)
+- `src/compositor/` — Smithay Wayland compositor + XWayland (`state.rs`, `window_manager.rs`, `window.rs`, `renderer.rs`, `input.rs`, `decoration.rs`, `taskbar.rs`, `xwayland.rs`, `env.rs`, `gpu.rs`, `adaptive.rs`, `profile.rs`, `screenshot.rs`, `handlers/`)
 - `src/display/` — Framebuffer & SIMD tile damage tracking (`framebuffer.rs`, `damage.rs`)
 - `src/protocol/` — Kitty (`kitty.rs`), Sixel (`sixel.rs`), pure-Rust SIMD JPEG (`jpeg.rs`, `jpeg_simd/{mod,avx2,neon}.rs`), SGR mouse (`sgr_mouse.rs`), Kitty keyboard (`keyboard.rs`)
 - `src/backend/` — Double-buffered async encode/write threads & `writev` scatter-gather I/O (`terminal.rs`, `vectored.rs`)

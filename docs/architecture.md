@@ -1,4 +1,4 @@
-# termway システムアーキテクチャ詳細設計書 (v0.28.0)
+# termway システムアーキテクチャ詳細設計書 (v0.29.0)
 
 本書は、`termway` の**静的構造（モジュール構成・クラス/構造体関係・責務分割）**および**動的構造（起動シーケンス・非同期レンダリングパイプライン・ウィンドウ状態遷移・入力ディスパッチ）**について解説する技術設計ドキュメントです。
 
@@ -8,7 +8,7 @@
 
 ### 1.1 レイヤー構成とディレクトリツリー
 
-`termway` は単一バイナリの Smithay ベース自立型 Wayland コンポジタとして設計されており、以下の疎結合なコアレイヤーで構成されています（v0.6.0 にて Smithay + XWayland へ一本化、v0.7.0〜v0.19.0 にてモジュール分割・SIMD・Kitty/Sixel 最適化・Fractional Scale・`f=101` JPEG・SGR-Pixels・ゼロアロケーショントレーサ・Wayland ポインタフレーム分離を段階導入し、v0.20.0 にて Double-Buffering 非同期パイプライン＋AVX2/NEON SIMD JPEG＋`writev` ゼロコピー送信を統合、v0.21.0 にて 8 方向リサイズとパーシャル画面外ドラッグを実装、v0.22.0 にて VS Code 端末向け Sixel 優先選択と `--wayland` オプション廃止を実施、v0.23.0 にて Secret Service / OSC 52 / `XDG_RUNTIME_DIR` のセキュリティ強化を実施、v0.24.0 にて OSS リポジトリ構造およびドキュメント体系を標準化し、v0.25.0 にて Kitty 最大 8 個の互いに素な部分オーバーレイ（ADR-0006）・`--no-wm` モード・`Alt`/`Super` 修飾キー対応・Zellij/ネスト実行/端末切断時の堅牢化を統合、v0.26.0 にて CI 品質ゲート・aarch64 QEMU SIMD テスト拡充・`fuzz/` パーサファジング・`nix` 移行・ADR-0007 採択・軽量 Wayland 相互運用プロトコル `wp_cursor_shape_v1` / `xdg_output_v1` / `xdg_activation_v1` / SHM `ABGR8888` を導入、v0.26.1 にて XWayland `XSetInputFocus` / `WM_TAKE_FOCUS` 同期・OR ポップアップフォーカス保持および優雅な `[×]` 終了・`SIGTERM` グレース処理を修正、v0.26.2 にて `extract_mcu_neon` の 4:2:0 クロマ間引き INV-4 ビット完全一致修正・Rust 1.100 Clippy (`as_chunks`) ＆ `aarch64` Clippy 解消・`security-audit` CI 権限付与を実施、v0.27.0 にて `wp_presentation` プレゼン同期・`--adaptive` 適応制御ループ（`adaptive.rs`）・ローカル Kitty POSIX 共有メモリ転送 `t=s` ＆ 無圧縮 `f=32`・JPEG `4:4:4`/`4:2:2`/`auto` サブサンプリング（INV-4 SIMD）・Sixel Median-Cut 256 色パレット最適化・XWayland `XI_DeviceChanged` 連鎖回避による X11 版 Chrome ホイールスクロール修正・`--no-wm` 時 `has_ssd` 整合を実施、v0.28.0 にて `config.toml` 設定ファイル・`CLI > Env > File > Default` 優先順位階層（ADR-0008 / `config.rs`）・`--virtual-size` 仮想画面パン＆ビューポート描画／タスクバー操作・`zwp_text_input_v3` IME Preedit HUD・`zwp_pointer_constraints_v1` / `zwp_relative_pointer_v1` ポインタキャプチャを導入）。
+`termway` は単一バイナリの Smithay ベース自立型 Wayland コンポジタとして設計されており、以下の疎結合なコアレイヤーで構成されています（v0.6.0 にて Smithay + XWayland へ一本化、v0.7.0〜v0.19.0 にてモジュール分割・SIMD・Kitty/Sixel 最適化・Fractional Scale・`f=101` JPEG・SGR-Pixels・ゼロアロケーショントレーサ・Wayland ポインタフレーム分離を段階導入し、v0.20.0 にて Double-Buffering 非同期パイプライン＋AVX2/NEON SIMD JPEG＋`writev` ゼロコピー送信を統合、v0.21.0 にて 8 方向リサイズとパーシャル画面外ドラッグを実装、v0.22.0 にて VS Code 端末向け Sixel 優先選択と `--wayland` オプション廃止を実施、v0.23.0 にて Secret Service / OSC 52 / `XDG_RUNTIME_DIR` のセキュリティ強化を実施、v0.24.0 にて OSS リポジトリ構造およびドキュメント体系を標準化し、v0.25.0 にて Kitty 最大 8 個の互いに素な部分オーバーレイ（ADR-0006）・`--no-wm` モード・`Alt`/`Super` 修飾キー対応・Zellij/ネスト実行/端末切断時の堅牢化を統合、v0.26.0 にて CI 品質ゲート・aarch64 QEMU SIMD テスト拡充・`fuzz/` パーサファジング・`nix` 移行・ADR-0007 採択・軽量 Wayland 相互運用プロトコル `wp_cursor_shape_v1` / `xdg_output_v1` / `xdg_activation_v1` / SHM `ABGR8888` を導入、v0.26.1 にて XWayland `XSetInputFocus` / `WM_TAKE_FOCUS` 同期・OR ポップアップフォーカス保持および優雅な `[×]` 終了・`SIGTERM` グレース処理を修正、v0.26.2 にて `extract_mcu_neon` の 4:2:0 クロマ間引き INV-4 ビット完全一致修正・Rust 1.100 Clippy (`as_chunks`) ＆ `aarch64` Clippy 解消・`security-audit` CI 権限付与を実施、v0.27.0 にて `wp_presentation` プレゼン同期・`--adaptive` 適応制御ループ（`adaptive.rs`）・ローカル Kitty POSIX 共有メモリ転送 `t=s` ＆ 無圧縮 `f=32`・JPEG `4:4:4`/`4:2:2`/`auto` サブサンプリング（INV-4 SIMD）・Sixel Median-Cut 256 色パレット最適化・XWayland `XI_DeviceChanged` 連鎖回避による X11 版 Chrome ホイールスクロール修正・`--no-wm` 時 `has_ssd` 整合を実施、v0.28.0 にて `config.toml` 設定ファイル・`CLI > Env > File > Default` 優先順位階層（ADR-0008 / `config.rs`）・`--virtual-size` 仮想画面パン＆ビューポート描画／タスクバー操作・`zwp_text_input_v3` IME Preedit HUD・`zwp_pointer_constraints_v1` / `zwp_relative_pointer_v1` ポインタキャプチャを導入、v0.29.0 にて musl スタティック／ディストロ配布基盤・端末互換マトリクスおよびオプトイン `--gpu` による実行時 `dlopen` EGL/GBM＋`zwp_linux_dmabuf_v1` リードバックを導入）。
 
 ```text
 src/
@@ -24,6 +24,7 @@ src/
 │   ├── mod.rs                      # TermwayCompositor: 統一 FD ポーリング、フレームペーシング、メインループ
 │   ├── adaptive.rs                 # AdaptiveController: TIOCOUTQ・p99 遅延に基づく適応 FPS / JPEG 品質 / 部分転送閾値制御
 │   ├── env.rs                      # XDG ランタイム環境設定、X11 ディスプレイ候補検索、シグナル処理、ログ出力
+│   ├── gpu.rs                      # GpuBackend: 実行時 dlopen による EGL/GBM 初期化＆dmabuf GPU-to-CPU リードバック（--gpu 時のみ有効）
 │   ├── taskbar.rs                  # Taskbar & TaskbarChip: 下部ステータスバー・タスクバーチップ生成とクリック判定
 │   ├── profile.rs                  # CompositorMetrics: パイプライン各段レイテンシ集計、帯域測定、レポート出力
 │   ├── screenshot.rs               # save_screenshot: フレームバッファからの PNG スクリーンショット出力
@@ -32,7 +33,7 @@ src/
 │   ├── window.rs                   # ManagedWindow / WindowSurface / WindowDragState: ウィンドウジオメトリ・ヒットテスト
 │   ├── handlers/                   # Smithay プロトコルハンドラ群（ドメイン別分割）
 │   │   ├── mod.rs                  # delegate_*! マクロ集約 (compositor, xdg_shell, seat, fractional_scale, viewporter)
-│   │   ├── compositor.rs           # CompositorHandler / BufferHandler / ShmHandler / OutputHandler / FractionalScaleHandler
+│   │   ├── compositor.rs           # CompositorHandler / BufferHandler / ShmHandler / DmabufHandler / OutputHandler / FractionalScaleHandler
 │   │   ├── xdg_shell.rs            # XdgShellHandler / XdgDecorationHandler (Toplevel・Popup・Configure制御)
 │   │   └── seat.rs                 # SeatHandler / SelectionHandler / DataDeviceHandler (OSC 52 & クリップボード統合)
 │   ├── xwayland.rs                 # XwmHandler / XWaylandShellHandler: X11 ウィンドウ管理 & Override-Redirect 制御
