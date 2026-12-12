@@ -1719,7 +1719,7 @@ fn test_kitty_shm_t_s_fullscreen_partial_and_cleanup() {
     let width = 32u32;
     let height = 32u32;
     let mut frame = vec![0u8; (width * height * 4) as usize];
-    for (idx, chunk) in frame.chunks_exact_mut(4).enumerate() {
+    for (idx, chunk) in frame.as_chunks_mut::<4>().0.iter_mut().enumerate() {
         chunk[0] = (idx & 0xFF) as u8;
         chunk[1] = ((idx >> 2) & 0xFF) as u8;
         chunk[2] = ((idx * 5) & 0xFF) as u8;

@@ -193,7 +193,7 @@ fn test_sixel_adaptive_median_cut_lower_mse_than_rgb332() {
     rgb332_stream.encode_frame_into(&rgba, w, h, None, &mut rgb332_out);
 
     let mut rgb332_mse: u64 = 0;
-    for (idx, px) in rgba.chunks_exact(4).enumerate() {
+    for (idx, px) in rgba.as_chunks::<4>().0.iter().enumerate() {
         let q = rgb332_stream.quantized_pixels()[idx];
         let r_level = ((q >> 5) & 7) as i64;
         let g_level = ((q >> 2) & 7) as i64;
@@ -224,7 +224,7 @@ fn test_sixel_adaptive_median_cut_lower_mse_than_rgb332() {
     assert!((32..=256).contains(&num_colors));
 
     let mut adaptive_mse: u64 = 0;
-    for (idx, px) in rgba.chunks_exact(4).enumerate() {
+    for (idx, px) in rgba.as_chunks::<4>().0.iter().enumerate() {
         let p_idx = stream.quantized_pixels()[idx] as usize;
         let [pr, pg, pb] = palette[p_idx];
         let dr = px[0] as i64 - pr as i64;
@@ -279,7 +279,12 @@ fn test_sixel_adaptive_palette_hysteresis_and_cache() {
         width: w,
         height: 36,
     }];
-    for p in rgba.chunks_exact_mut(4).take((w * 36) as usize) {
+    for p in rgba
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .take((w * 36) as usize)
+    {
         p[0] = 220;
         p[1] = 80;
         p[2] = 40;
