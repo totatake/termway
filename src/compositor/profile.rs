@@ -102,6 +102,15 @@ impl CompositorMetrics {
     }
 
     pub fn print_summary(&self, backend: &TerminalBackend, start_time: std::time::Instant) {
+        self.report_and_dump(backend, start_time, None);
+    }
+
+    pub fn report_and_dump(
+        &self,
+        backend: &TerminalBackend,
+        start_time: std::time::Instant,
+        adaptive_history_json: Option<&str>,
+    ) {
         let b_metrics = backend.metrics();
         let jobs_submitted = b_metrics.jobs_submitted.load(Ordering::Relaxed);
         let jobs_rendered = b_metrics.jobs_rendered.load(Ordering::Relaxed);
@@ -209,8 +218,13 @@ impl CompositorMetrics {
                 String::new()
             };
 
+            let adaptive_entry = match adaptive_history_json {
+                Some(hist) => format!(r#","adaptive_history":{}"#, hist),
+                None => String::new(),
+            };
+
             let report = format!(
-                r#"{{"duration_sec":{:.3},"render_frames":{},"clean_skips":{},"jobs_submitted":{},"jobs_rendered":{},"partial_frames":{},"frames_dropped":{},"frames_written":{},"avg_render_ms":{:.3},"p95_render_ms":{:.3},"p99_render_ms":{:.3},"max_render_ms":{:.3},"avg_damage_us":{:.3},"max_damage_us":{:.3},"avg_encode_ms":{:.3},"p95_encode_ms":{:.3},"p99_encode_ms":{:.3},"max_encode_ms":{:.3},"avg_write_ms":{:.3},"p95_write_ms":{:.3},"p99_write_ms":{:.3},"max_write_us":{:.3},"total_encode_stall_us":{},"max_encode_stall_us":{},"total_write_idle_us":{},"total_bytes":{},"kb_per_sec":{:.2}{}}}"#,
+                r#"{{"duration_sec":{:.3},"render_frames":{},"clean_skips":{},"jobs_submitted":{},"jobs_rendered":{},"partial_frames":{},"frames_dropped":{},"frames_written":{},"avg_render_ms":{:.3},"p95_render_ms":{:.3},"p99_render_ms":{:.3},"max_render_ms":{:.3},"avg_damage_us":{:.3},"max_damage_us":{:.3},"avg_encode_ms":{:.3},"p95_encode_ms":{:.3},"p99_encode_ms":{:.3},"max_encode_ms":{:.3},"avg_write_ms":{:.3},"p95_write_ms":{:.3},"p99_write_ms":{:.3},"max_write_us":{:.3},"total_encode_stall_us":{},"max_encode_stall_us":{},"total_write_idle_us":{},"total_bytes":{},"kb_per_sec":{:.2}{}{}}}"#,
                 elapsed_secs,
                 self.render_frames,
                 self.clean_skips,
@@ -239,6 +253,7 @@ impl CompositorMetrics {
                 total_bytes,
                 kb_per_sec,
                 trace_file_entry,
+                adaptive_entry,
             );
             let _ = std::fs::write(path, report);
         }

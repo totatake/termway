@@ -160,6 +160,7 @@ pub struct KittyStreamEncoder {
     partial_frames_count: u32,
     has_full_frame: bool,
     enable_partial: bool,
+    partial_area_pct: u8,
     /// Overlays currently placed on the terminal; slot `k` is image id `IMAGE_ID_SUBIMAGE + k`.
     overlays: [Option<CellRect>; MAX_OVERLAYS],
     last_width: u32,
@@ -202,6 +203,7 @@ impl Default for KittyStreamEncoder {
             partial_frames_count: 0,
             has_full_frame: false,
             enable_partial,
+            partial_area_pct: 75,
             overlays: [None; MAX_OVERLAYS],
             last_width: 0,
             last_height: 0,
@@ -501,6 +503,16 @@ impl KittyStreamEncoder {
         self.jpeg_encoder.set_quality(quality);
     }
 
+    /// Returns the maximum screen area percentage (25..=95) eligible for partial overlays.
+    pub fn partial_area_pct(&self) -> u8 {
+        self.partial_area_pct
+    }
+
+    /// Sets the maximum screen area percentage (25..=95) eligible for partial overlays.
+    pub fn set_partial_area_pct(&mut self, pct: u8) {
+        self.partial_area_pct = pct.clamp(25, 95);
+    }
+
     /// Reset stream state, forcing full-frame transmission on next frame.
     /// The overlays are kept: they are still placed on the terminal and that full frame clears them.
     pub fn reset(&mut self) {
@@ -600,7 +612,8 @@ impl KittyStreamEncoder {
             // Inflated: the overlays the damage grew into cost far more than the same damage would
             // after a rebase. Comparing with the bare damage area would judge a damage that is
             // sparse by itself (an L of rects, more regions than overlays) inflated every frame.
-            let is_area_ok = covered_area > 0 && covered_area * 100 <= total_area * 75;
+            let is_area_ok = covered_area > 0
+                && covered_area * 100 <= total_area * (self.partial_area_pct as u64);
             let is_sparse_inflated = had_overlays
                 && sent_area > fresh_area * 2
                 && (sent_area.saturating_sub(fresh_area) * 100) > (total_area * 12);

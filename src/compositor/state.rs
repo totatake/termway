@@ -31,6 +31,7 @@ use smithay::{
         },
         cursor_shape::CursorShapeManagerState,
         output::OutputManagerState,
+        presentation::PresentationState,
         selection::{data_device::DataDeviceState, primary_selection::PrimarySelectionState},
         shell::xdg::{decoration::XdgDecorationState, XdgShellState},
         shm::ShmState,
@@ -82,6 +83,8 @@ pub struct TermwayState {
     pub output_manager_state: OutputManagerState,
     pub cursor_shape_manager_state: CursorShapeManagerState,
     pub xdg_activation_state: XdgActivationState,
+    pub presentation_state: PresentationState,
+    pub presentation_seq: u64,
     pub data_device_state: DataDeviceState,
     pub primary_selection_state: PrimarySelectionState,
     pub focused_surface: Option<WlSurface>,
@@ -156,6 +159,7 @@ impl TermwayState {
         let output_manager_state = OutputManagerState::new_with_xdg_output::<Self>(dh);
         let cursor_shape_manager_state = CursorShapeManagerState::new::<Self>(dh);
         let xdg_activation_state = XdgActivationState::new::<Self>(dh);
+        let presentation_state = PresentationState::new::<Self>(dh, libc::CLOCK_MONOTONIC as u32);
         let xwayland_shell_state =
             smithay::wayland::xwayland_shell::XWaylandShellState::new::<Self>(dh);
         let fractional_scale_manager_state =
@@ -224,6 +228,8 @@ impl TermwayState {
             output_manager_state,
             cursor_shape_manager_state,
             xdg_activation_state,
+            presentation_state,
+            presentation_seq: 0,
             data_device_state,
             primary_selection_state,
             focused_surface: None,
@@ -670,6 +676,57 @@ pub fn send_frames_surface_tree(surface: &WlSurface, time: u32) {
                 .drain(..)
             {
                 callback.done(time);
+            }
+        },
+        |_, _, &()| true,
+    );
+}
+
+/// Returns current `CLOCK_MONOTONIC` duration for `wp_presentation` feedback.
+pub fn monotonic_now() -> std::time::Duration {
+    let mut ts = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    let rc = unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut ts) };
+    if rc == 0 && ts.tv_sec >= 0 && ts.tv_nsec >= 0 {
+        std::time::Duration::new(ts.tv_sec as u64, ts.tv_nsec as u32)
+    } else {
+        std::time::Duration::ZERO
+    }
+}
+
+/// Completes committed `wp_presentation_feedback` callbacks across a surface tree.
+pub fn send_presentation_feedback_surface_tree(
+    surface: &WlSurface,
+    output: &Output,
+    clk_id: u32,
+    time: std::time::Duration,
+    refresh: smithay::wayland::presentation::Refresh,
+    seq: u64,
+) {
+    use smithay::reexports::wayland_protocols::wp::presentation_time::server::wp_presentation_feedback;
+    use smithay::wayland::presentation::PresentationFeedbackCachedState;
+
+    with_surface_tree_downward(
+        surface,
+        (),
+        |_, _, &()| TraversalAction::DoChildren(()),
+        |_surf, states, &()| {
+            let mut cached = states.cached_state.get::<PresentationFeedbackCachedState>();
+            let callbacks = std::mem::take(&mut cached.current().callbacks);
+            for callback in callbacks {
+                if callback.clk_id() == clk_id {
+                    callback.presented(
+                        output,
+                        time,
+                        refresh,
+                        seq,
+                        wp_presentation_feedback::Kind::empty(),
+                    );
+                } else {
+                    callback.discarded();
+                }
             }
         },
         |_, _, &()| true,

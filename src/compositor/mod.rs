@@ -1,3 +1,4 @@
+pub mod adaptive;
 pub mod bitmap_font;
 pub mod decoration;
 pub mod env;
@@ -12,6 +13,7 @@ pub mod window;
 pub mod window_manager;
 pub mod xwayland;
 
+pub use self::adaptive::{AdaptiveConfig, AdaptiveController, AdaptiveDecision, AdaptiveSample};
 pub use self::env::{
     ensure_xdg_runtime_dir, free_x11_display_candidates, log_line, setup_signals,
     CAPTURE_REQUESTED, STATE_DUMP_REQUESTED,
@@ -37,7 +39,10 @@ use crate::terminal::{RawModeGuard, TerminalSize};
 
 use self::env::find_xwayland_binary;
 use self::renderer::TermwayRenderer;
-use self::state::{send_frames_surface_tree, ClientState, TermwayState};
+use self::state::{
+    monotonic_now, send_frames_surface_tree, send_presentation_feedback_surface_tree, ClientState,
+    TermwayState,
+};
 use self::window::WindowSurface;
 
 /// Maximum allowed virtual display width (8K UHD) to prevent excessive framebuffer allocations.
@@ -59,6 +64,7 @@ pub struct EngineConfig {
     pub use_jpeg: Option<bool>,
     pub jpeg_quality: Option<u8>,
     pub hud: bool,
+    pub adaptive: bool,
     pub profile: bool,
     pub no_splash: bool,
     pub no_host_keyring: bool,
@@ -94,6 +100,12 @@ impl Default for EngineConfig {
         let no_host_keyring = std::env::var("TERMWAY_NO_HOST_KEYRING").is_ok();
         let no_osc52 = std::env::var("TERMWAY_NO_OSC52").is_ok();
         let no_polkit = std::env::var("TERMWAY_NO_POLKIT").is_ok();
+        let adaptive = std::env::var("TERMWAY_ADAPTIVE")
+            .map(|v| {
+                let v = v.trim();
+                v == "1" || v.eq_ignore_ascii_case("true")
+            })
+            .unwrap_or(false);
 
         Self {
             width: None,
@@ -106,6 +118,7 @@ impl Default for EngineConfig {
             use_jpeg: None,
             jpeg_quality: None,
             hud: false,
+            adaptive,
             profile: false,
             no_splash: false,
             no_host_keyring,
@@ -149,6 +162,11 @@ pub struct TermwayCompositor {
     damage_tracker: crate::display::DamageTracker,
     prev_taskbar: Option<String>,
     target_frame_duration: std::time::Duration,
+    adaptive: Option<AdaptiveController>,
+    last_adaptive_eval: std::time::Instant,
+    prev_adaptive_stall_us: u64,
+    prev_adaptive_idle_us: u64,
+    prev_adaptive_dropped: u64,
     profile_enabled: bool,
     metrics: CompositorMetrics,
     trace_file: Option<String>,
@@ -326,6 +344,17 @@ impl TermwayCompositor {
         if config.hud {
             backend.set_hud_enabled(true);
         }
+        if config.adaptive {
+            backend.set_adaptive_enabled(true);
+        }
+        let adaptive = if config.adaptive {
+            Some(AdaptiveController::new(AdaptiveConfig::new(
+                config.fps,
+                jpeg_quality,
+            )))
+        } else {
+            None
+        };
 
         // Check writability of /tmp/.X11-unix so X11 apps don't fail mysteriously or fall back
         crate::session::check_x11_unix_writability()?;
@@ -494,6 +523,11 @@ impl TermwayCompositor {
             target_frame_duration: std::time::Duration::from_nanos(
                 1_000_000_000 / (config.fps.clamp(1, 240) as u64),
             ),
+            adaptive,
+            last_adaptive_eval: std::time::Instant::now(),
+            prev_adaptive_stall_us: 0,
+            prev_adaptive_idle_us: 0,
+            prev_adaptive_dropped: 0,
             profile_enabled: config.profile || std::env::var("TERMWAY_PROFILE").is_ok(),
             metrics: CompositorMetrics::new(),
             trace_file,
@@ -1092,6 +1126,61 @@ impl TermwayCompositor {
                         send_frames_surface_tree(surface, time);
                     }
 
+                    let mono_now = monotonic_now();
+                    let pres_seq = self.state.presentation_seq;
+                    let refresh =
+                        smithay::wayland::presentation::Refresh::Fixed(self.target_frame_duration);
+                    let clk_id = libc::CLOCK_MONOTONIC as u32;
+                    for window in &self.state.wm.windows {
+                        if let Some(surface) = self.state.surface_for_managed_window(window) {
+                            send_presentation_feedback_surface_tree(
+                                &surface,
+                                &self.state.output,
+                                clk_id,
+                                mono_now,
+                                refresh,
+                                pres_seq,
+                            );
+                        }
+                        if let WindowSurface::Wayland(ref toplevel) = window.surface {
+                            for (popup, _) in smithay::desktop::PopupManager::popups_for_surface(
+                                toplevel.wl_surface(),
+                            ) {
+                                send_presentation_feedback_surface_tree(
+                                    popup.wl_surface(),
+                                    &self.state.output,
+                                    clk_id,
+                                    mono_now,
+                                    refresh,
+                                    pres_seq,
+                                );
+                            }
+                        }
+                    }
+                    for window in &self.state.x11_windows {
+                        if let Some(surface) = self.state.surface_for_x11(window) {
+                            send_presentation_feedback_surface_tree(
+                                &surface,
+                                &self.state.output,
+                                clk_id,
+                                mono_now,
+                                refresh,
+                                pres_seq,
+                            );
+                        }
+                    }
+                    for surface in &self.state.unassociated_surfaces {
+                        send_presentation_feedback_surface_tree(
+                            surface,
+                            &self.state.output,
+                            clk_id,
+                            mono_now,
+                            refresh,
+                            pres_seq,
+                        );
+                    }
+                    self.state.presentation_seq = self.state.presentation_seq.wrapping_add(1);
+
                     // Immediately flush Wayland client sockets so clients (e.g. Firefox)
                     // receive wl_callback.done without waiting for the next poll() timeout.
                     let _ = self.display.flush_clients();
@@ -1203,6 +1292,47 @@ impl TermwayCompositor {
                 }
             }
 
+            // Closed-loop adaptive pipeline control (500ms windows)
+            if let Some(ref mut ctrl) = self.adaptive {
+                if self.last_adaptive_eval.elapsed() >= std::time::Duration::from_millis(500) {
+                    self.last_adaptive_eval = std::time::Instant::now();
+                    let b_metrics = self.backend.metrics();
+                    let cur_stall = b_metrics.total_encode_stall_us.load(Ordering::Relaxed);
+                    let cur_idle = b_metrics.total_write_idle_us.load(Ordering::Relaxed);
+                    let cur_dropped = b_metrics.frames_dropped.load(Ordering::Relaxed);
+                    let sample = AdaptiveSample {
+                        timestamp_ms: self.state.start_time.elapsed().as_millis() as u64,
+                        tiocoutq_bytes: b_metrics.last_tiocoutq_bytes.load(Ordering::Relaxed),
+                        delta_encode_stall_us: cur_stall
+                            .saturating_sub(self.prev_adaptive_stall_us),
+                        delta_write_idle_us: cur_idle.saturating_sub(self.prev_adaptive_idle_us),
+                        p99_encode_ms: b_metrics.percentile_encode(99.0),
+                        p99_write_ms: b_metrics.percentile_write(99.0),
+                        delta_frames_dropped: cur_dropped
+                            .saturating_sub(self.prev_adaptive_dropped),
+                    };
+                    self.prev_adaptive_stall_us = cur_stall;
+                    self.prev_adaptive_idle_us = cur_idle;
+                    self.prev_adaptive_dropped = cur_dropped;
+
+                    if let Some(decision) = ctrl.evaluate(&sample) {
+                        self.target_frame_duration = std::time::Duration::from_nanos(
+                            1_000_000_000 / (decision.fps.max(1) as u64),
+                        );
+                        self.backend.set_live_jpeg_quality(decision.jpeg_quality);
+                        self.backend
+                            .set_live_partial_area_pct(decision.partial_area_pct);
+                        log_line(format!(
+                            "[adaptive] fps={} jpeg_q={} partial_pct={} reason={}",
+                            decision.fps,
+                            decision.jpeg_quality,
+                            decision.partial_area_pct,
+                            decision.reason
+                        ));
+                    }
+                }
+            }
+
             // Periodic trace snapshot rotation if configured
             if self.trace_flush_secs > 0 && crate::trace::enabled() {
                 let now = std::time::Instant::now();
@@ -1222,8 +1352,12 @@ impl TermwayCompositor {
         }
 
         if self.profile_enabled {
-            self.metrics
-                .print_summary(&self.backend, self.state.start_time);
+            let adaptive_json = self.adaptive.as_ref().map(|c| c.history_json());
+            self.metrics.report_and_dump(
+                &self.backend,
+                self.state.start_time,
+                adaptive_json.as_deref(),
+            );
         } else if crate::trace::enabled() {
             let trace_path = self
                 .trace_file

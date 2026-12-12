@@ -28,6 +28,7 @@ OPTIONS:
                               for a nested compositor such as sway)
     --no-polkit               Disable automatic startup of Polkit authentication agent
     --hud                     Enable real-time performance HUD indicator
+    --adaptive                Enable adaptive fps / JPEG quality / partial-overlay control
     --profile                 Enable performance profiling and latency breakdown
     --trace                   Enable zero-allocation timeline tracing (Chrome Trace JSON)
     --trace-file <PATH>       Output path for trace JSON (supports .gz; default: /tmp/termway_trace.json)
@@ -268,6 +269,8 @@ fn main() -> Result<()> {
             config.pixel_mouse = Some(false);
         } else if arg == "--hud" {
             config.hud = true;
+        } else if arg == "--adaptive" {
+            config.adaptive = true;
         } else if arg == "--profile" {
             config.profile = true;
         } else if arg == "--trace" {

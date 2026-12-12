@@ -54,7 +54,7 @@ fn format_bottom_row_sequences(
     (overlay_seq, taskbar_seq)
 }
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 
 #[derive(Debug)]
 pub struct BackendMetrics {
@@ -75,6 +75,7 @@ pub struct BackendMetrics {
     pub total_encode_stall_us: AtomicU64,
     pub max_encode_stall_us: AtomicU64,
     pub total_write_idle_us: AtomicU64,
+    pub last_tiocoutq_bytes: AtomicU64,
 }
 
 impl Default for BackendMetrics {
@@ -96,6 +97,7 @@ impl Default for BackendMetrics {
             total_encode_stall_us: AtomicU64::new(0),
             max_encode_stall_us: AtomicU64::new(0),
             total_write_idle_us: AtomicU64::new(0),
+            last_tiocoutq_bytes: AtomicU64::new(0),
         }
     }
 }
@@ -241,6 +243,9 @@ pub struct TerminalBackend {
     output_fd: RawFd,
     mock_encode_delay_ms: Arc<AtomicU64>,
     mock_write_delay_ms: Arc<AtomicU64>,
+    live_jpeg_quality: Arc<AtomicU8>,
+    live_partial_area_pct: Arc<AtomicU8>,
+    adaptive_enabled: Arc<AtomicBool>,
 }
 
 impl TerminalBackend {
@@ -292,6 +297,9 @@ impl TerminalBackend {
 
         let mock_encode_delay_ms = Arc::new(AtomicU64::new(0));
         let mock_write_delay_ms = Arc::new(AtomicU64::new(0));
+        let live_jpeg_quality = Arc::new(AtomicU8::new(jpeg_quality.clamp(1, 100)));
+        let live_partial_area_pct = Arc::new(AtomicU8::new(75));
+        let adaptive_enabled = Arc::new(AtomicBool::new(false));
 
         let mode_desc = if use_sixel {
             "Sixel"
@@ -311,6 +319,9 @@ impl TerminalBackend {
             let state_clone = Arc::clone(&async_state);
             let mock_enc_delay = Arc::clone(&mock_encode_delay_ms);
             let mock_wr_delay = Arc::clone(&mock_write_delay_ms);
+            let serial_jpeg_q = Arc::clone(&live_jpeg_quality);
+            let serial_partial_pct = Arc::clone(&live_partial_area_pct);
+            let serial_adaptive = Arc::clone(&adaptive_enabled);
 
             let worker_handle = std::thread::Builder::new()
                 .name("termway-async-render".into())
@@ -373,6 +384,10 @@ impl TerminalBackend {
                             );
                             sixel_out.len()
                         } else {
+                            let cur_q = serial_jpeg_q.load(Ordering::Relaxed);
+                            let cur_pct = serial_partial_pct.load(Ordering::Relaxed);
+                            kitty_stream.set_jpeg_quality(cur_q);
+                            kitty_stream.set_partial_area_pct(cur_pct);
                             let image_rows =
                                 compute_image_rows(job.term_rows, job.reserve_bottom_row);
                             let is_partial = kitty_stream.encode_frame_into(
@@ -519,10 +534,13 @@ impl TerminalBackend {
                         }
 
                         let mut tiocoutq: libc::c_int = 0;
-                        if crate::trace::enabled() {
+                        if serial_adaptive.load(Ordering::Relaxed) || crate::trace::enabled() {
                             unsafe {
                                 let _ = libc::ioctl(output_fd, libc::TIOCOUTQ, &mut tiocoutq);
                             }
+                            metrics_clone
+                                .last_tiocoutq_bytes
+                                .store(tiocoutq.max(0) as u64, Ordering::Relaxed);
                         }
 
                         let payload_bytes = if use_sixel {
@@ -626,6 +644,9 @@ impl TerminalBackend {
                 output_fd,
                 mock_encode_delay_ms,
                 mock_write_delay_ms,
+                live_jpeg_quality,
+                live_partial_area_pct,
+                adaptive_enabled,
             };
         }
 
@@ -647,6 +668,9 @@ impl TerminalBackend {
         let metrics_write = Arc::clone(&metrics);
         let mock_enc_delay = Arc::clone(&mock_encode_delay_ms);
         let mock_wr_delay = Arc::clone(&mock_write_delay_ms);
+        let encode_jpeg_q = Arc::clone(&live_jpeg_quality);
+        let encode_partial_pct = Arc::clone(&live_partial_area_pct);
+        let write_adaptive = Arc::clone(&adaptive_enabled);
 
         let encode_handle = std::thread::Builder::new()
             .name("termway-async-render".into())
@@ -745,6 +769,10 @@ impl TerminalBackend {
                         );
                         sixel_out.len()
                     } else {
+                        let cur_q = encode_jpeg_q.load(Ordering::Relaxed);
+                        let cur_pct = encode_partial_pct.load(Ordering::Relaxed);
+                        kitty_stream.set_jpeg_quality(cur_q);
+                        kitty_stream.set_partial_area_pct(cur_pct);
                         let image_rows = compute_image_rows(job.term_rows, job.reserve_bottom_row);
                         let is_partial = kitty_stream.encode_frame_into(
                             &job.pixels,
@@ -1026,10 +1054,13 @@ impl TerminalBackend {
                     }
 
                     let mut tiocoutq: libc::c_int = 0;
-                    if crate::trace::enabled() {
+                    if write_adaptive.load(Ordering::Relaxed) || crate::trace::enabled() {
                         unsafe {
                             let _ = libc::ioctl(output_fd, libc::TIOCOUTQ, &mut tiocoutq);
                         }
+                        metrics_write
+                            .last_tiocoutq_bytes
+                            .store(tiocoutq.max(0) as u64, Ordering::Relaxed);
                     }
 
                     let write_start = std::time::Instant::now();
@@ -1108,7 +1139,24 @@ impl TerminalBackend {
             output_fd,
             mock_encode_delay_ms,
             mock_write_delay_ms,
+            live_jpeg_quality,
+            live_partial_area_pct,
+            adaptive_enabled,
         }
+    }
+
+    pub fn set_adaptive_enabled(&self, enabled: bool) {
+        self.adaptive_enabled.store(enabled, Ordering::Relaxed);
+    }
+
+    pub fn set_live_jpeg_quality(&self, quality: u8) {
+        self.live_jpeg_quality
+            .store(quality.clamp(1, 100), Ordering::Relaxed);
+    }
+
+    pub fn set_live_partial_area_pct(&self, pct: u8) {
+        self.live_partial_area_pct
+            .store(pct.clamp(25, 95), Ordering::Relaxed);
     }
 
     pub fn toggle_hud(&mut self) {

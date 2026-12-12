@@ -11,8 +11,9 @@ mod xdg_shell;
 
 use smithay::{
     delegate_compositor, delegate_cursor_shape, delegate_data_device, delegate_fractional_scale,
-    delegate_output, delegate_primary_selection, delegate_seat, delegate_shm, delegate_viewporter,
-    delegate_xdg_activation, delegate_xdg_decoration, delegate_xdg_shell,
+    delegate_output, delegate_presentation, delegate_primary_selection, delegate_seat,
+    delegate_shm, delegate_viewporter, delegate_xdg_activation, delegate_xdg_decoration,
+    delegate_xdg_shell,
 };
 
 use super::state::TermwayState;
@@ -29,3 +30,4 @@ delegate_fractional_scale!(TermwayState);
 delegate_viewporter!(TermwayState);
 delegate_cursor_shape!(TermwayState);
 delegate_xdg_activation!(TermwayState);
+delegate_presentation!(TermwayState);

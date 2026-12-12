@@ -2163,3 +2163,86 @@ fn test_phase31_wayland_interop_and_urgent_taskbar() {
         "Urgent highlight should clear after raise_window: {after_raise:?}"
     );
 }
+
+#[test]
+fn test_phase32_presentation_state_and_adaptive_controller() {
+    use termway::compositor::adaptive::{AdaptiveConfig, AdaptiveController, AdaptiveSample};
+    use termway::compositor::state::monotonic_now;
+    use termway::compositor::EngineConfig;
+    use termway::protocol::KittyStreamEncoder;
+
+    // 1. PresentationState initialized on TermwayState + monotonic_now works
+    let display = Display::<TermwayState>::new().expect("Failed to create Wayland Display");
+    let dh = display.handle();
+    let state = TermwayState::new(&dh, 800, 600, true);
+    let _pres_global = state.presentation_state.global();
+    assert_eq!(state.presentation_seq, 0);
+    let _ = monotonic_now();
+
+    // 2. AdaptiveController congestion step-down & 2-window healthy recovery
+    let mut ctrl = AdaptiveController::new(AdaptiveConfig::new(30, 75));
+    assert_eq!(ctrl.current_fps(), 30);
+    assert_eq!(ctrl.current_jpeg_quality(), 75);
+    assert_eq!(ctrl.current_partial_area_pct(), 75);
+
+    let congested = AdaptiveSample {
+        timestamp_ms: 500,
+        tiocoutq_bytes: 65_536,
+        delta_encode_stall_us: 20_000,
+        delta_write_idle_us: 0,
+        p99_encode_ms: 10.0,
+        p99_write_ms: 50.0,
+        delta_frames_dropped: 1,
+    };
+
+    // First step lowers jpeg_quality (75 -> 65 -> 55 -> 45)
+    let d1 = ctrl.evaluate(&congested).unwrap();
+    assert_eq!(d1.jpeg_quality, 65);
+    assert_eq!(d1.reason, "tiocoutq_backpressure");
+    ctrl.evaluate(&congested).unwrap();
+    ctrl.evaluate(&congested).unwrap();
+    assert_eq!(ctrl.current_jpeg_quality(), 45);
+
+    // Next steps lower partial_area_pct (75 -> 60 -> 50)
+    ctrl.evaluate(&congested).unwrap();
+    assert_eq!(ctrl.current_partial_area_pct(), 60);
+    ctrl.evaluate(&congested).unwrap();
+    assert_eq!(ctrl.current_partial_area_pct(), 50);
+
+    // Next step lowers fps (30 -> 23)
+    let d_fps = ctrl.evaluate(&congested).unwrap();
+    assert!(d_fps.fps < 30);
+
+    // Single healthy window does NOT trigger recovery (hysteresis = 2)
+    let healthy = AdaptiveSample {
+        timestamp_ms: 4_000,
+        tiocoutq_bytes: 0,
+        delta_encode_stall_us: 0,
+        delta_write_idle_us: 10_000,
+        p99_encode_ms: 2.0,
+        p99_write_ms: 2.0,
+        delta_frames_dropped: 0,
+    };
+    assert!(ctrl.evaluate(&healthy).is_none());
+    let recovered = ctrl.evaluate(&healthy).unwrap();
+    assert_eq!(recovered.reason, "recovery");
+    assert!(recovered.fps > d_fps.fps);
+
+    let json = ctrl.history_json();
+    assert!(json.starts_with('[') && json.ends_with(']'));
+    assert!(json.contains("\"reason\":\"tiocoutq_backpressure\""));
+    assert!(json.contains("\"reason\":\"recovery\""));
+
+    // 3. KittyStreamEncoder partial_area_pct bounds + TERMWAY_ADAPTIVE env
+    let mut kitty = KittyStreamEncoder::new();
+    assert_eq!(kitty.partial_area_pct(), 75);
+    kitty.set_partial_area_pct(10);
+    assert_eq!(kitty.partial_area_pct(), 25);
+    kitty.set_partial_area_pct(60);
+    assert_eq!(kitty.partial_area_pct(), 60);
+
+    std::env::set_var("TERMWAY_ADAPTIVE", "1");
+    let cfg = EngineConfig::default();
+    assert!(cfg.adaptive);
+    std::env::remove_var("TERMWAY_ADAPTIVE");
+}
