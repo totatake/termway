@@ -378,6 +378,7 @@ TERMWAY_TRACE_FILE=/tmp/termway_trace.json.gz \
 
 | Option | Argument | Description | Default |
 | :--- | :--- | :--- | :--- |
+| `--config` | `<PATH>` | Load TOML configuration file (also `TERMWAY_CONFIG`; precedence: CLI > Env > File) | `~/.config/termway/config.toml` |
 | `--kitty` | - | Force Kitty Graphics Protocol | Auto-detected |
 | `--sixel` | - | Force Sixel Graphics Protocol | Auto-detected |
 | `--jpeg` | - | Force-enable Kitty Graphics Protocol JPEG extension (`f=101`) | Auto-probed |
@@ -396,6 +397,7 @@ TERMWAY_TRACE_FILE=/tmp/termway_trace.json.gz \
 | `--cell-size` | `<WxH>` | Specify font cell dimensions in pixels (e.g. `10x22`) | Auto-detected via SGR 14t |
 | `--width` | `<PIXELS>` | Virtual display resolution width (`320..=7680`) | Auto-calculated from terminal |
 | `--height` | `<PIXELS>` | Virtual display resolution height (`240..=4320`) | Auto-calculated from terminal |
+| `--virtual-size` | `<WxH>` | Oversized virtual desktop size for viewport panning (e.g. `1920x1080`; also `TERMWAY_VIRTUAL_SIZE`) | Auto (matches viewport) |
 | `--fps` | `<FPS>` | Target frame rate limit | `30` |
 | `--scale` | `<FACTOR>` | Wayland output scale factor for HiDPI / fractional scaling (e.g. `1.25`, `1.5`, `2.0`) | `1.0` |
 | `--hud` | - | Show real-time performance HUD overlay (FPS, encode time, bandwidth, damage tiles, and trace buffer overflow `Ovf`) | Disabled |
@@ -435,7 +437,7 @@ command = "mount -o remount,rw /tmp/.X11-unix"
 
 ## Running Tests
 
-`termway` comes with a comprehensive test suite (unit, integration, benchmark, and end-to-end tests: 178 tests total, plus 1 ignored encoder benchmark):
+`termway` comes with a comprehensive test suite (unit, integration, benchmark, and end-to-end tests: 186 tests total, plus 1 ignored encoder benchmark):
 
 ```bash
 cargo test --release

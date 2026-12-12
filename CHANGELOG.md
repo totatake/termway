@@ -5,12 +5,15 @@ All notable changes to **termway** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.28.0] - 2026-12-12
 
 ### Added
 - **Phase 35 (`config.toml` & ADR-0008)**: Added zero-dependency TOML configuration parser and layered resolver (`src/config.rs`, `--config <PATH>`, `TERMWAY_CONFIG`, `$XDG_CONFIG_HOME/termway/config.toml` / `$HOME/.config/termway/config.toml`) enforcing strict **CLI > Env > File > Default** precedence, provenance reporting in `termway --query`, and [ADR-0008](docs/adr/0008-config-file-precedence.md).
 - **Phase 36 (Virtual Desktop Panning `--virtual-size`)**: Added `--virtual-size <WxH>` (`TERMWAY_VIRTUAL_SIZE` / `virtual_size` in `config.toml`) decoupling the logical Wayland/XWayland desktop from the terminal viewport, with viewport-offset rendering, edge scrollbar indicators, taskbar pan controls (`[<] [>] [^] [v] [Pan:x,y]`), `pan_viewport_to_window` on chip click, and `Shift+Middle` canvas panning.
 - **Phase 37 (`zwp_text_input_v3` Preedit HUD & Pointer Capture)**: Added `zwp_text_input_v3` `preedit_string` / `set_cursor_rectangle` tracking with framebuffer preedit/commit-flash HUD and `[IME: ...]` taskbar indicator, plus `zwp_pointer_constraints_v1` (pointer lock/confinement) and `zwp_relative_pointer_v1` (`wl_pointer` relative motion deltas).
+
+### Changed
+- Bumped version to `0.28.0` and verified all 186 active tests (+ 1 ignored benchmark) across 19 Rust test suites.
 
 ## [0.27.0] - 2026-12-12
 

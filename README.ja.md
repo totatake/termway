@@ -384,6 +384,7 @@ TERMWAY_TRACE_FILE=/tmp/termway_trace.json.gz \
 
 | オプション | 引数 | 説明 | デフォルト |
 | :--- | :--- | :--- | :--- |
+| `--config` | `<PATH>` | TOML 設定ファイルを読込（`TERMWAY_CONFIG` も可。優先順位: CLI > Env > File） | `~/.config/termway/config.toml` |
 | `--kitty` | - | Kitty Graphics Protocol を明示的に使用する | 自動検出 |
 | `--sixel` | - | Sixel Graphics Protocol を明示的に使用する | 自動検出 |
 | `--jpeg` | - | Kitty Graphics Protocol JPEG 拡張 (`f=101`) を明示的に有効化 | 自動プローブ判定 |
@@ -402,6 +403,7 @@ TERMWAY_TRACE_FILE=/tmp/termway_trace.json.gz \
 | `--cell-size` | `<WxH>` | フォントセル寸法（幅x高さ）をピクセル単位で明示指定 (例: `10x22`) | SGR 14t 自動測定 |
 | `--width` | `<PIXELS>` | 仮想ディスプレイ解像度の幅 (`320..=7680`) | 端末サイズから自動算出 |
 | `--height` | `<PIXELS>` | 仮想ディスプレイ解像度の高さ (`240..=4320`) | 端末サイズから自動算出 |
+| `--virtual-size` | `<WxH>` | 画面パン用の大解像度仮想デスクトップ指定 (例: `1920x1080`、`TERMWAY_VIRTUAL_SIZE` も可) | 自動（ビューポートと同一） |
 | `--fps` | `<FPS>` | 目標フレームレート | `30` |
 | `--scale` | `<FACTOR>` | Wayland 出力スケール係数 (HiDPI / Fractional Scale 制御, 例: `1.25`, `1.5`, `2.0`) | `1.0` |
 | `--hud` | - | 画面上部にリアルタイムパフォーマンスインジケータ（FPS・エンコード時間・帯域・Damageタイル数・トレースリング溢れ `Ovf`）を表示 | 無効 |
@@ -444,7 +446,7 @@ command = "mount -o remount,rw /tmp/.X11-unix"
 本プロジェクトは要求仕様からシステム受入テストまでの厳密なトレーサビリティを確保して開発されており、単体テスト・結合テスト・ベンチマークテスト・E2Eシステムテストが整備されています。
 
 ```bash
-# 全テスト (単体・結合・ベンチマーク・E2E: 計178テスト + 無視指定のエンコーダベンチマーク 1 件) の実行
+# 全テスト (単体・結合・ベンチマーク・E2E: 計186テスト + 無視指定のエンコーダベンチマーク 1 件) の実行
 cargo test --release
 ```
 

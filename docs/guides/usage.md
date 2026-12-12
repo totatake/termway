@@ -45,6 +45,7 @@ termway --cell-size 10x22 -- gvim
 
 | オプション | 主な対応環境変数 | 説明 | デフォルト |
 | :--- | :--- | :--- | :--- |
+| `--config <PATH>` | `TERMWAY_CONFIG` | TOML 設定ファイル読込（優先順位: CLI > 環境変数 > ファイル） | `~/.config/termway/config.toml` |
 | `--kitty` / `--sixel` | `TERMWAY_FORCE_PROTOCOL` | 描画プロトコルを明示指定 | 自動検出 |
 | `--jpeg` / `--no-jpeg` | `TERMWAY_KITTY_JPEG` | Kitty `f=101` JPEG 拡張の有効/無効 | 自動プローブ |
 | `--jpeg-quality <1-100>` | `TERMWAY_JPEG_QUALITY` | JPEG 圧縮品質 | `75` |
@@ -59,6 +60,7 @@ termway --cell-size 10x22 -- gvim
 | `--no-polkit` | `TERMWAY_NO_POLKIT=1` | Polkit 認証エージェント自動起動を無効化 | 有効 |
 | `--cell-size <WxH>` | `TERMWAY_CELL_SIZE` | セルピクセル寸法（例: `10x22`） | SGR 14t 自動測定 |
 | `--width <PX>` / `--height <PX>` | — | 仮想ディスプレイ解像度（最大 `7680x4320`） | 端末から算出 |
+| `--virtual-size <WxH>` | `TERMWAY_VIRTUAL_SIZE` | ビューポートパン用の仮想デスクトップ解像度（例: `1920x1080`） | 自動（ビューポート同一） |
 | `--fps <FPS>` | `TERMWAY_FPS` | フレームレート上限 | `30` |
 | `--scale <FACTOR>` | — | Wayland 出力スケール（`0.25`〜`4.0`） | `1.0` |
 | `--hud` | — | FPS・エンコード・帯域・`Ovf` オーバーレイ表示 | 無効 |
