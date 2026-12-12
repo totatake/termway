@@ -402,3 +402,158 @@ pub fn query_kitty_jpeg_support() -> bool {
     unsafe { libc::tcsetattr(stdin_fd, libc::TCSANOW, &orig_termios) };
     supported
 }
+
+/// Returns `true` when running inside an SSH session where POSIX shared memory
+/// between `termway` and the local terminal emulator is not shared.
+pub fn is_ssh_session() -> bool {
+    env::var_os("SSH_CONNECTION").is_some()
+        || env::var_os("SSH_CLIENT").is_some()
+        || env::var_os("SSH_TTY").is_some()
+}
+
+/// Probes local terminal support for Kitty Graphics Protocol POSIX shared memory (`t=s`).
+///
+/// Priority:
+/// 1. `TERMWAY_KITTY_SHM`: `"1"`/`"true"` -> true, `"0"`/`"false"` -> false.
+/// 2. SSH sessions (`SSH_CONNECTION`/`SSH_CLIENT`/`SSH_TTY`) -> false.
+/// 3. Non-TTY stdin -> false.
+/// 4. Creates a 4-byte probe SHM object and queries `a=q,t=s,f=32,S=4`, checking for `OK`.
+pub fn query_kitty_shm_support() -> bool {
+    if let Ok(v) = env::var("TERMWAY_KITTY_SHM") {
+        let v = v.trim();
+        if v == "1" || v.eq_ignore_ascii_case("true") {
+            return true;
+        }
+        if v == "0" || v.eq_ignore_ascii_case("false") {
+            return false;
+        }
+    }
+
+    if is_ssh_session() {
+        return false;
+    }
+
+    let stdin_fd = io::stdin().as_raw_fd();
+    if !nix::unistd::isatty(stdin_fd).unwrap_or(false) {
+        return false;
+    }
+
+    let probe_name = format!("/termway-probe-{}", std::process::id());
+    let Ok(c_name) = std::ffi::CString::new(probe_name.as_str()) else {
+        return false;
+    };
+    let shm_fd = unsafe {
+        libc::shm_open(
+            c_name.as_ptr(),
+            libc::O_CREAT | libc::O_EXCL | libc::O_RDWR,
+            0o600,
+        )
+    };
+    if shm_fd < 0 {
+        return false;
+    }
+    if unsafe { libc::ftruncate(shm_fd, 4) } != 0 {
+        unsafe {
+            libc::close(shm_fd);
+            libc::shm_unlink(c_name.as_ptr());
+        }
+        return false;
+    }
+    unsafe {
+        libc::close(shm_fd);
+    }
+
+    let mut termios = std::mem::MaybeUninit::<libc::termios>::uninit();
+    if unsafe { libc::tcgetattr(stdin_fd, termios.as_mut_ptr()) } != 0 {
+        unsafe {
+            libc::shm_unlink(c_name.as_ptr());
+        }
+        return false;
+    }
+    let orig_termios = unsafe { termios.assume_init() };
+    let mut raw = orig_termios;
+    unsafe { libc::cfmakeraw(&mut raw) };
+    unsafe { libc::tcsetattr(stdin_fd, libc::TCSANOW, &raw) };
+
+    use base64::Engine as _;
+    let b64_name = base64::engine::general_purpose::STANDARD.encode(probe_name.as_bytes());
+    let mut stdout = io::stdout();
+    let _ = write!(
+        stdout,
+        "\x1b_Gi=33,s=1,v=1,a=q,t=s,f=32,S=4;{}\x1b\\\x1b[c",
+        b64_name
+    );
+    let _ = stdout.flush();
+
+    let mut buffer = Vec::new();
+    let mut chunk = [0u8; 256];
+    let mut supported = false;
+    let start_time = std::time::Instant::now();
+
+    while start_time.elapsed().as_millis() < 80 {
+        let mut poll_fds = [nix::poll::PollFd::new(
+            unsafe { std::os::fd::BorrowedFd::borrow_raw(stdin_fd) },
+            nix::poll::PollFlags::POLLIN,
+        )];
+        if let Ok(poll_res) = nix::poll::poll(
+            &mut poll_fds,
+            nix::poll::PollTimeout::try_from(30).unwrap_or(nix::poll::PollTimeout::NONE),
+        ) {
+            if poll_res > 0 {
+                if let Some(revents) = poll_fds[0].revents() {
+                    if revents.contains(nix::poll::PollFlags::POLLIN) {
+                        let n = unsafe {
+                            libc::read(
+                                stdin_fd,
+                                chunk.as_mut_ptr() as *mut libc::c_void,
+                                chunk.len(),
+                            )
+                        };
+                        if n > 0 {
+                            buffer.extend_from_slice(&chunk[..n as usize]);
+                            let resp = String::from_utf8_lossy(&buffer);
+                            if resp.contains("\x1b_Gi=33;OK\x1b\\") {
+                                supported = true;
+                                break;
+                            }
+                            if resp.contains("\x1b_Gi=33;") || resp.contains("\x1b[?") {
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    loop {
+        let mut poll_drain = [nix::poll::PollFd::new(
+            unsafe { std::os::fd::BorrowedFd::borrow_raw(stdin_fd) },
+            nix::poll::PollFlags::POLLIN,
+        )];
+        if let Ok(1) = nix::poll::poll(
+            &mut poll_drain,
+            nix::poll::PollTimeout::try_from(0).unwrap_or(nix::poll::PollTimeout::NONE),
+        ) {
+            let mut drain_buf = [0u8; 256];
+            let n = unsafe {
+                libc::read(
+                    stdin_fd,
+                    drain_buf.as_mut_ptr() as *mut libc::c_void,
+                    drain_buf.len(),
+                )
+            };
+            if n <= 0 {
+                break;
+            }
+        } else {
+            break;
+        }
+    }
+
+    unsafe {
+        libc::tcsetattr(stdin_fd, libc::TCSANOW, &orig_termios);
+        libc::shm_unlink(c_name.as_ptr());
+    }
+    supported
+}

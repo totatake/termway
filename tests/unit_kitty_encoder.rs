@@ -1,6 +1,8 @@
+use base64::Engine as _;
 use termway::display::DamageRect;
 use termway::protocol::KittyEncoder;
 use termway::protocol::KittyStreamEncoder;
+use termway::protocol::KittyTransferMode;
 
 trait KittyStreamEncoderExt {
     #[allow(clippy::too_many_arguments)]
@@ -1600,4 +1602,237 @@ fn test_kitty_pixel_level_zero_ghosting_simulation() {
         quantize_rgb565(&frame),
         "Frame 5 zero-ghosting: adaptive rebase must cleanly display full frame"
     );
+}
+
+fn decode_kitty_single_frame_payload(seq: &str) -> Vec<u8> {
+    let mut raw = Vec::new();
+    let mut rest = seq;
+    while let Some(start) = rest.find("\x1b_G") {
+        let after_g = &rest[start + 3..];
+        let Some(end) = after_g.find("\x1b\\") else {
+            break;
+        };
+        let packet = &after_g[..end];
+        if let Some(semi) = packet.find(';') {
+            let b64 = &packet[semi + 1..];
+            if !b64.is_empty() {
+                let decoded = base64::engine::general_purpose::STANDARD
+                    .decode(b64)
+                    .expect("valid base64 in kitty packet");
+                raw.extend_from_slice(&decoded);
+            }
+        }
+        rest = &after_g[end + 2..];
+    }
+    raw
+}
+
+#[test]
+fn test_kitty_uncompressed_f32_fullscreen_and_partial() {
+    let mut encoder = KittyStreamEncoder::new();
+    encoder.set_use_jpeg(false);
+    encoder.set_use_shm(false);
+    encoder.set_no_compress(true);
+    assert_eq!(encoder.transfer_mode(), KittyTransferMode::Uncompressed);
+
+    let width = 32u32;
+    let height = 32u32;
+    let mut frame = vec![0u8; (width * height * 4) as usize];
+    for y in 0..height {
+        for x in 0..width {
+            let i = ((y * width + x) * 4) as usize;
+            frame[i] = ((x * 7) & 0xFF) as u8;
+            frame[i + 1] = ((y * 11) & 0xFF) as u8;
+            frame[i + 2] = (((x + y) * 3) & 0xFF) as u8;
+            frame[i + 3] = 255;
+        }
+    }
+
+    let mut out = String::new();
+    let is_partial = KittyStreamEncoderExt::encode_frame_into(
+        &mut encoder,
+        &frame,
+        width,
+        height,
+        4,
+        2,
+        8,
+        16,
+        None,
+        false,
+        &mut out,
+    );
+    assert!(!is_partial);
+    assert!(out.contains("f=32,z=-2147483648,s=32,v=32"));
+    assert!(!out.contains("o=z"));
+    assert!(!out.contains("t=s"));
+    assert_eq!(decode_kitty_single_frame_payload(&out), frame);
+
+    // Partial update: 16x16 region at (8, 16)
+    for y in 16..32u32 {
+        for x in 8..24u32 {
+            let i = ((y * width + x) * 4) as usize;
+            frame[i] = 200;
+            frame[i + 1] = 100;
+            frame[i + 2] = 50;
+        }
+    }
+    let dmg = [DamageRect {
+        x: 8,
+        y: 16,
+        width: 16,
+        height: 16,
+    }];
+    let is_partial2 = KittyStreamEncoderExt::encode_frame_into(
+        &mut encoder,
+        &frame,
+        width,
+        height,
+        4,
+        2,
+        8,
+        16,
+        Some(&dmg),
+        false,
+        &mut out,
+    );
+    assert!(is_partial2);
+    assert!(out.contains("f=32,z=-2147483647,s=16,v=16"));
+    assert!(!out.contains("o=z"));
+
+    let mut expected_sub = Vec::with_capacity(16 * 16 * 4);
+    for y in 16..32u32 {
+        let start = ((y * width + 8) * 4) as usize;
+        expected_sub.extend_from_slice(&frame[start..start + 16 * 4]);
+    }
+    assert_eq!(decode_kitty_single_frame_payload(&out), expected_sub);
+}
+
+#[test]
+fn test_kitty_shm_t_s_fullscreen_partial_and_cleanup() {
+    let mut encoder = KittyStreamEncoder::new();
+    encoder.set_use_jpeg(false);
+    encoder.set_no_compress(false);
+    encoder.set_use_shm(true);
+    assert_eq!(encoder.transfer_mode(), KittyTransferMode::Shm);
+
+    let width = 32u32;
+    let height = 32u32;
+    let mut frame = vec![0u8; (width * height * 4) as usize];
+    for (idx, chunk) in frame.chunks_exact_mut(4).enumerate() {
+        chunk[0] = (idx & 0xFF) as u8;
+        chunk[1] = ((idx >> 2) & 0xFF) as u8;
+        chunk[2] = ((idx * 5) & 0xFF) as u8;
+        chunk[3] = 255;
+    }
+
+    let mut out = String::new();
+    let is_partial = KittyStreamEncoderExt::encode_frame_into(
+        &mut encoder,
+        &frame,
+        width,
+        height,
+        4,
+        2,
+        8,
+        16,
+        None,
+        false,
+        &mut out,
+    );
+    assert!(!is_partial);
+    assert!(out.contains("f=32,t=s,z=-2147483648,s=32,v=32,c=4,r=2,S=4096;"));
+
+    let full_shm_name = String::from_utf8(decode_kitty_single_frame_payload(&out))
+        .expect("SHM name must be valid UTF-8");
+    assert!(full_shm_name.starts_with("/termway-"));
+    let full_shm_path = format!("/dev/shm/{}", full_shm_name.trim_start_matches('/'));
+    assert_eq!(
+        std::fs::read(&full_shm_path).expect("full SHM object must exist in /dev/shm"),
+        frame
+    );
+
+    // Partial 16x16 damage at (0, 0)
+    let dmg = [DamageRect {
+        x: 0,
+        y: 0,
+        width: 16,
+        height: 16,
+    }];
+    let is_partial2 = KittyStreamEncoderExt::encode_frame_into(
+        &mut encoder,
+        &frame,
+        width,
+        height,
+        4,
+        2,
+        8,
+        16,
+        Some(&dmg),
+        false,
+        &mut out,
+    );
+    assert!(is_partial2);
+    assert!(out.contains("f=32,t=s,z=-2147483647,s=16,v=16,c=2,r=1,S=1024;"));
+
+    let sub_shm_name = String::from_utf8(decode_kitty_single_frame_payload(&out))
+        .expect("sub SHM name must be valid UTF-8");
+    assert!(sub_shm_name.starts_with("/termway-"));
+    let sub_shm_path = format!("/dev/shm/{}", sub_shm_name.trim_start_matches('/'));
+    let mut expected_sub = Vec::with_capacity(16 * 16 * 4);
+    for y in 0..16u32 {
+        let start = (y * width * 4) as usize;
+        expected_sub.extend_from_slice(&frame[start..start + 16 * 4]);
+    }
+    assert_eq!(
+        std::fs::read(&sub_shm_path).expect("partial SHM object must exist in /dev/shm"),
+        expected_sub
+    );
+
+    drop(encoder);
+    assert!(
+        !std::path::Path::new(&full_shm_path).exists(),
+        "Drop must unlink full SHM object"
+    );
+    assert!(
+        !std::path::Path::new(&sub_shm_path).exists(),
+        "Drop must unlink partial SHM object"
+    );
+}
+
+#[test]
+fn test_kitty_transfer_mode_precedence_and_ssh_guard() {
+    let mut encoder = KittyStreamEncoder::new();
+    encoder.set_use_jpeg(false);
+    encoder.set_use_shm(false);
+    encoder.set_no_compress(false);
+    assert_eq!(encoder.transfer_mode(), KittyTransferMode::Zlib);
+
+    encoder.set_no_compress(true);
+    assert_eq!(encoder.transfer_mode(), KittyTransferMode::Uncompressed);
+
+    encoder.set_use_shm(true);
+    assert_eq!(encoder.transfer_mode(), KittyTransferMode::Shm);
+
+    encoder.set_use_jpeg(true);
+    assert_eq!(encoder.transfer_mode(), KittyTransferMode::Jpeg);
+
+    let prev_ssh = std::env::var_os("SSH_CONNECTION");
+    let prev_shm = std::env::var_os("TERMWAY_KITTY_SHM");
+    unsafe {
+        std::env::remove_var("TERMWAY_KITTY_SHM");
+        std::env::set_var("SSH_CONNECTION", "10.0.0.1 12345 10.0.0.2 22");
+    }
+    assert!(termway::terminal::query::is_ssh_session());
+    assert!(!termway::terminal::query::query_kitty_shm_support());
+    unsafe {
+        if let Some(v) = prev_ssh {
+            std::env::set_var("SSH_CONNECTION", v);
+        } else {
+            std::env::remove_var("SSH_CONNECTION");
+        }
+        if let Some(v) = prev_shm {
+            std::env::set_var("TERMWAY_KITTY_SHM", v);
+        }
+    }
 }

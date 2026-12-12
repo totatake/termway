@@ -324,3 +324,84 @@ fn benchmark_jpeg_1080p_scalar_vs_simd() {
         out_simd.len()
     );
 }
+
+#[test]
+fn benchmark_kitty_local_transport_comparison() {
+    let w = 1920u32;
+    let h = 1080u32;
+    let rgba = create_base_frame(w, h);
+    let cols = 192u16;
+    let rows = 54u16;
+
+    let mut enc_zlib = KittyStreamEncoder::new();
+    enc_zlib.set_use_jpeg(false);
+    enc_zlib.set_use_shm(false);
+    enc_zlib.set_no_compress(false);
+
+    let mut enc_raw = KittyStreamEncoder::new();
+    enc_raw.set_use_jpeg(false);
+    enc_raw.set_use_shm(false);
+    enc_raw.set_no_compress(true);
+
+    let mut enc_shm = KittyStreamEncoder::new();
+    enc_shm.set_use_jpeg(false);
+    enc_shm.set_no_compress(false);
+    enc_shm.set_use_shm(true);
+
+    let mut out_zlib = Vec::with_capacity(1024 * 1024);
+    let mut out_raw = Vec::with_capacity(12 * 1024 * 1024);
+    let mut out_shm = Vec::with_capacity(1024);
+
+    // Warm-up
+    enc_zlib.encode_frame_into(&rgba, w, h, cols, rows, 10, 20, None, false, &mut out_zlib);
+    enc_raw.encode_frame_into(&rgba, w, h, cols, rows, 10, 20, None, false, &mut out_raw);
+    enc_shm.encode_frame_into(&rgba, w, h, cols, rows, 10, 20, None, false, &mut out_shm);
+
+    let iters = 5;
+
+    let t0 = Instant::now();
+    for _ in 0..iters {
+        enc_zlib.encode_frame_into(&rgba, w, h, cols, rows, 10, 20, None, false, &mut out_zlib);
+    }
+    let ms_zlib = t0.elapsed().as_secs_f64() * 1000.0 / iters as f64;
+
+    let t1 = Instant::now();
+    for _ in 0..iters {
+        enc_raw.encode_frame_into(&rgba, w, h, cols, rows, 10, 20, None, false, &mut out_raw);
+    }
+    let ms_raw = t1.elapsed().as_secs_f64() * 1000.0 / iters as f64;
+
+    let t2 = Instant::now();
+    for _ in 0..iters {
+        enc_shm.encode_frame_into(&rgba, w, h, cols, rows, 10, 20, None, false, &mut out_shm);
+    }
+    let ms_shm = t2.elapsed().as_secs_f64() * 1000.0 / iters as f64;
+
+    eprintln!("\n==========================================================================================");
+    eprintln!(" KITTY 1080p LOCAL TRANSPORT: ZLIB (o=z) vs RAW (f=32) vs SHM (t=s)");
+    eprintln!("==========================================================================================");
+    eprintln!(
+        " Zlib (o=z):         {:>7.2} ms (PTY: {:>8} B)",
+        ms_zlib,
+        out_zlib.len()
+    );
+    eprintln!(
+        " Raw  (f=32):        {:>7.2} ms (PTY: {:>8} B)",
+        ms_raw,
+        out_raw.len()
+    );
+    eprintln!(
+        " SHM  (t=s):         {:>7.2} ms (PTY: {:>8} B)",
+        ms_shm,
+        out_shm.len()
+    );
+    eprintln!("==========================================================================================\n");
+
+    assert!(
+        out_shm.len() < 256,
+        "SHM escape sequence should be <256B, got {}",
+        out_shm.len()
+    );
+    assert!(out_shm.len() * 100 < out_zlib.len());
+    assert!(out_zlib.len() < out_raw.len());
+}

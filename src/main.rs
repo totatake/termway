@@ -20,6 +20,9 @@ OPTIONS:
     --jpeg                    Enable Kitty Graphics Protocol JPEG extension (f=101)
     --no-jpeg                 Disable Kitty Graphics Protocol JPEG extension (use standard zlib)
     --jpeg-quality <1-100>    Set JPEG compression quality (default: 75)
+    --shm                     Force Kitty local POSIX shared memory transfer (t=s)
+    --no-shm                  Disable Kitty local POSIX shared memory transfer
+    --no-compress             Transmit uncompressed raw RGBA (f=32) over Kitty PTY
     --pixel-mouse             Enable SGR-Pixels (DEC 1016h) 1px precision mouse tracking
     --no-pixel-mouse          Disable SGR-Pixels mouse tracking (use standard cell mode)
     --no-host-keyring         Disable forwarding of host Secret Service (keyring) to isolated bus
@@ -53,8 +56,8 @@ EXAMPLES:
 
 fn print_capability_report() -> Result<()> {
     use termway::terminal::query::{
-        query_graphics_protocol, query_kitty_jpeg_support, query_pixel_mouse_support,
-        GraphicsProtocol,
+        is_ssh_session, query_graphics_protocol, query_kitty_jpeg_support, query_kitty_shm_support,
+        query_pixel_mouse_support, GraphicsProtocol,
     };
     use termway::terminal::TerminalSize;
 
@@ -69,6 +72,18 @@ fn print_capability_report() -> Result<()> {
     let jpeg_support = if proto == GraphicsProtocol::Kitty {
         if query_kitty_jpeg_support() {
             "Supported (f=101)"
+        } else {
+            "Unsupported / Disabled"
+        }
+    } else {
+        "N/A (Sixel)"
+    };
+
+    let shm_support = if proto == GraphicsProtocol::Kitty {
+        if is_ssh_session() {
+            "Disabled (SSH session)"
+        } else if query_kitty_shm_support() {
+            "Supported (t=s)"
         } else {
             "Unsupported / Disabled"
         }
@@ -113,6 +128,7 @@ fn print_capability_report() -> Result<()> {
     );
     println!("  Graphics Protocol : {}", proto_str);
     println!("  Kitty JPEG Support: {}", jpeg_support);
+    println!("  Kitty SHM Support : {}", shm_support);
     println!("  Mouse Tracking    : {}", pixel_mouse);
     println!("  XWayland Server   : {}", xwayland_info);
     println!("  D-Bus Session     : {}", dbus_info);
@@ -250,6 +266,12 @@ fn main() -> Result<()> {
             config.use_jpeg = Some(true);
         } else if arg == "--no-jpeg" {
             config.use_jpeg = Some(false);
+        } else if arg == "--shm" {
+            config.use_shm = Some(true);
+        } else if arg == "--no-shm" {
+            config.use_shm = Some(false);
+        } else if arg == "--no-compress" {
+            config.no_compress = true;
         } else if arg == "--jpeg-quality" {
             i += 1;
             if i >= args.len() {

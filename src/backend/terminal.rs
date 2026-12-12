@@ -246,6 +246,8 @@ pub struct TerminalBackend {
     live_jpeg_quality: Arc<AtomicU8>,
     live_partial_area_pct: Arc<AtomicU8>,
     adaptive_enabled: Arc<AtomicBool>,
+    use_shm: Arc<AtomicBool>,
+    no_compress: Arc<AtomicBool>,
 }
 
 impl TerminalBackend {
@@ -300,6 +302,8 @@ impl TerminalBackend {
         let live_jpeg_quality = Arc::new(AtomicU8::new(jpeg_quality.clamp(1, 100)));
         let live_partial_area_pct = Arc::new(AtomicU8::new(75));
         let adaptive_enabled = Arc::new(AtomicBool::new(false));
+        let use_shm = Arc::new(AtomicBool::new(false));
+        let no_compress = Arc::new(AtomicBool::new(false));
 
         let mode_desc = if use_sixel {
             "Sixel"
@@ -322,6 +326,8 @@ impl TerminalBackend {
             let serial_jpeg_q = Arc::clone(&live_jpeg_quality);
             let serial_partial_pct = Arc::clone(&live_partial_area_pct);
             let serial_adaptive = Arc::clone(&adaptive_enabled);
+            let serial_shm = Arc::clone(&use_shm);
+            let serial_no_compress = Arc::clone(&no_compress);
 
             let worker_handle = std::thread::Builder::new()
                 .name("termway-async-render".into())
@@ -388,6 +394,9 @@ impl TerminalBackend {
                             let cur_pct = serial_partial_pct.load(Ordering::Relaxed);
                             kitty_stream.set_jpeg_quality(cur_q);
                             kitty_stream.set_partial_area_pct(cur_pct);
+                            kitty_stream.set_use_shm(serial_shm.load(Ordering::Relaxed));
+                            kitty_stream
+                                .set_no_compress(serial_no_compress.load(Ordering::Relaxed));
                             let image_rows =
                                 compute_image_rows(job.term_rows, job.reserve_bottom_row);
                             let is_partial = kitty_stream.encode_frame_into(
@@ -647,6 +656,8 @@ impl TerminalBackend {
                 live_jpeg_quality,
                 live_partial_area_pct,
                 adaptive_enabled,
+                use_shm,
+                no_compress,
             };
         }
 
@@ -671,6 +682,8 @@ impl TerminalBackend {
         let encode_jpeg_q = Arc::clone(&live_jpeg_quality);
         let encode_partial_pct = Arc::clone(&live_partial_area_pct);
         let write_adaptive = Arc::clone(&adaptive_enabled);
+        let encode_shm = Arc::clone(&use_shm);
+        let encode_no_compress = Arc::clone(&no_compress);
 
         let encode_handle = std::thread::Builder::new()
             .name("termway-async-render".into())
@@ -773,6 +786,8 @@ impl TerminalBackend {
                         let cur_pct = encode_partial_pct.load(Ordering::Relaxed);
                         kitty_stream.set_jpeg_quality(cur_q);
                         kitty_stream.set_partial_area_pct(cur_pct);
+                        kitty_stream.set_use_shm(encode_shm.load(Ordering::Relaxed));
+                        kitty_stream.set_no_compress(encode_no_compress.load(Ordering::Relaxed));
                         let image_rows = compute_image_rows(job.term_rows, job.reserve_bottom_row);
                         let is_partial = kitty_stream.encode_frame_into(
                             &job.pixels,
@@ -1142,7 +1157,17 @@ impl TerminalBackend {
             live_jpeg_quality,
             live_partial_area_pct,
             adaptive_enabled,
+            use_shm,
+            no_compress,
         }
+    }
+
+    pub fn set_kitty_shm(&self, enabled: bool) {
+        self.use_shm.store(enabled, Ordering::Relaxed);
+    }
+
+    pub fn set_kitty_no_compress(&self, enabled: bool) {
+        self.no_compress.store(enabled, Ordering::Relaxed);
     }
 
     pub fn set_adaptive_enabled(&self, enabled: bool) {
@@ -1201,6 +1226,10 @@ impl TerminalBackend {
             "Sixel"
         } else if self.use_jpeg {
             "Kitty-JPEG"
+        } else if self.use_shm.load(Ordering::Relaxed) {
+            "Kitty-SHM"
+        } else if self.no_compress.load(Ordering::Relaxed) {
+            "Kitty-Raw"
         } else {
             "Kitty"
         }

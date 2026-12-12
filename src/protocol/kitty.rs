@@ -148,6 +148,22 @@ fn merge_damage(
     dirty
 }
 
+/// Transfer encoding mode for [`KittyStreamEncoder`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KittyTransferMode {
+    /// RFC 1950 zlib-compressed RGBA with RGB565 quantization (`f=32,o=z,t=d`).
+    Zlib,
+    /// Baseline YCbCr JPEG (`f=101,t=d`).
+    Jpeg,
+    /// Uncompressed raw RGBA over PTY (`f=32,t=d`).
+    Uncompressed,
+    /// Local POSIX shared memory zero-PTY-pixel transfer (`f=32,t=s`).
+    Shm,
+}
+
+const SHM_RING_CAP: usize = 16;
+static SHM_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
 /// High-performance stateful Kitty protocol encoder reusing zlib compression state and buffers.
 pub struct KittyStreamEncoder {
     #[cfg(feature = "zlib-ng")]
@@ -166,6 +182,9 @@ pub struct KittyStreamEncoder {
     last_width: u32,
     last_height: u32,
     use_jpeg: bool,
+    use_shm: bool,
+    no_compress: bool,
+    shm_names: std::collections::VecDeque<String>,
     jpeg_encoder: JpegEncoder,
 }
 
@@ -195,6 +214,18 @@ impl Default for KittyStreamEncoder {
             .ok()
             .and_then(|v| v.trim().parse::<u8>().ok())
             .unwrap_or(75);
+        let use_shm = std::env::var("TERMWAY_KITTY_SHM")
+            .map(|v| {
+                let v = v.trim();
+                v == "1" || v.eq_ignore_ascii_case("true")
+            })
+            .unwrap_or(false);
+        let no_compress = std::env::var("TERMWAY_NO_COMPRESS")
+            .map(|v| {
+                let v = v.trim();
+                v == "1" || v.eq_ignore_ascii_case("true")
+            })
+            .unwrap_or(false);
         Self {
             compressor,
             compressed_buf: Vec::with_capacity(256 * 1024),
@@ -208,6 +239,9 @@ impl Default for KittyStreamEncoder {
             last_width: 0,
             last_height: 0,
             use_jpeg,
+            use_shm,
+            no_compress,
+            shm_names: std::collections::VecDeque::with_capacity(SHM_RING_CAP),
             jpeg_encoder: JpegEncoder::new(jpeg_quality),
         }
     }
@@ -513,6 +547,139 @@ impl KittyStreamEncoder {
         self.partial_area_pct = pct.clamp(25, 95);
     }
 
+    /// Whether local POSIX shared memory (`t=s`) transfer is enabled.
+    pub fn use_shm(&self) -> bool {
+        self.use_shm
+    }
+
+    /// Enable or disable local POSIX shared memory (`t=s`) transfer.
+    pub fn set_use_shm(&mut self, enable: bool) {
+        self.use_shm = enable;
+    }
+
+    /// Whether uncompressed raw `f=32` transfer (`--no-compress`) is enabled.
+    pub fn no_compress(&self) -> bool {
+        self.no_compress
+    }
+
+    /// Enable or disable uncompressed raw `f=32` transfer.
+    pub fn set_no_compress(&mut self, enable: bool) {
+        self.no_compress = enable;
+    }
+
+    /// Returns the effective transfer mode based on active options.
+    pub fn transfer_mode(&self) -> KittyTransferMode {
+        if self.use_jpeg {
+            KittyTransferMode::Jpeg
+        } else if self.use_shm {
+            KittyTransferMode::Shm
+        } else if self.no_compress {
+            KittyTransferMode::Uncompressed
+        } else {
+            KittyTransferMode::Zlib
+        }
+    }
+
+    fn write_posix_shm(bytes: &[u8]) -> Option<String> {
+        if bytes.is_empty() {
+            return None;
+        }
+        let seq = SHM_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let name = format!("/termway-{}-{}", std::process::id(), seq);
+        let c_name = std::ffi::CString::new(name.as_str()).ok()?;
+        let fd = unsafe {
+            libc::shm_open(
+                c_name.as_ptr(),
+                libc::O_CREAT | libc::O_EXCL | libc::O_RDWR,
+                0o600,
+            )
+        };
+        if fd < 0 {
+            return None;
+        }
+        if unsafe { libc::ftruncate(fd, bytes.len() as libc::off_t) } != 0 {
+            unsafe {
+                libc::close(fd);
+                libc::shm_unlink(c_name.as_ptr());
+            }
+            return None;
+        }
+        let ptr = unsafe {
+            libc::mmap(
+                std::ptr::null_mut(),
+                bytes.len(),
+                libc::PROT_READ | libc::PROT_WRITE,
+                libc::MAP_SHARED,
+                fd,
+                0,
+            )
+        };
+        if ptr == libc::MAP_FAILED {
+            unsafe {
+                libc::close(fd);
+                libc::shm_unlink(c_name.as_ptr());
+            }
+            return None;
+        }
+        unsafe {
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr as *mut u8, bytes.len());
+            libc::munmap(ptr, bytes.len());
+            libc::close(fd);
+        }
+        Some(name)
+    }
+
+    fn track_shm_name(&mut self, name: String) {
+        if self.shm_names.len() >= SHM_RING_CAP {
+            if let Some(old) = self.shm_names.pop_front() {
+                if let Ok(c_old) = std::ffi::CString::new(old.as_str()) {
+                    unsafe {
+                        libc::shm_unlink(c_old.as_ptr());
+                    }
+                }
+            }
+        }
+        self.shm_names.push_back(name);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn try_emit_shm(
+        &mut self,
+        pixels: &[u8],
+        width: u32,
+        height: u32,
+        term_cols: u16,
+        term_rows: u16,
+        image_id: u32,
+        z_index: i32,
+        output: &mut Vec<u8>,
+    ) -> bool {
+        let Some(name) = Self::write_posix_shm(pixels) else {
+            return false;
+        };
+        let b64_len = base64::encoded_len(name.len(), true).expect("base64 len overflow");
+        output.reserve(96 + b64_len);
+        let _ = write!(
+            output,
+            "\x1b_Ga=T,q=2,i={},p=1,C=1,f=32,t=s,z={},s={},v={},c={},r={},S={};",
+            image_id,
+            z_index,
+            width,
+            height,
+            term_cols,
+            term_rows,
+            pixels.len(),
+        );
+        let curr_len = output.len();
+        output.resize(curr_len + b64_len, 0);
+        BASE64
+            .encode_slice(name.as_bytes(), &mut output[curr_len..])
+            .expect("encode_slice failed");
+        output.extend_from_slice(b"\x1b\\");
+        self.track_shm_name(name);
+        true
+    }
+
     /// Reset stream state, forcing full-frame transmission on next frame.
     /// The overlays are kept: they are still placed on the terminal and that full frame clears them.
     pub fn reset(&mut self) {
@@ -705,7 +872,52 @@ impl KittyStreamEncoder {
         image_id: u32,
         output: &mut Vec<u8>,
     ) {
-        if self.use_jpeg {
+        if !self.use_jpeg && self.use_shm {
+            let stride = (full_width * 4) as usize;
+            let row_bytes = (rect_w * 4) as usize;
+            let sub_len = row_bytes * (rect_h as usize);
+            self.sub_image_buf.clear();
+            if self.sub_image_buf.capacity() < sub_len {
+                self.sub_image_buf
+                    .reserve(sub_len - self.sub_image_buf.capacity());
+            }
+            self.sub_image_buf.resize(sub_len, 0);
+            for y in 0..rect_h {
+                let src_y = (rect_y + y) as usize;
+                let src_start = src_y * stride + (rect_x * 4) as usize;
+                let src_end = src_start + row_bytes;
+                let dst_start = (y as usize) * row_bytes;
+                if src_end <= full_rgba.len() {
+                    self.sub_image_buf[dst_start..dst_start + row_bytes]
+                        .copy_from_slice(&full_rgba[src_start..src_end]);
+                } else if src_start < full_rgba.len() {
+                    let avail = full_rgba.len() - src_start;
+                    self.sub_image_buf[dst_start..dst_start + avail]
+                        .copy_from_slice(&full_rgba[src_start..]);
+                }
+            }
+            let pos_start = output.len();
+            let _ = write!(output, "\x1b[{};{}H", row, col);
+            let shm_slice = std::mem::take(&mut self.sub_image_buf);
+            let emitted = self.try_emit_shm(
+                &shm_slice,
+                rect_w,
+                rect_h,
+                cell_cols,
+                cell_rows,
+                image_id,
+                -2147483647,
+                output,
+            );
+            self.sub_image_buf = shm_slice;
+            if emitted {
+                return;
+            }
+            output.truncate(pos_start);
+        }
+
+        let use_raw_f32 = !self.use_jpeg && self.no_compress;
+        let payload_len = if self.use_jpeg {
             self.jpeg_encoder.encode_subimage_into(
                 full_rgba,
                 full_width,
@@ -715,6 +927,7 @@ impl KittyStreamEncoder {
                 rect_h,
                 &mut self.compressed_buf,
             );
+            self.compressed_buf.len()
         } else {
             let stride = (full_width * 4) as usize;
             let row_bytes = (rect_w * 4) as usize;
@@ -734,42 +947,61 @@ impl KittyStreamEncoder {
                 let dst_start = (y as usize) * row_bytes;
                 let dst_end = dst_start + row_bytes;
                 if src_end <= full_rgba.len() {
-                    Self::quantize_rgb565(
-                        &full_rgba[src_start..src_end],
-                        &mut self.sub_image_buf[dst_start..dst_end],
-                    );
+                    if use_raw_f32 {
+                        self.sub_image_buf[dst_start..dst_end]
+                            .copy_from_slice(&full_rgba[src_start..src_end]);
+                    } else {
+                        Self::quantize_rgb565(
+                            &full_rgba[src_start..src_end],
+                            &mut self.sub_image_buf[dst_start..dst_end],
+                        );
+                    }
                 } else if src_start < full_rgba.len() {
                     let avail = full_rgba.len() - src_start;
-                    Self::quantize_rgb565(
-                        &full_rgba[src_start..],
-                        &mut self.sub_image_buf[dst_start..dst_start + avail],
-                    );
+                    if use_raw_f32 {
+                        self.sub_image_buf[dst_start..dst_start + avail]
+                            .copy_from_slice(&full_rgba[src_start..]);
+                    } else {
+                        Self::quantize_rgb565(
+                            &full_rgba[src_start..],
+                            &mut self.sub_image_buf[dst_start..dst_start + avail],
+                        );
+                    }
                 }
             }
 
-            // 1. Zero-allocation RFC 1950 zlib compression (level 1)
-            Self::compress_raw(
-                &mut self.compressor,
-                &mut self.compressed_buf,
-                &self.sub_image_buf,
-            );
-        }
-        let out_pos = self.compressed_buf.len();
+            if use_raw_f32 {
+                self.sub_image_buf.len()
+            } else {
+                // 1. Zero-allocation RFC 1950 zlib compression (level 1)
+                Self::compress_raw(
+                    &mut self.compressor,
+                    &mut self.compressed_buf,
+                    &self.sub_image_buf,
+                );
+                self.compressed_buf.len()
+            }
+        };
+        let payload_bytes: &[u8] = if use_raw_f32 {
+            &self.sub_image_buf
+        } else {
+            &self.compressed_buf
+        };
 
         // 2. Direct streaming Base64 encoding into Kitty chunk packets
-        let est_capacity = (out_pos * 4 / 3) + (out_pos / 3072 + 1) * 64 + 64;
+        let est_capacity = (payload_len * 4 / 3) + (payload_len / 3072 + 1) * 64 + 64;
         output.reserve(est_capacity);
 
         let _ = write!(output, "\x1b[{};{}H", row, col);
 
         let chunk_raw_size = 3072;
-        let total_raw = self.compressed_buf.len();
+        let total_raw = payload_bytes.len();
         let mut offset = 0;
         let mut first = true;
 
         while offset < total_raw {
             let next_offset = std::cmp::min(offset + chunk_raw_size, total_raw);
-            let raw_chunk = &self.compressed_buf[offset..next_offset];
+            let raw_chunk = &payload_bytes[offset..next_offset];
             let is_last = next_offset >= total_raw;
             let m_flag = if is_last { 0 } else { 1 };
 
@@ -778,6 +1010,12 @@ impl KittyStreamEncoder {
                     let _ = write!(
                         output,
                         "\x1b_Ga=T,q=2,i={},p=1,C=1,f=101,z=-2147483647,s={},v={},c={},r={},m={};",
+                        image_id, rect_w, rect_h, cell_cols, cell_rows, m_flag
+                    );
+                } else if use_raw_f32 {
+                    let _ = write!(
+                        output,
+                        "\x1b_Ga=T,q=2,i={},p=1,C=1,f=32,z=-2147483647,s={},v={},c={},r={},m={};",
                         image_id, rect_w, rect_h, cell_cols, cell_rows, m_flag
                     );
                 } else {
@@ -838,7 +1076,32 @@ impl KittyStreamEncoder {
         stale_overlays: u8,
         output: &mut Vec<u8>,
     ) {
-        if self.use_jpeg {
+        if !self.use_jpeg && self.use_shm {
+            output.clear();
+            let extra = stale_overlays.count_ones() as usize * 80;
+            output.reserve(256 + extra);
+            output.extend_from_slice(b"\x1b[H");
+            if self.try_emit_shm(
+                rgba,
+                width,
+                height,
+                term_cols,
+                term_rows,
+                image_id,
+                -2147483648,
+                output,
+            ) {
+                for k in 0..MAX_OVERLAYS {
+                    if stale_overlays & (1 << k) != 0 {
+                        Self::write_transparent_overlay(IMAGE_ID_SUBIMAGE + k as u32, output);
+                    }
+                }
+                return;
+            }
+        }
+
+        let use_raw_f32 = !self.use_jpeg && self.no_compress;
+        let out_pos = if self.use_jpeg {
             self.jpeg_encoder.encode_subimage_into(
                 rgba,
                 width,
@@ -848,6 +1111,9 @@ impl KittyStreamEncoder {
                 height,
                 &mut self.compressed_buf,
             );
+            self.compressed_buf.len()
+        } else if use_raw_f32 {
+            rgba.len()
         } else {
             // 1. Zero-allocation 16-bit color (RGB565 equivalent) masking to maximize zlib LZ77 compression
             self.quantized_buf.clear();
@@ -864,8 +1130,14 @@ impl KittyStreamEncoder {
                 &mut self.compressed_buf,
                 &self.quantized_buf,
             );
-        }
-        let out_pos = self.compressed_buf.len();
+            self.compressed_buf.len()
+        };
+
+        let payload_bytes: &[u8] = if use_raw_f32 {
+            rgba
+        } else {
+            &self.compressed_buf
+        };
 
         // 3. Direct streaming Base64 encoding into Kitty chunk packets (no intermediate string)
         output.clear();
@@ -878,13 +1150,13 @@ impl KittyStreamEncoder {
         output.extend_from_slice(b"\x1b[H");
 
         let chunk_raw_size = 3072;
-        let total_raw = self.compressed_buf.len();
+        let total_raw = payload_bytes.len();
         let mut offset = 0;
         let mut first = true;
 
         while offset < total_raw {
             let next_offset = std::cmp::min(offset + chunk_raw_size, total_raw);
-            let raw_chunk = &self.compressed_buf[offset..next_offset];
+            let raw_chunk = &payload_bytes[offset..next_offset];
             let is_last = next_offset >= total_raw;
             let m_flag = if is_last { 0 } else { 1 };
 
@@ -893,6 +1165,12 @@ impl KittyStreamEncoder {
                     let _ = write!(
                         output,
                         "\x1b_Ga=T,q=2,i={},p=1,C=1,f=101,z=-2147483648,s={},v={},c={},r={},m={};",
+                        image_id, width, height, term_cols, term_rows, m_flag
+                    );
+                } else if use_raw_f32 {
+                    let _ = write!(
+                        output,
+                        "\x1b_Ga=T,q=2,i={},p=1,C=1,f=32,z=-2147483648,s={},v={},c={},r={},m={};",
                         image_id, width, height, term_cols, term_rows, m_flag
                     );
                 } else {
@@ -924,6 +1202,18 @@ impl KittyStreamEncoder {
         for k in 0..MAX_OVERLAYS {
             if stale_overlays & (1 << k) != 0 {
                 Self::write_transparent_overlay(IMAGE_ID_SUBIMAGE + k as u32, output);
+            }
+        }
+    }
+}
+
+impl Drop for KittyStreamEncoder {
+    fn drop(&mut self) {
+        for name in self.shm_names.drain(..) {
+            if let Ok(c_name) = std::ffi::CString::new(name.as_str()) {
+                unsafe {
+                    libc::shm_unlink(c_name.as_ptr());
+                }
             }
         }
     }

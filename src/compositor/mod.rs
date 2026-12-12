@@ -63,6 +63,8 @@ pub struct EngineConfig {
     pub use_sixel: bool,
     pub use_jpeg: Option<bool>,
     pub jpeg_quality: Option<u8>,
+    pub use_shm: Option<bool>,
+    pub no_compress: bool,
     pub hud: bool,
     pub adaptive: bool,
     pub profile: bool,
@@ -106,6 +108,12 @@ impl Default for EngineConfig {
                 v == "1" || v.eq_ignore_ascii_case("true")
             })
             .unwrap_or(false);
+        let no_compress = std::env::var("TERMWAY_NO_COMPRESS")
+            .map(|v| {
+                let v = v.trim();
+                v == "1" || v.eq_ignore_ascii_case("true")
+            })
+            .unwrap_or(false);
 
         Self {
             width: None,
@@ -117,6 +125,8 @@ impl Default for EngineConfig {
             use_sixel: false,
             use_jpeg: None,
             jpeg_quality: None,
+            use_shm: None,
+            no_compress,
             hud: false,
             adaptive,
             profile: false,
@@ -324,8 +334,8 @@ impl TermwayCompositor {
         let renderer = TermwayRenderer::new(width, height)?;
 
         // 4. Initialize Terminal Output Backend
-        let (use_jpeg, jpeg_quality) = if config.use_sixel {
-            (false, 75)
+        let (use_jpeg, jpeg_quality, use_shm, no_compress) = if config.use_sixel {
+            (false, 75, false, false)
         } else {
             let q = config.jpeg_quality.unwrap_or_else(|| {
                 std::env::var("TERMWAY_JPEG_QUALITY")
@@ -333,13 +343,25 @@ impl TermwayCompositor {
                     .and_then(|v| v.trim().parse::<u8>().ok())
                     .unwrap_or(75)
             });
-            let j = match config.use_jpeg {
-                Some(explicit) => explicit,
-                None => crate::terminal::query_kitty_jpeg_support(),
-            };
-            (j, q)
+            if config.use_jpeg == Some(true) {
+                (true, q, false, false)
+            } else if config.use_shm == Some(true) {
+                (false, q, true, false)
+            } else if config.no_compress {
+                (false, q, false, true)
+            } else if config.use_shm.is_none() && crate::terminal::query::query_kitty_shm_support()
+            {
+                (false, q, true, false)
+            } else {
+                let j = config
+                    .use_jpeg
+                    .unwrap_or_else(crate::terminal::query_kitty_jpeg_support);
+                (j, q, false, false)
+            }
         };
         let mut backend = TerminalBackend::new(term_size, config.use_sixel, use_jpeg, jpeg_quality);
+        backend.set_kitty_shm(use_shm);
+        backend.set_kitty_no_compress(no_compress);
         backend.reserve_bottom_row = config.enable_wm || config.use_sixel;
         if config.hud {
             backend.set_hud_enabled(true);
