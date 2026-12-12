@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Phase 32 (`wp_presentation` & `--adaptive`)**: Registered the `wp_presentation` Wayland global and emitted presentation feedback tied to the compositor's `CLOCK_MONOTONIC` frame pacing; added `--adaptive` / `TERMWAY_ADAPTIVE=1` closed-loop controller (`AdaptiveController` + `TIOCOUTQ` backpressure / p99 write latency telemetry + `adaptive_history` JSON output in `--profile`) dynamically tuning FPS, JPEG quality, and Kitty partial-overlay area threshold (`25..=95%`).
+- **Phase 33 (Local Kitty POSIX SHM `t=s` & Uncompressed `f=32`)**: Added automatic local non-SSH POSIX shared memory transfer (`a=T,t=s,f=32`, `--shm` / `--no-shm` / `TERMWAY_KITTY_SHM`, SHM capability probing in `--query`, and bounded ring-buffer `shm_unlink` cleanup on `Drop`), uncompressed raw RGBA `f=32` mode (`--no-compress` / `TERMWAY_NO_COMPRESS`), and `benchmark_kitty_local_transport_comparison` in `tests/perf_pipeline.rs`.
+- **Phase 34 (JPEG Subsampling & Sixel Median-Cut Palette)**: Added `--jpeg-subsampling <4:4:4|4:2:2|4:2:0|auto>` (`TERMWAY_JPEG_SUBSAMPLING`) with bit-exact (INV-4) scalar, AVX2, and NEON kernels plus zero-allocation crisp-UI/text vs smooth-image `auto` classification; added `--sixel-palette <rgb332|adaptive>` (`TERMWAY_SIXEL_PALETTE`) with a pre-allocated RGB555 histogram Median-Cut 256-color quantizer gated by hysteresis (`>= 15` frames and `>= 50%` dirty bands) to preserve `SixelStreamEncoder`'s 6px dirty-band cache.
+
 ## [0.26.2] - 2026-12-12
 
 ### Changed

@@ -940,6 +940,302 @@ impl SixelEncoder {
     }
 }
 
+/// Palette quantization mode for [`SixelStreamEncoder`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SixelPaletteMode {
+    /// Fixed 256-color RGB332 palette with SIMD fast path (default).
+    #[default]
+    Rgb332,
+    /// Adaptive 256-color Median-Cut palette built from frame RGB555 histogram with hysteresis.
+    Adaptive,
+}
+
+impl SixelPaletteMode {
+    pub fn from_str_opt(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "rgb332" | "fixed" => Some(Self::Rgb332),
+            "adaptive" | "mediancut" | "median-cut" => Some(Self::Adaptive),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Rgb332 => "rgb332",
+            Self::Adaptive => "adaptive",
+        }
+    }
+
+    pub const fn to_u8(self) -> u8 {
+        match self {
+            Self::Rgb332 => 0,
+            Self::Adaptive => 1,
+        }
+    }
+
+    pub const fn from_u8(v: u8) -> Self {
+        match v {
+            1 => Self::Adaptive,
+            _ => Self::Rgb332,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct ColorBox {
+    start: usize,
+    end: usize,
+    count: u64,
+    r_min: u8,
+    r_max: u8,
+    g_min: u8,
+    g_max: u8,
+    b_min: u8,
+    b_max: u8,
+}
+
+/// Pre-allocated 256-color Median-Cut quantizer operating on a 5-5-5 RGB histogram.
+struct MedianCutQuantizer {
+    hist: Box<[u32; 32768]>,
+    lut: Box<[u8; 32768]>,
+    palette: [[u8; 3]; 256],
+    num_colors: usize,
+    palette_bytes: Vec<u8>,
+    bins: Vec<u16>,
+    boxes: Vec<ColorBox>,
+    coarse_lut: Box<[u8; 4096]>,
+}
+
+impl MedianCutQuantizer {
+    fn new() -> Self {
+        Self {
+            hist: vec![0u32; 32768].into_boxed_slice().try_into().unwrap(),
+            lut: vec![0u8; 32768].into_boxed_slice().try_into().unwrap(),
+            palette: [[0; 3]; 256],
+            num_colors: 0,
+            palette_bytes: Vec::with_capacity(256 * 18),
+            bins: Vec::with_capacity(4096),
+            boxes: Vec::with_capacity(256),
+            coarse_lut: vec![0u8; 4096].into_boxed_slice().try_into().unwrap(),
+        }
+    }
+
+    fn compute_box_bounds(bins: &[u16], hist: &[u32; 32768], start: usize, end: usize) -> ColorBox {
+        let mut r_min = 31u8;
+        let mut r_max = 0u8;
+        let mut g_min = 31u8;
+        let mut g_max = 0u8;
+        let mut b_min = 31u8;
+        let mut b_max = 0u8;
+        let mut count = 0u64;
+        for &bin in &bins[start..end] {
+            let r = ((bin >> 10) & 31) as u8;
+            let g = ((bin >> 5) & 31) as u8;
+            let b = (bin & 31) as u8;
+            r_min = r_min.min(r);
+            r_max = r_max.max(r);
+            g_min = g_min.min(g);
+            g_max = g_max.max(g);
+            b_min = b_min.min(b);
+            b_max = b_max.max(b);
+            count += hist[bin as usize] as u64;
+        }
+        ColorBox {
+            start,
+            end,
+            count,
+            r_min,
+            r_max,
+            g_min,
+            g_max,
+            b_min,
+            b_max,
+        }
+    }
+
+    fn rebuild(&mut self, rgba: &[u8], width: u32, height: u32) {
+        self.hist.fill(0);
+        self.bins.clear();
+        self.boxes.clear();
+
+        let total_pixels = (width * height) as usize;
+        for pixel in rgba.as_chunks::<4>().0.iter().take(total_pixels) {
+            let idx = (((pixel[0] >> 3) as usize) << 10)
+                | (((pixel[1] >> 3) as usize) << 5)
+                | ((pixel[2] >> 3) as usize);
+            self.hist[idx] = self.hist[idx].saturating_add(1);
+        }
+
+        for (i, &c) in self.hist.iter().enumerate() {
+            if c > 0 {
+                self.bins.push(i as u16);
+            }
+        }
+
+        if self.bins.is_empty() {
+            self.palette[0] = [0, 0, 0];
+            self.num_colors = 1;
+            self.lut.fill(0);
+            self.palette_bytes.clear();
+            self.palette_bytes.extend_from_slice(b"#0;2;0;0;0");
+            return;
+        }
+
+        let initial = Self::compute_box_bounds(&self.bins, &self.hist, 0, self.bins.len());
+        self.boxes.push(initial);
+
+        while self.boxes.len() < 256 {
+            let mut best_idx = None;
+            let mut best_score = 0u64;
+            for (idx, b) in self.boxes.iter().enumerate() {
+                if b.end - b.start < 2 {
+                    continue;
+                }
+                let r_span = (b.r_max - b.r_min) as u64;
+                let g_span = (b.g_max - b.g_min) as u64;
+                let b_span = (b.b_max - b.b_min) as u64;
+                let max_span = r_span.max(g_span).max(b_span);
+                if max_span == 0 {
+                    continue;
+                }
+                let score = max_span.saturating_mul(b.count);
+                if score > best_score {
+                    best_score = score;
+                    best_idx = Some(idx);
+                }
+            }
+
+            let Some(box_idx) = best_idx else {
+                break;
+            };
+            let b = self.boxes[box_idx];
+            let r_span = b.r_max - b.r_min;
+            let g_span = b.g_max - b.g_min;
+            let b_span = b.b_max - b.b_min;
+
+            if r_span >= g_span && r_span >= b_span {
+                self.bins[b.start..b.end].sort_unstable_by_key(|&bin| (bin >> 10) & 31);
+            } else if g_span >= b_span {
+                self.bins[b.start..b.end].sort_unstable_by_key(|&bin| (bin >> 5) & 31);
+            } else {
+                self.bins[b.start..b.end].sort_unstable_by_key(|&bin| bin & 31);
+            }
+
+            let target = b.count / 2;
+            let mut acc = 0u64;
+            let mut split = b.start + 1;
+            for i in b.start..b.end - 1 {
+                acc += self.hist[self.bins[i] as usize] as u64;
+                if acc >= target {
+                    split = i + 1;
+                    break;
+                }
+            }
+
+            let left = Self::compute_box_bounds(&self.bins, &self.hist, b.start, split);
+            let right = Self::compute_box_bounds(&self.bins, &self.hist, split, b.end);
+            self.boxes[box_idx] = left;
+            self.boxes.push(right);
+        }
+
+        self.num_colors = self.boxes.len();
+        self.palette_bytes.clear();
+
+        for (color_idx, b) in self.boxes.iter().enumerate() {
+            let mut r_sum = 0u64;
+            let mut g_sum = 0u64;
+            let mut b_sum = 0u64;
+            let mut weight = 0u64;
+            for &bin in &self.bins[b.start..b.end] {
+                let c = self.hist[bin as usize] as u64;
+                let r5 = ((bin >> 10) & 31) as u64;
+                let g5 = ((bin >> 5) & 31) as u64;
+                let b5 = (bin & 31) as u64;
+                let r8 = (r5 << 3) | (r5 >> 2);
+                let g8 = (g5 << 3) | (g5 >> 2);
+                let b8 = (b5 << 3) | (b5 >> 2);
+                r_sum += r8 * c;
+                g_sum += g8 * c;
+                b_sum += b8 * c;
+                weight += c;
+            }
+            let (r, g, b_col) = if let Some(half) = weight.checked_div(2).filter(|_| weight > 0) {
+                (
+                    (r_sum + half).checked_div(weight).unwrap_or(0) as u8,
+                    (g_sum + half).checked_div(weight).unwrap_or(0) as u8,
+                    (b_sum + half).checked_div(weight).unwrap_or(0) as u8,
+                )
+            } else {
+                (0, 0, 0)
+            };
+            self.palette[color_idx] = [r, g, b_col];
+
+            let r_pct = ((r as u32 * 100 + 127) / 255) as u8;
+            let g_pct = ((g as u32 * 100 + 127) / 255) as u8;
+            let b_pct = ((b_col as u32 * 100 + 127) / 255) as u8;
+            self.palette_bytes.push(b'#');
+            SixelEncoder::emit_u8_ascii(&mut self.palette_bytes, color_idx as u8);
+            self.palette_bytes.extend_from_slice(b";2;");
+            SixelEncoder::emit_u8_ascii(&mut self.palette_bytes, r_pct);
+            self.palette_bytes.push(b';');
+            SixelEncoder::emit_u8_ascii(&mut self.palette_bytes, g_pct);
+            self.palette_bytes.push(b';');
+            SixelEncoder::emit_u8_ascii(&mut self.palette_bytes, b_pct);
+        }
+
+        // Fill coarse 4-4-4 nearest LUT for unseen colors that might appear in dirty bands
+        for c_idx in 0..4096usize {
+            let r8 = (((c_idx >> 8) & 15) * 17) as i32;
+            let g8 = (((c_idx >> 4) & 15) * 17) as i32;
+            let b8 = ((c_idx & 15) * 17) as i32;
+            let mut best_c = 0u8;
+            let mut best_dist = i32::MAX;
+            for (p_idx, &[pr, pg, pb]) in self.palette[..self.num_colors].iter().enumerate() {
+                let dr = r8 - pr as i32;
+                let dg = g8 - pg as i32;
+                let db = b8 - pb as i32;
+                let dist = dr * dr + dg * dg + db * db;
+                if dist < best_dist {
+                    best_dist = dist;
+                    best_c = p_idx as u8;
+                    if dist == 0 {
+                        break;
+                    }
+                }
+            }
+            self.coarse_lut[c_idx] = best_c;
+        }
+
+        for r5 in 0..32usize {
+            for g5 in 0..32usize {
+                for b5 in 0..32usize {
+                    let full = (r5 << 10) | (g5 << 5) | b5;
+                    let coarse = ((r5 >> 1) << 8) | ((g5 >> 1) << 4) | (b5 >> 1);
+                    self.lut[full] = self.coarse_lut[coarse];
+                }
+            }
+        }
+
+        // Exact assignment for every observed bin inside each leaf box
+        for (color_idx, b) in self.boxes.iter().enumerate() {
+            for &bin in &self.bins[b.start..b.end] {
+                self.lut[bin as usize] = color_idx as u8;
+            }
+        }
+    }
+
+    #[inline(always)]
+    fn quantize_slice(&self, rgba: &[u8], out: &mut [u8]) {
+        let count = out.len().min(rgba.len() / 4);
+        for (i, px) in rgba.as_chunks::<4>().0.iter().take(count).enumerate() {
+            let idx = (((px[0] >> 3) as usize) << 10)
+                | (((px[1] >> 3) as usize) << 5)
+                | ((px[2] >> 3) as usize);
+            out[i] = self.lut[idx];
+        }
+    }
+}
+
 /// Stateful Sixel encoder that caches encoded 6-pixel bands
 /// and only re-quantizes & re-encodes bands intersecting dirty regions.
 pub struct SixelStreamEncoder {
@@ -948,16 +1244,30 @@ pub struct SixelStreamEncoder {
     quantized: Vec<u8>,
     band_cache: Vec<Vec<u8>>,
     band_colors: Vec<u8>,
+    palette_mode: SixelPaletteMode,
+    quantizer: Option<Box<MedianCutQuantizer>>,
+    palette_valid: bool,
+    frames_since_palette_rebuild: u32,
+    palette_rebuilds: u64,
 }
 
 impl Default for SixelStreamEncoder {
     fn default() -> Self {
+        let palette_mode = std::env::var("TERMWAY_SIXEL_PALETTE")
+            .ok()
+            .and_then(|v| SixelPaletteMode::from_str_opt(&v))
+            .unwrap_or_default();
         Self {
             width: 0,
             height: 0,
             quantized: Vec::new(),
             band_cache: Vec::new(),
             band_colors: Vec::with_capacity(32),
+            palette_mode,
+            quantizer: None,
+            palette_valid: false,
+            frames_since_palette_rebuild: 0,
+            palette_rebuilds: 0,
         }
     }
 }
@@ -965,6 +1275,42 @@ impl Default for SixelStreamEncoder {
 impl SixelStreamEncoder {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn with_palette_mode(palette_mode: SixelPaletteMode) -> Self {
+        Self {
+            palette_mode,
+            ..Self::default()
+        }
+    }
+
+    pub fn palette_mode(&self) -> SixelPaletteMode {
+        self.palette_mode
+    }
+
+    pub fn set_palette_mode(&mut self, mode: SixelPaletteMode) {
+        if self.palette_mode != mode {
+            self.palette_mode = mode;
+            self.palette_valid = false;
+            self.frames_since_palette_rebuild = 0;
+            for c in &mut self.band_cache {
+                c.clear();
+            }
+        }
+    }
+
+    pub fn palette_rebuilds(&self) -> u64 {
+        self.palette_rebuilds
+    }
+
+    pub fn adaptive_palette_colors(&self) -> Option<(&[[u8; 3]; 256], usize)> {
+        self.quantizer
+            .as_deref()
+            .map(|q| (&q.palette, q.num_colors))
+    }
+
+    pub fn quantized_pixels(&self) -> &[u8] {
+        &self.quantized
     }
 
     pub fn encode_frame_into(
@@ -1000,14 +1346,43 @@ impl SixelStreamEncoder {
             }
         }
 
+        if self.palette_mode == SixelPaletteMode::Adaptive {
+            let dirty_bands = band_dirty.iter().filter(|&&d| d).count();
+            let should_rebuild = !self.palette_valid
+                || force_all
+                || damage.is_none()
+                || (self.frames_since_palette_rebuild >= 15 && dirty_bands * 2 >= num_bands);
+            if should_rebuild {
+                let quantizer = self
+                    .quantizer
+                    .get_or_insert_with(|| Box::new(MedianCutQuantizer::new()));
+                quantizer.rebuild(rgba, width, height);
+                self.palette_valid = true;
+                self.frames_since_palette_rebuild = 0;
+                self.palette_rebuilds += 1;
+                band_dirty.fill(true);
+            } else {
+                self.frames_since_palette_rebuild =
+                    self.frames_since_palette_rebuild.saturating_add(1);
+            }
+        }
+
         out.clear();
         out.extend_from_slice(b"\x1bP7;0;q\"1;1;");
         SixelEncoder::emit_u32_ascii(out, width);
         out.push(b';');
         SixelEncoder::emit_u32_ascii(out, height);
 
-        // Precomputed RGB332 palette definitions (all 256 colors)
-        SixelEncoder::emit_rgb332_full_palette(out);
+        if self.palette_mode == SixelPaletteMode::Adaptive {
+            if let Some(ref q) = self.quantizer {
+                out.extend_from_slice(&q.palette_bytes);
+            } else {
+                SixelEncoder::emit_rgb332_full_palette(out);
+            }
+        } else {
+            // Precomputed RGB332 palette definitions (all 256 colors)
+            SixelEncoder::emit_rgb332_full_palette(out);
+        }
 
         #[cfg(target_arch = "x86_64")]
         let has_avx2 = std::is_x86_feature_detected!("avx2");
@@ -1030,25 +1405,31 @@ impl SixelStreamEncoder {
                 let rgba_slice = &rgba[start_pixel * 4..end_pixel * 4];
                 let quant_slice = &mut self.quantized[start_pixel..end_pixel];
 
-                #[cfg(target_arch = "x86_64")]
-                if has_avx2 {
-                    unsafe {
-                        SixelEncoder::quantize_rgb332_avx2_slice(rgba_slice, quant_slice);
+                if self.palette_mode == SixelPaletteMode::Adaptive {
+                    if let Some(ref q) = self.quantizer {
+                        q.quantize_slice(rgba_slice, quant_slice);
                     }
                 } else {
+                    #[cfg(target_arch = "x86_64")]
+                    if has_avx2 {
+                        unsafe {
+                            SixelEncoder::quantize_rgb332_avx2_slice(rgba_slice, quant_slice);
+                        }
+                    } else {
+                        for (i, pixel) in rgba_slice.as_chunks::<4>().0.iter().enumerate() {
+                            quant_slice[i] =
+                                SixelEncoder::quantize_pixel_rgb332(pixel[0], pixel[1], pixel[2]);
+                        }
+                    }
+                    #[cfg(target_arch = "aarch64")]
+                    unsafe {
+                        SixelEncoder::quantize_rgb332_neon_slice(rgba_slice, quant_slice);
+                    }
+                    #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
                     for (i, pixel) in rgba_slice.as_chunks::<4>().0.iter().enumerate() {
                         quant_slice[i] =
                             SixelEncoder::quantize_pixel_rgb332(pixel[0], pixel[1], pixel[2]);
                     }
-                }
-                #[cfg(target_arch = "aarch64")]
-                unsafe {
-                    SixelEncoder::quantize_rgb332_neon_slice(rgba_slice, quant_slice);
-                }
-                #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
-                for (i, pixel) in rgba_slice.as_chunks::<4>().0.iter().enumerate() {
-                    quant_slice[i] =
-                        SixelEncoder::quantize_pixel_rgb332(pixel[0], pixel[1], pixel[2]);
                 }
 
                 // Encode band into cache

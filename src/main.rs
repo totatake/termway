@@ -20,6 +20,8 @@ OPTIONS:
     --jpeg                    Enable Kitty Graphics Protocol JPEG extension (f=101)
     --no-jpeg                 Disable Kitty Graphics Protocol JPEG extension (use standard zlib)
     --jpeg-quality <1-100>    Set JPEG compression quality (default: 75)
+    --jpeg-subsampling <MODE> Set JPEG subsampling: 4:4:4, 4:2:2, 4:2:0, or auto (default: 4:2:0)
+    --sixel-palette <MODE>    Set Sixel palette: rgb332 or adaptive (default: rgb332)
     --shm                     Force Kitty local POSIX shared memory transfer (t=s)
     --no-shm                  Disable Kitty local POSIX shared memory transfer
     --no-compress             Transmit uncompressed raw RGBA (f=32) over Kitty PTY
@@ -282,6 +284,34 @@ fn main() -> Result<()> {
                 Ok(q) if (1..=100).contains(&q) => config.jpeg_quality = Some(q),
                 _ => {
                     eprintln!("Error: --jpeg-quality must be an integer between 1 and 100");
+                    std::process::exit(1);
+                }
+            }
+        } else if arg == "--jpeg-subsampling" {
+            i += 1;
+            if i >= args.len() {
+                eprintln!("Error: --jpeg-subsampling requires 4:4:4, 4:2:2, 4:2:0, or auto");
+                std::process::exit(1);
+            }
+            match termway::protocol::JpegSubsampling::from_str_opt(&args[i]) {
+                Some(sub) => config.jpeg_subsampling = sub,
+                None => {
+                    eprintln!(
+                        "Error: --jpeg-subsampling must be one of: 4:4:4, 4:2:2, 4:2:0, auto"
+                    );
+                    std::process::exit(1);
+                }
+            }
+        } else if arg == "--sixel-palette" {
+            i += 1;
+            if i >= args.len() {
+                eprintln!("Error: --sixel-palette requires rgb332 or adaptive");
+                std::process::exit(1);
+            }
+            match termway::protocol::SixelPaletteMode::from_str_opt(&args[i]) {
+                Some(pal) => config.sixel_palette = pal,
+                None => {
+                    eprintln!("Error: --sixel-palette must be one of: rgb332, adaptive");
                     std::process::exit(1);
                 }
             }

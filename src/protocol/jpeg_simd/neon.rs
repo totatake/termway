@@ -380,3 +380,165 @@ pub unsafe fn extract_mcu_neon(
         }
     }
 }
+
+/// Fused 4:2:2 MCU extraction in ARM NEON (16x8 RGBA -> 2 Y blocks + 1 Cb + 1 Cr).
+///
+/// # Safety
+///
+/// The caller must ensure NEON support and that `base_offset + 7 * stride_bytes + 64 <= rgba.len()`.
+pub unsafe fn extract_mcu_422_neon(
+    rgba: &[u8],
+    stride_bytes: usize,
+    base_offset: usize,
+    y_out: &mut [[[int32x4_t; 2]; 8]; 2],
+    cb_out: &mut [[int32x4_t; 2]; 8],
+    cr_out: &mut [[int32x4_t; 2]; 8],
+) {
+    for y in 0..8 {
+        let row_offset = base_offset + y * stride_bytes;
+        let ptr_l = rgba.as_ptr().add(row_offset);
+        let ptr_r = ptr_l.add(32);
+
+        let pix_l = vld4_u8(ptr_l);
+        let pix_r = vld4_u8(ptr_r);
+
+        let r16_l = vmovl_u8(pix_l.0);
+        let g16_l = vmovl_u8(pix_l.1);
+        let b16_l = vmovl_u8(pix_l.2);
+
+        let r_l = [
+            vreinterpretq_s32_u32(vmovl_u16(vget_low_u16(r16_l))),
+            vreinterpretq_s32_u32(vmovl_u16(vget_high_u16(r16_l))),
+        ];
+        let g_l = [
+            vreinterpretq_s32_u32(vmovl_u16(vget_low_u16(g16_l))),
+            vreinterpretq_s32_u32(vmovl_u16(vget_high_u16(g16_l))),
+        ];
+        let b_l = [
+            vreinterpretq_s32_u32(vmovl_u16(vget_low_u16(b16_l))),
+            vreinterpretq_s32_u32(vmovl_u16(vget_high_u16(b16_l))),
+        ];
+
+        let r16_r = vmovl_u8(pix_r.0);
+        let g16_r = vmovl_u8(pix_r.1);
+        let b16_r = vmovl_u8(pix_r.2);
+
+        let r_r = [
+            vreinterpretq_s32_u32(vmovl_u16(vget_low_u16(r16_r))),
+            vreinterpretq_s32_u32(vmovl_u16(vget_high_u16(r16_r))),
+        ];
+        let g_r = [
+            vreinterpretq_s32_u32(vmovl_u16(vget_low_u16(g16_r))),
+            vreinterpretq_s32_u32(vmovl_u16(vget_high_u16(g16_r))),
+        ];
+        let b_r = [
+            vreinterpretq_s32_u32(vmovl_u16(vget_low_u16(b16_r))),
+            vreinterpretq_s32_u32(vmovl_u16(vget_high_u16(b16_r))),
+        ];
+
+        for i in 0..2 {
+            let y_sum_l = vaddq_s32(
+                vaddq_s32(vmulq_n_s32(r_l[i], 19595), vmulq_n_s32(g_l[i], 38470)),
+                vaddq_s32(vmulq_n_s32(b_l[i], 7471), vdupq_n_s32(32768)),
+            );
+            y_out[0][y][i] = vsubq_s32(vshrq_n_s32(y_sum_l, 16), vdupq_n_s32(128));
+
+            let y_sum_r = vaddq_s32(
+                vaddq_s32(vmulq_n_s32(r_r[i], 19595), vmulq_n_s32(g_r[i], 38470)),
+                vaddq_s32(vmulq_n_s32(b_r[i], 7471), vdupq_n_s32(32768)),
+            );
+            y_out[1][y][i] = vsubq_s32(vshrq_n_s32(y_sum_r, 16), vdupq_n_s32(128));
+        }
+
+        let r_avg = [
+            vshrq_n_s32(vaddq_s32(vpaddq_s32(r_l[0], r_l[1]), vdupq_n_s32(1)), 1),
+            vshrq_n_s32(vaddq_s32(vpaddq_s32(r_r[0], r_r[1]), vdupq_n_s32(1)), 1),
+        ];
+        let g_avg = [
+            vshrq_n_s32(vaddq_s32(vpaddq_s32(g_l[0], g_l[1]), vdupq_n_s32(1)), 1),
+            vshrq_n_s32(vaddq_s32(vpaddq_s32(g_r[0], g_r[1]), vdupq_n_s32(1)), 1),
+        ];
+        let b_avg = [
+            vshrq_n_s32(vaddq_s32(vpaddq_s32(b_l[0], b_l[1]), vdupq_n_s32(1)), 1),
+            vshrq_n_s32(vaddq_s32(vpaddq_s32(b_r[0], b_r[1]), vdupq_n_s32(1)), 1),
+        ];
+
+        for half in 0..2 {
+            let r = r_avg[half];
+            let g = g_avg[half];
+            let b = b_avg[half];
+            let cb_term = vaddq_s32(
+                vaddq_s32(vmulq_n_s32(r, -11058), vmulq_n_s32(g, -21710)),
+                vaddq_s32(vmulq_n_s32(b, 32768), vdupq_n_s32(32768)),
+            );
+            cb_out[y][half] = vshrq_n_s32(cb_term, 16);
+
+            let cr_term = vaddq_s32(
+                vaddq_s32(vmulq_n_s32(r, 32768), vmulq_n_s32(g, -27439)),
+                vaddq_s32(vmulq_n_s32(b, -5329), vdupq_n_s32(32768)),
+            );
+            cr_out[y][half] = vshrq_n_s32(cr_term, 16);
+        }
+    }
+}
+
+/// Fused 4:4:4 MCU extraction in ARM NEON (8x8 RGBA -> 1 Y + 1 Cb + 1 Cr).
+///
+/// # Safety
+///
+/// The caller must ensure NEON support and that `base_offset + 7 * stride_bytes + 32 <= rgba.len()`.
+pub unsafe fn extract_mcu_444_neon(
+    rgba: &[u8],
+    stride_bytes: usize,
+    base_offset: usize,
+    y_out: &mut [[int32x4_t; 2]; 8],
+    cb_out: &mut [[int32x4_t; 2]; 8],
+    cr_out: &mut [[int32x4_t; 2]; 8],
+) {
+    for y in 0..8 {
+        let row_offset = base_offset + y * stride_bytes;
+        let ptr = rgba.as_ptr().add(row_offset);
+        let pix = vld4_u8(ptr);
+
+        let r16 = vmovl_u8(pix.0);
+        let g16 = vmovl_u8(pix.1);
+        let b16 = vmovl_u8(pix.2);
+
+        let r_v = [
+            vreinterpretq_s32_u32(vmovl_u16(vget_low_u16(r16))),
+            vreinterpretq_s32_u32(vmovl_u16(vget_high_u16(r16))),
+        ];
+        let g_v = [
+            vreinterpretq_s32_u32(vmovl_u16(vget_low_u16(g16))),
+            vreinterpretq_s32_u32(vmovl_u16(vget_high_u16(g16))),
+        ];
+        let b_v = [
+            vreinterpretq_s32_u32(vmovl_u16(vget_low_u16(b16))),
+            vreinterpretq_s32_u32(vmovl_u16(vget_high_u16(b16))),
+        ];
+
+        for half in 0..2 {
+            let r = r_v[half];
+            let g = g_v[half];
+            let b = b_v[half];
+
+            let y_sum = vaddq_s32(
+                vaddq_s32(vmulq_n_s32(r, 19595), vmulq_n_s32(g, 38470)),
+                vaddq_s32(vmulq_n_s32(b, 7471), vdupq_n_s32(32768)),
+            );
+            y_out[y][half] = vsubq_s32(vshrq_n_s32(y_sum, 16), vdupq_n_s32(128));
+
+            let cb_term = vaddq_s32(
+                vaddq_s32(vmulq_n_s32(r, -11058), vmulq_n_s32(g, -21710)),
+                vaddq_s32(vmulq_n_s32(b, 32768), vdupq_n_s32(32768)),
+            );
+            cb_out[y][half] = vshrq_n_s32(cb_term, 16);
+
+            let cr_term = vaddq_s32(
+                vaddq_s32(vmulq_n_s32(r, 32768), vmulq_n_s32(g, -27439)),
+                vaddq_s32(vmulq_n_s32(b, -5329), vdupq_n_s32(32768)),
+            );
+            cr_out[y][half] = vshrq_n_s32(cr_term, 16);
+        }
+    }
+}

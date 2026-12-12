@@ -468,11 +468,65 @@ fn encode_block(
 
 use super::jpeg_simd::JpegBackend;
 
-/// High-performance zero-allocation Baseline JPEG (YCbCr 4:2:0) encoder.
+/// Chroma subsampling mode for [`JpegEncoder`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum JpegSubsampling {
+    /// 4:2:0 subsampling (16x16 MCU, smallest payload, default).
+    #[default]
+    Yuv420,
+    /// 4:2:2 horizontal 2:1 subsampling (16x8 MCU, sharper vertical edges).
+    Yuv422,
+    /// 4:4:4 zero chroma subsampling (8x8 MCU, crisp thin colored text & UI).
+    Yuv444,
+    /// Automatically choose `4:4:4` for sharp UI/text frames or `4:2:0` for smooth imagery.
+    Auto,
+}
+
+impl JpegSubsampling {
+    pub fn from_str_opt(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "4:2:0" | "420" => Some(Self::Yuv420),
+            "4:2:2" | "422" => Some(Self::Yuv422),
+            "4:4:4" | "444" => Some(Self::Yuv444),
+            "auto" => Some(Self::Auto),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Yuv420 => "4:2:0",
+            Self::Yuv422 => "4:2:2",
+            Self::Yuv444 => "4:4:4",
+            Self::Auto => "auto",
+        }
+    }
+
+    pub const fn to_u8(self) -> u8 {
+        match self {
+            Self::Yuv420 => 0,
+            Self::Yuv422 => 1,
+            Self::Yuv444 => 2,
+            Self::Auto => 3,
+        }
+    }
+
+    pub const fn from_u8(v: u8) -> Self {
+        match v {
+            1 => Self::Yuv422,
+            2 => Self::Yuv444,
+            3 => Self::Auto,
+            _ => Self::Yuv420,
+        }
+    }
+}
+
+/// High-performance zero-allocation Baseline JPEG encoder (4:2:0 / 4:2:2 / 4:4:4 / auto).
 pub struct JpegEncoder {
     quality: u8,
     q_tables: QuantizationTables,
     backend: JpegBackend,
+    subsampling: JpegSubsampling,
 }
 
 impl JpegEncoder {
@@ -481,11 +535,24 @@ impl JpegEncoder {
     }
 
     pub fn with_backend(quality: u8, backend: JpegBackend) -> Self {
+        Self::with_backend_and_subsampling(quality, backend, JpegSubsampling::Yuv420)
+    }
+
+    pub fn with_subsampling(quality: u8, subsampling: JpegSubsampling) -> Self {
+        Self::with_backend_and_subsampling(quality, JpegBackend::from_env_or_detect(), subsampling)
+    }
+
+    pub fn with_backend_and_subsampling(
+        quality: u8,
+        backend: JpegBackend,
+        subsampling: JpegSubsampling,
+    ) -> Self {
         let q = quality.clamp(1, 100);
         Self {
             quality: q,
             q_tables: QuantizationTables::new(q),
             backend,
+            subsampling,
         }
     }
 
@@ -495,6 +562,14 @@ impl JpegEncoder {
 
     pub fn set_backend(&mut self, backend: JpegBackend) {
         self.backend = backend;
+    }
+
+    pub fn subsampling(&self) -> JpegSubsampling {
+        self.subsampling
+    }
+
+    pub fn set_subsampling(&mut self, subsampling: JpegSubsampling) {
+        self.subsampling = subsampling;
     }
 
     pub fn set_quality(&mut self, quality: u8) {
@@ -549,7 +624,19 @@ impl JpegEncoder {
         output.push(0x01);
         output.extend_from_slice(&self.q_tables.c_table);
 
-        // 4. SOF0 (Start of Frame: Baseline DCT, 8-bit, 3 components, 4:2:0 subsampling)
+        let effective = match self.subsampling {
+            JpegSubsampling::Auto => Self::classify_subsampling_auto(
+                full_rgba, full_width, rect_x, rect_y, rect_w, rect_h,
+            ),
+            other => other,
+        };
+        let y_samp = match effective {
+            JpegSubsampling::Yuv420 | JpegSubsampling::Auto => 0x22,
+            JpegSubsampling::Yuv422 => 0x21,
+            JpegSubsampling::Yuv444 => 0x11,
+        };
+
+        // 4. SOF0 (Start of Frame: Baseline DCT, 8-bit, 3 components)
         output.extend_from_slice(&[
             0xFF,
             0xC0,
@@ -561,9 +648,9 @@ impl JpegEncoder {
             (rect_w >> 8) as u8,
             (rect_w & 0xFF) as u8, // Image width
             0x03,                  // 3 components
-            // Component 1: Y, 2x2 sampling, QTable 0
+            // Component 1: Y, H/V sampling, QTable 0
             0x01,
-            0x22,
+            y_samp,
             0x00,
             // Component 2: Cb, 1x1 sampling, QTable 1
             0x02,
@@ -588,9 +675,6 @@ impl JpegEncoder {
         ]);
 
         // 7. MCU (Macroblock) Processing
-        let mcu_cols = rect_w.div_ceil(16);
-        let mcu_rows = rect_h.div_ceil(16);
-
         let mut last_y_dc = 0i32;
         let mut last_cb_dc = 0i32;
         let mut last_cr_dc = 0i32;
@@ -600,241 +684,480 @@ impl JpegEncoder {
 
         let mut writer = BitWriter::new(output);
 
-        for mcu_y in 0..mcu_rows {
-            let base_y = rect_y + mcu_y * 16;
-            for mcu_x in 0..mcu_cols {
-                let base_x = rect_x + mcu_x * 16;
+        match effective {
+            JpegSubsampling::Yuv420 | JpegSubsampling::Auto => {
+                let mcu_cols = rect_w.div_ceil(16);
+                let mcu_rows = rect_h.div_ceil(16);
 
-                #[cfg(target_arch = "x86_64")]
-                if self.backend == JpegBackend::Avx2
-                    && base_x + 16 <= rect_x + rect_w
-                    && base_y + 16 <= rect_y + rect_h
-                {
-                    let mut y_blocks =
-                        [[unsafe { std::arch::x86_64::_mm256_setzero_si256() }; 8]; 4];
-                    let mut cb_block = [unsafe { std::arch::x86_64::_mm256_setzero_si256() }; 8];
-                    let mut cr_block = [unsafe { std::arch::x86_64::_mm256_setzero_si256() }; 8];
+                for mcu_y in 0..mcu_rows {
+                    let base_y = rect_y + mcu_y * 16;
+                    for mcu_x in 0..mcu_cols {
+                        let base_x = rect_x + mcu_x * 16;
 
-                    let stride = (full_width * 4) as usize;
-                    let base_offset = (base_y as usize) * stride + (base_x as usize) * 4;
+                        #[cfg(target_arch = "x86_64")]
+                        if self.backend == JpegBackend::Avx2
+                            && base_x + 16 <= rect_x + rect_w
+                            && base_y + 16 <= rect_y + rect_h
+                        {
+                            let mut y_blocks =
+                                [[unsafe { std::arch::x86_64::_mm256_setzero_si256() }; 8]; 4];
+                            let mut cb_block =
+                                [unsafe { std::arch::x86_64::_mm256_setzero_si256() }; 8];
+                            let mut cr_block =
+                                [unsafe { std::arch::x86_64::_mm256_setzero_si256() }; 8];
 
-                    unsafe {
-                        crate::protocol::jpeg_simd::avx2::extract_mcu_avx2(
-                            full_rgba,
-                            stride,
-                            base_offset,
-                            &mut y_blocks,
-                            &mut cb_block,
-                            &mut cr_block,
-                        );
+                            let stride = (full_width * 4) as usize;
+                            let base_offset = (base_y as usize) * stride + (base_x as usize) * 4;
 
-                        for y_block in &mut y_blocks {
-                            crate::protocol::jpeg_simd::avx2::fdct_2d_avx2(y_block);
-                            let lnz = crate::protocol::jpeg_simd::avx2::quantize_and_zigzag_avx2(
-                                y_block,
-                                &self.q_tables.y_mult_r,
-                                &self.q_tables.y_half_r,
-                                &mut quant_block,
-                            );
-                            encode_block(
-                                &quant_block,
-                                lnz,
-                                &mut last_y_dc,
-                                &LUMA_DC_LUT,
-                                &LUMA_AC_LUT,
-                                &mut writer,
-                            );
+                            unsafe {
+                                crate::protocol::jpeg_simd::avx2::extract_mcu_avx2(
+                                    full_rgba,
+                                    stride,
+                                    base_offset,
+                                    &mut y_blocks,
+                                    &mut cb_block,
+                                    &mut cr_block,
+                                );
+
+                                for y_block in &mut y_blocks {
+                                    self.encode_avx2_block(
+                                        y_block,
+                                        true,
+                                        &mut last_y_dc,
+                                        &mut quant_block,
+                                        &mut writer,
+                                    );
+                                }
+                                self.encode_avx2_block(
+                                    &mut cb_block,
+                                    false,
+                                    &mut last_cb_dc,
+                                    &mut quant_block,
+                                    &mut writer,
+                                );
+                                self.encode_avx2_block(
+                                    &mut cr_block,
+                                    false,
+                                    &mut last_cr_dc,
+                                    &mut quant_block,
+                                    &mut writer,
+                                );
+                            }
+                            continue;
                         }
 
-                        crate::protocol::jpeg_simd::avx2::fdct_2d_avx2(&mut cb_block);
-                        let lnz_cb = crate::protocol::jpeg_simd::avx2::quantize_and_zigzag_avx2(
-                            &cb_block,
-                            &self.q_tables.c_mult_r,
-                            &self.q_tables.c_half_r,
-                            &mut quant_block,
-                        );
-                        encode_block(
-                            &quant_block,
-                            lnz_cb,
-                            &mut last_cb_dc,
-                            &CHROMA_DC_LUT,
-                            &CHROMA_AC_LUT,
-                            &mut writer,
-                        );
+                        #[cfg(target_arch = "aarch64")]
+                        if self.backend == JpegBackend::Neon
+                            && base_x + 16 <= rect_x + rect_w
+                            && base_y + 16 <= rect_y + rect_h
+                        {
+                            let mut y_blocks =
+                                [[[unsafe { std::arch::aarch64::vdupq_n_s32(0) }; 2]; 8]; 4];
+                            let mut cb_block =
+                                [[unsafe { std::arch::aarch64::vdupq_n_s32(0) }; 2]; 8];
+                            let mut cr_block =
+                                [[unsafe { std::arch::aarch64::vdupq_n_s32(0) }; 2]; 8];
 
-                        crate::protocol::jpeg_simd::avx2::fdct_2d_avx2(&mut cr_block);
-                        let lnz_cr = crate::protocol::jpeg_simd::avx2::quantize_and_zigzag_avx2(
-                            &cr_block,
-                            &self.q_tables.c_mult_r,
-                            &self.q_tables.c_half_r,
-                            &mut quant_block,
-                        );
-                        encode_block(
-                            &quant_block,
-                            lnz_cr,
-                            &mut last_cr_dc,
-                            &CHROMA_DC_LUT,
-                            &CHROMA_AC_LUT,
-                            &mut writer,
-                        );
-                    }
-                    continue;
-                }
+                            let stride = (full_width * 4) as usize;
+                            let base_offset = (base_y as usize) * stride + (base_x as usize) * 4;
 
-                #[cfg(target_arch = "aarch64")]
-                if self.backend == JpegBackend::Neon
-                    && base_x + 16 <= rect_x + rect_w
-                    && base_y + 16 <= rect_y + rect_h
-                {
-                    let mut y_blocks = [[[unsafe { std::arch::aarch64::vdupq_n_s32(0) }; 2]; 8]; 4];
-                    let mut cb_block = [[unsafe { std::arch::aarch64::vdupq_n_s32(0) }; 2]; 8];
-                    let mut cr_block = [[unsafe { std::arch::aarch64::vdupq_n_s32(0) }; 2]; 8];
+                            unsafe {
+                                crate::protocol::jpeg_simd::neon::extract_mcu_neon(
+                                    full_rgba,
+                                    stride,
+                                    base_offset,
+                                    &mut y_blocks,
+                                    &mut cb_block,
+                                    &mut cr_block,
+                                );
 
-                    let stride = (full_width * 4) as usize;
-                    let base_offset = (base_y as usize) * stride + (base_x as usize) * 4;
-
-                    unsafe {
-                        crate::protocol::jpeg_simd::neon::extract_mcu_neon(
-                            full_rgba,
-                            stride,
-                            base_offset,
-                            &mut y_blocks,
-                            &mut cb_block,
-                            &mut cr_block,
-                        );
-
-                        for y_block in &mut y_blocks {
-                            crate::protocol::jpeg_simd::neon::fdct_2d_neon(y_block);
-                            let lnz = crate::protocol::jpeg_simd::neon::quantize_and_zigzag_neon(
-                                y_block,
-                                &self.q_tables.y_mult_r,
-                                &self.q_tables.y_half_r,
-                                &mut quant_block,
-                            );
-                            encode_block(
-                                &quant_block,
-                                lnz,
-                                &mut last_y_dc,
-                                &LUMA_DC_LUT,
-                                &LUMA_AC_LUT,
-                                &mut writer,
-                            );
+                                for y_block in &mut y_blocks {
+                                    self.encode_neon_block(
+                                        y_block,
+                                        true,
+                                        &mut last_y_dc,
+                                        &mut quant_block,
+                                        &mut writer,
+                                    );
+                                }
+                                self.encode_neon_block(
+                                    &mut cb_block,
+                                    false,
+                                    &mut last_cb_dc,
+                                    &mut quant_block,
+                                    &mut writer,
+                                );
+                                self.encode_neon_block(
+                                    &mut cr_block,
+                                    false,
+                                    &mut last_cr_dc,
+                                    &mut quant_block,
+                                    &mut writer,
+                                );
+                            }
+                            continue;
                         }
 
-                        crate::protocol::jpeg_simd::neon::fdct_2d_neon(&mut cb_block);
-                        let lnz_cb = crate::protocol::jpeg_simd::neon::quantize_and_zigzag_neon(
-                            &cb_block,
-                            &self.q_tables.c_mult_r,
-                            &self.q_tables.c_half_r,
-                            &mut quant_block,
-                        );
-                        encode_block(
-                            &quant_block,
-                            lnz_cb,
-                            &mut last_cb_dc,
-                            &CHROMA_DC_LUT,
-                            &CHROMA_AC_LUT,
-                            &mut writer,
-                        );
+                        // Four 8x8 Y blocks: Y0, Y1, Y2, Y3
+                        for by in 0..2 {
+                            for bx in 0..2 {
+                                Self::extract_luma_8x8(
+                                    full_rgba,
+                                    full_width,
+                                    base_x + bx * 8,
+                                    base_y + by * 8,
+                                    rect_x + rect_w,
+                                    rect_y + rect_h,
+                                    &mut dct_block,
+                                );
+                                self.encode_scalar_block(
+                                    &mut dct_block,
+                                    true,
+                                    &mut last_y_dc,
+                                    &mut quant_block,
+                                    &mut writer,
+                                );
+                            }
+                        }
 
-                        crate::protocol::jpeg_simd::neon::fdct_2d_neon(&mut cr_block);
-                        let lnz_cr = crate::protocol::jpeg_simd::neon::quantize_and_zigzag_neon(
-                            &cr_block,
-                            &self.q_tables.c_mult_r,
-                            &self.q_tables.c_half_r,
-                            &mut quant_block,
-                        );
-                        encode_block(
-                            &quant_block,
-                            lnz_cr,
-                            &mut last_cr_dc,
-                            &CHROMA_DC_LUT,
-                            &CHROMA_AC_LUT,
-                            &mut writer,
-                        );
-                    }
-                    continue;
-                }
-
-                // Four 8x8 Y blocks: Y0, Y1, Y2, Y3
-                for by in 0..2 {
-                    for bx in 0..2 {
-                        let block_x = base_x + bx * 8;
-                        let block_y = base_y + by * 8;
-                        Self::extract_luma_8x8(
+                        // One 8x8 Cb block and one 8x8 Cr block (4:2:0 subsampled from 16x16)
+                        let mut cb_block = [0i32; 64];
+                        let mut cr_block = [0i32; 64];
+                        Self::extract_chroma_8x8(
                             full_rgba,
                             full_width,
-                            block_x,
-                            block_y,
+                            base_x,
+                            base_y,
+                            rect_x + rect_w,
+                            rect_y + rect_h,
+                            &mut cb_block,
+                            &mut cr_block,
+                        );
+                        self.encode_scalar_block(
+                            &mut cb_block,
+                            false,
+                            &mut last_cb_dc,
+                            &mut quant_block,
+                            &mut writer,
+                        );
+                        self.encode_scalar_block(
+                            &mut cr_block,
+                            false,
+                            &mut last_cr_dc,
+                            &mut quant_block,
+                            &mut writer,
+                        );
+                    }
+                }
+            }
+            JpegSubsampling::Yuv422 => {
+                let mcu_cols = rect_w.div_ceil(16);
+                let mcu_rows = rect_h.div_ceil(8);
+
+                for mcu_y in 0..mcu_rows {
+                    let base_y = rect_y + mcu_y * 8;
+                    for mcu_x in 0..mcu_cols {
+                        let base_x = rect_x + mcu_x * 16;
+
+                        #[cfg(target_arch = "x86_64")]
+                        if self.backend == JpegBackend::Avx2
+                            && base_x + 16 <= rect_x + rect_w
+                            && base_y + 8 <= rect_y + rect_h
+                        {
+                            let mut y_blocks =
+                                [[unsafe { std::arch::x86_64::_mm256_setzero_si256() }; 8]; 2];
+                            let mut cb_block =
+                                [unsafe { std::arch::x86_64::_mm256_setzero_si256() }; 8];
+                            let mut cr_block =
+                                [unsafe { std::arch::x86_64::_mm256_setzero_si256() }; 8];
+
+                            let stride = (full_width * 4) as usize;
+                            let base_offset = (base_y as usize) * stride + (base_x as usize) * 4;
+
+                            unsafe {
+                                crate::protocol::jpeg_simd::avx2::extract_mcu_422_avx2(
+                                    full_rgba,
+                                    stride,
+                                    base_offset,
+                                    &mut y_blocks,
+                                    &mut cb_block,
+                                    &mut cr_block,
+                                );
+
+                                for y_block in &mut y_blocks {
+                                    self.encode_avx2_block(
+                                        y_block,
+                                        true,
+                                        &mut last_y_dc,
+                                        &mut quant_block,
+                                        &mut writer,
+                                    );
+                                }
+                                self.encode_avx2_block(
+                                    &mut cb_block,
+                                    false,
+                                    &mut last_cb_dc,
+                                    &mut quant_block,
+                                    &mut writer,
+                                );
+                                self.encode_avx2_block(
+                                    &mut cr_block,
+                                    false,
+                                    &mut last_cr_dc,
+                                    &mut quant_block,
+                                    &mut writer,
+                                );
+                            }
+                            continue;
+                        }
+
+                        #[cfg(target_arch = "aarch64")]
+                        if self.backend == JpegBackend::Neon
+                            && base_x + 16 <= rect_x + rect_w
+                            && base_y + 8 <= rect_y + rect_h
+                        {
+                            let mut y_blocks =
+                                [[[unsafe { std::arch::aarch64::vdupq_n_s32(0) }; 2]; 8]; 2];
+                            let mut cb_block =
+                                [[unsafe { std::arch::aarch64::vdupq_n_s32(0) }; 2]; 8];
+                            let mut cr_block =
+                                [[unsafe { std::arch::aarch64::vdupq_n_s32(0) }; 2]; 8];
+
+                            let stride = (full_width * 4) as usize;
+                            let base_offset = (base_y as usize) * stride + (base_x as usize) * 4;
+
+                            unsafe {
+                                crate::protocol::jpeg_simd::neon::extract_mcu_422_neon(
+                                    full_rgba,
+                                    stride,
+                                    base_offset,
+                                    &mut y_blocks,
+                                    &mut cb_block,
+                                    &mut cr_block,
+                                );
+
+                                for y_block in &mut y_blocks {
+                                    self.encode_neon_block(
+                                        y_block,
+                                        true,
+                                        &mut last_y_dc,
+                                        &mut quant_block,
+                                        &mut writer,
+                                    );
+                                }
+                                self.encode_neon_block(
+                                    &mut cb_block,
+                                    false,
+                                    &mut last_cb_dc,
+                                    &mut quant_block,
+                                    &mut writer,
+                                );
+                                self.encode_neon_block(
+                                    &mut cr_block,
+                                    false,
+                                    &mut last_cr_dc,
+                                    &mut quant_block,
+                                    &mut writer,
+                                );
+                            }
+                            continue;
+                        }
+
+                        // Two 8x8 Y blocks: Y0, Y1
+                        for bx in 0..2 {
+                            Self::extract_luma_8x8(
+                                full_rgba,
+                                full_width,
+                                base_x + bx * 8,
+                                base_y,
+                                rect_x + rect_w,
+                                rect_y + rect_h,
+                                &mut dct_block,
+                            );
+                            self.encode_scalar_block(
+                                &mut dct_block,
+                                true,
+                                &mut last_y_dc,
+                                &mut quant_block,
+                                &mut writer,
+                            );
+                        }
+
+                        // One 8x8 Cb and one 8x8 Cr block (4:2:2 horizontal 2:1 from 16x8)
+                        let mut cb_block = [0i32; 64];
+                        let mut cr_block = [0i32; 64];
+                        Self::extract_chroma_422_8x8(
+                            full_rgba,
+                            full_width,
+                            base_x,
+                            base_y,
+                            rect_x + rect_w,
+                            rect_y + rect_h,
+                            &mut cb_block,
+                            &mut cr_block,
+                        );
+                        self.encode_scalar_block(
+                            &mut cb_block,
+                            false,
+                            &mut last_cb_dc,
+                            &mut quant_block,
+                            &mut writer,
+                        );
+                        self.encode_scalar_block(
+                            &mut cr_block,
+                            false,
+                            &mut last_cr_dc,
+                            &mut quant_block,
+                            &mut writer,
+                        );
+                    }
+                }
+            }
+            JpegSubsampling::Yuv444 => {
+                let mcu_cols = rect_w.div_ceil(8);
+                let mcu_rows = rect_h.div_ceil(8);
+
+                for mcu_y in 0..mcu_rows {
+                    let base_y = rect_y + mcu_y * 8;
+                    for mcu_x in 0..mcu_cols {
+                        let base_x = rect_x + mcu_x * 8;
+
+                        #[cfg(target_arch = "x86_64")]
+                        if self.backend == JpegBackend::Avx2
+                            && base_x + 8 <= rect_x + rect_w
+                            && base_y + 8 <= rect_y + rect_h
+                        {
+                            let mut y_block =
+                                [unsafe { std::arch::x86_64::_mm256_setzero_si256() }; 8];
+                            let mut cb_block =
+                                [unsafe { std::arch::x86_64::_mm256_setzero_si256() }; 8];
+                            let mut cr_block =
+                                [unsafe { std::arch::x86_64::_mm256_setzero_si256() }; 8];
+
+                            let stride = (full_width * 4) as usize;
+                            let base_offset = (base_y as usize) * stride + (base_x as usize) * 4;
+
+                            unsafe {
+                                crate::protocol::jpeg_simd::avx2::extract_mcu_444_avx2(
+                                    full_rgba,
+                                    stride,
+                                    base_offset,
+                                    &mut y_block,
+                                    &mut cb_block,
+                                    &mut cr_block,
+                                );
+
+                                self.encode_avx2_block(
+                                    &mut y_block,
+                                    true,
+                                    &mut last_y_dc,
+                                    &mut quant_block,
+                                    &mut writer,
+                                );
+                                self.encode_avx2_block(
+                                    &mut cb_block,
+                                    false,
+                                    &mut last_cb_dc,
+                                    &mut quant_block,
+                                    &mut writer,
+                                );
+                                self.encode_avx2_block(
+                                    &mut cr_block,
+                                    false,
+                                    &mut last_cr_dc,
+                                    &mut quant_block,
+                                    &mut writer,
+                                );
+                            }
+                            continue;
+                        }
+
+                        #[cfg(target_arch = "aarch64")]
+                        if self.backend == JpegBackend::Neon
+                            && base_x + 8 <= rect_x + rect_w
+                            && base_y + 8 <= rect_y + rect_h
+                        {
+                            let mut y_block =
+                                [[unsafe { std::arch::aarch64::vdupq_n_s32(0) }; 2]; 8];
+                            let mut cb_block =
+                                [[unsafe { std::arch::aarch64::vdupq_n_s32(0) }; 2]; 8];
+                            let mut cr_block =
+                                [[unsafe { std::arch::aarch64::vdupq_n_s32(0) }; 2]; 8];
+
+                            let stride = (full_width * 4) as usize;
+                            let base_offset = (base_y as usize) * stride + (base_x as usize) * 4;
+
+                            unsafe {
+                                crate::protocol::jpeg_simd::neon::extract_mcu_444_neon(
+                                    full_rgba,
+                                    stride,
+                                    base_offset,
+                                    &mut y_block,
+                                    &mut cb_block,
+                                    &mut cr_block,
+                                );
+
+                                self.encode_neon_block(
+                                    &mut y_block,
+                                    true,
+                                    &mut last_y_dc,
+                                    &mut quant_block,
+                                    &mut writer,
+                                );
+                                self.encode_neon_block(
+                                    &mut cb_block,
+                                    false,
+                                    &mut last_cb_dc,
+                                    &mut quant_block,
+                                    &mut writer,
+                                );
+                                self.encode_neon_block(
+                                    &mut cr_block,
+                                    false,
+                                    &mut last_cr_dc,
+                                    &mut quant_block,
+                                    &mut writer,
+                                );
+                            }
+                            continue;
+                        }
+
+                        let mut cb_block = [0i32; 64];
+                        let mut cr_block = [0i32; 64];
+                        Self::extract_ycbcr_444_8x8(
+                            full_rgba,
+                            full_width,
+                            base_x,
+                            base_y,
                             rect_x + rect_w,
                             rect_y + rect_h,
                             &mut dct_block,
+                            &mut cb_block,
+                            &mut cr_block,
                         );
-                        fdct_2d(&mut dct_block);
-                        let lnz = quantize_and_zigzag(
-                            &dct_block,
-                            &self.q_tables.y_mult,
-                            &self.q_tables.y_half,
-                            &mut quant_block,
-                        );
-                        encode_block(
-                            &quant_block,
-                            lnz,
+                        self.encode_scalar_block(
+                            &mut dct_block,
+                            true,
                             &mut last_y_dc,
-                            &LUMA_DC_LUT,
-                            &LUMA_AC_LUT,
+                            &mut quant_block,
+                            &mut writer,
+                        );
+                        self.encode_scalar_block(
+                            &mut cb_block,
+                            false,
+                            &mut last_cb_dc,
+                            &mut quant_block,
+                            &mut writer,
+                        );
+                        self.encode_scalar_block(
+                            &mut cr_block,
+                            false,
+                            &mut last_cr_dc,
+                            &mut quant_block,
                             &mut writer,
                         );
                     }
                 }
-
-                // One 8x8 Cb block and one 8x8 Cr block (4:2:0 subsampled from 16x16)
-                let mut cb_block = [0i32; 64];
-                let mut cr_block = [0i32; 64];
-                Self::extract_chroma_8x8(
-                    full_rgba,
-                    full_width,
-                    base_x,
-                    base_y,
-                    rect_x + rect_w,
-                    rect_y + rect_h,
-                    &mut cb_block,
-                    &mut cr_block,
-                );
-
-                // Encode Cb
-                fdct_2d(&mut cb_block);
-                let lnz_cb = quantize_and_zigzag(
-                    &cb_block,
-                    &self.q_tables.c_mult,
-                    &self.q_tables.c_half,
-                    &mut quant_block,
-                );
-                encode_block(
-                    &quant_block,
-                    lnz_cb,
-                    &mut last_cb_dc,
-                    &CHROMA_DC_LUT,
-                    &CHROMA_AC_LUT,
-                    &mut writer,
-                );
-
-                // Encode Cr
-                fdct_2d(&mut cr_block);
-                let lnz_cr = quantize_and_zigzag(
-                    &cr_block,
-                    &self.q_tables.c_mult,
-                    &self.q_tables.c_half,
-                    &mut quant_block,
-                );
-                encode_block(
-                    &quant_block,
-                    lnz_cr,
-                    &mut last_cr_dc,
-                    &CHROMA_DC_LUT,
-                    &CHROMA_AC_LUT,
-                    &mut writer,
-                );
             }
         }
 
@@ -1005,6 +1328,276 @@ impl JpegEncoder {
 
                 cb_out[out_row + x] = cb;
                 cr_out[out_row + x] = cr;
+            }
+        }
+    }
+
+    #[inline(always)]
+    fn encode_scalar_block(
+        &self,
+        block: &mut [i32; 64],
+        is_luma: bool,
+        last_dc: &mut i32,
+        quant_block: &mut [i16; 64],
+        writer: &mut BitWriter,
+    ) {
+        fdct_2d(block);
+        let (mult, half, dc_lut, ac_lut) = if is_luma {
+            (
+                &self.q_tables.y_mult,
+                &self.q_tables.y_half,
+                &LUMA_DC_LUT,
+                &LUMA_AC_LUT,
+            )
+        } else {
+            (
+                &self.q_tables.c_mult,
+                &self.q_tables.c_half,
+                &CHROMA_DC_LUT,
+                &CHROMA_AC_LUT,
+            )
+        };
+        let lnz = quantize_and_zigzag(block, mult, half, quant_block);
+        encode_block(quant_block, lnz, last_dc, dc_lut, ac_lut, writer);
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    unsafe fn encode_avx2_block(
+        &self,
+        block: &mut [std::arch::x86_64::__m256i; 8],
+        is_luma: bool,
+        last_dc: &mut i32,
+        quant_block: &mut [i16; 64],
+        writer: &mut BitWriter,
+    ) {
+        crate::protocol::jpeg_simd::avx2::fdct_2d_avx2(block);
+        let (mult_r, half_r, dc_lut, ac_lut) = if is_luma {
+            (
+                &self.q_tables.y_mult_r,
+                &self.q_tables.y_half_r,
+                &LUMA_DC_LUT,
+                &LUMA_AC_LUT,
+            )
+        } else {
+            (
+                &self.q_tables.c_mult_r,
+                &self.q_tables.c_half_r,
+                &CHROMA_DC_LUT,
+                &CHROMA_AC_LUT,
+            )
+        };
+        let lnz = crate::protocol::jpeg_simd::avx2::quantize_and_zigzag_avx2(
+            block,
+            mult_r,
+            half_r,
+            quant_block,
+        );
+        encode_block(quant_block, lnz, last_dc, dc_lut, ac_lut, writer);
+    }
+
+    #[cfg(target_arch = "aarch64")]
+    #[inline(always)]
+    unsafe fn encode_neon_block(
+        &self,
+        block: &mut [[std::arch::aarch64::int32x4_t; 2]; 8],
+        is_luma: bool,
+        last_dc: &mut i32,
+        quant_block: &mut [i16; 64],
+        writer: &mut BitWriter,
+    ) {
+        crate::protocol::jpeg_simd::neon::fdct_2d_neon(block);
+        let (mult_r, half_r, dc_lut, ac_lut) = if is_luma {
+            (
+                &self.q_tables.y_mult_r,
+                &self.q_tables.y_half_r,
+                &LUMA_DC_LUT,
+                &LUMA_AC_LUT,
+            )
+        } else {
+            (
+                &self.q_tables.c_mult_r,
+                &self.q_tables.c_half_r,
+                &CHROMA_DC_LUT,
+                &CHROMA_AC_LUT,
+            )
+        };
+        let lnz = crate::protocol::jpeg_simd::neon::quantize_and_zigzag_neon(
+            block,
+            mult_r,
+            half_r,
+            quant_block,
+        );
+        encode_block(quant_block, lnz, last_dc, dc_lut, ac_lut, writer);
+    }
+
+    /// Classifies content as crisp UI/text (`Yuv444`) vs smooth imagery (`Yuv420`) with zero heap allocation.
+    pub fn classify_subsampling_auto(
+        full_rgba: &[u8],
+        full_width: u32,
+        rect_x: u32,
+        rect_y: u32,
+        rect_w: u32,
+        rect_h: u32,
+    ) -> JpegSubsampling {
+        if rect_w < 2 || rect_h == 0 || full_width == 0 {
+            return JpegSubsampling::Yuv420;
+        }
+        let stride = (full_width * 4) as usize;
+        let step_y = (rect_h / 16).max(1);
+        let mut total = 0u32;
+        let mut flat_or_sharp = 0u32;
+        let mut sharp_edges = 0u32;
+
+        let mut y = rect_y;
+        while y < rect_y + rect_h {
+            let row = (y as usize) * stride;
+            let mut x = rect_x;
+            while x + 1 < rect_x + rect_w {
+                let i0 = row + (x as usize) * 4;
+                let i1 = i0 + 4;
+                if i1 + 2 >= full_rgba.len() {
+                    break;
+                }
+                let dr = (full_rgba[i0] as i32 - full_rgba[i1] as i32).abs();
+                let dg = (full_rgba[i0 + 1] as i32 - full_rgba[i1 + 1] as i32).abs();
+                let db = (full_rgba[i0 + 2] as i32 - full_rgba[i1 + 2] as i32).abs();
+                let max_d = dr.max(dg).max(db);
+                total += 1;
+                if max_d == 0 {
+                    flat_or_sharp += 1;
+                } else if max_d >= 48 {
+                    flat_or_sharp += 1;
+                    sharp_edges += 1;
+                }
+                x += 1;
+            }
+            y += step_y;
+        }
+
+        if total > 0 && sharp_edges > 0 && flat_or_sharp * 10 >= total * 7 {
+            JpegSubsampling::Yuv444
+        } else {
+            JpegSubsampling::Yuv420
+        }
+    }
+
+    /// Extract 8x8 Chrominance (Cb, Cr) by horizontal 2:1 averaging from a 16x8 block (4:2:2).
+    #[inline(always)]
+    #[allow(clippy::too_many_arguments)]
+    fn extract_chroma_422_8x8(
+        rgba: &[u8],
+        stride_w: u32,
+        start_x: u32,
+        start_y: u32,
+        max_x: u32,
+        max_y: u32,
+        cb_out: &mut [i32; 64],
+        cr_out: &mut [i32; 64],
+    ) {
+        let stride = (stride_w * 4) as usize;
+        if start_x + 16 <= max_x && start_y + 8 <= max_y {
+            let base_offset = (start_y as usize) * stride + (start_x as usize) * 4;
+            for y in 0..8 {
+                let row = base_offset + y * stride;
+                let out_row = y * 8;
+                let s = &rgba[row..row + 64];
+                for x in 0..8 {
+                    let p0 = x * 8;
+                    let p1 = p0 + 4;
+                    let r = (s[p0] as i32 + s[p1] as i32 + 1) >> 1;
+                    let g = (s[p0 + 1] as i32 + s[p1 + 1] as i32 + 1) >> 1;
+                    let b = (s[p0 + 2] as i32 + s[p1 + 2] as i32 + 1) >> 1;
+                    cb_out[out_row + x] = (-11058 * r - 21710 * g + 32768 * b + 32768) >> 16;
+                    cr_out[out_row + x] = (32768 * r - 27439 * g - 5329 * b + 32768) >> 16;
+                }
+            }
+            return;
+        }
+
+        let limit_x = max_x.saturating_sub(1);
+        let limit_y = max_y.saturating_sub(1);
+        for y in 0..8 {
+            let py = (start_y + y as u32).min(limit_y) as usize;
+            let row = py * stride;
+            let out_row = y * 8;
+            for x in 0..8 {
+                let px0 = (start_x + (x * 2) as u32).min(limit_x) as usize;
+                let px1 = (start_x + (x * 2 + 1) as u32).min(limit_x) as usize;
+                let i0 = row + px0 * 4;
+                let i1 = row + px1 * 4;
+                let (r, g, b) = if i1 + 2 < rgba.len() {
+                    (
+                        (rgba[i0] as i32 + rgba[i1] as i32 + 1) >> 1,
+                        (rgba[i0 + 1] as i32 + rgba[i1 + 1] as i32 + 1) >> 1,
+                        (rgba[i0 + 2] as i32 + rgba[i1 + 2] as i32 + 1) >> 1,
+                    )
+                } else if i0 + 2 < rgba.len() {
+                    (rgba[i0] as i32, rgba[i0 + 1] as i32, rgba[i0 + 2] as i32)
+                } else {
+                    (0, 0, 0)
+                };
+                cb_out[out_row + x] = (-11058 * r - 21710 * g + 32768 * b + 32768) >> 16;
+                cr_out[out_row + x] = (32768 * r - 27439 * g - 5329 * b + 32768) >> 16;
+            }
+        }
+    }
+
+    /// Extract 8x8 Y, Cb, and Cr with 1:1 chroma sampling (4:4:4) and boundary clamping.
+    #[inline(always)]
+    #[allow(clippy::too_many_arguments)]
+    fn extract_ycbcr_444_8x8(
+        rgba: &[u8],
+        stride_w: u32,
+        start_x: u32,
+        start_y: u32,
+        max_x: u32,
+        max_y: u32,
+        y_out: &mut [i32; 64],
+        cb_out: &mut [i32; 64],
+        cr_out: &mut [i32; 64],
+    ) {
+        let stride = (stride_w * 4) as usize;
+        if start_x + 8 <= max_x && start_y + 8 <= max_y {
+            let base_offset = (start_y as usize) * stride + (start_x as usize) * 4;
+            for y in 0..8 {
+                let row = base_offset + y * stride;
+                let out_row = y * 8;
+                let s = &rgba[row..row + 32];
+                for x in 0..8 {
+                    let px = x * 4;
+                    let r = s[px] as i32;
+                    let g = s[px + 1] as i32;
+                    let b = s[px + 2] as i32;
+                    y_out[out_row + x] = ((19595 * r + 38470 * g + 7471 * b + 32768) >> 16) - 128;
+                    cb_out[out_row + x] = (-11058 * r - 21710 * g + 32768 * b + 32768) >> 16;
+                    cr_out[out_row + x] = (32768 * r - 27439 * g - 5329 * b + 32768) >> 16;
+                }
+            }
+            return;
+        }
+
+        let limit_x = max_x.saturating_sub(1);
+        let limit_y = max_y.saturating_sub(1);
+        for y in 0..8 {
+            let py = (start_y + y as u32).min(limit_y) as usize;
+            let row = py * stride;
+            let out_row = y * 8;
+            for x in 0..8 {
+                let px = (start_x + x as u32).min(limit_x) as usize;
+                let idx = row + px * 4;
+                if idx + 2 < rgba.len() {
+                    let r = rgba[idx] as i32;
+                    let g = rgba[idx + 1] as i32;
+                    let b = rgba[idx + 2] as i32;
+                    y_out[out_row + x] = ((19595 * r + 38470 * g + 7471 * b + 32768) >> 16) - 128;
+                    cb_out[out_row + x] = (-11058 * r - 21710 * g + 32768 * b + 32768) >> 16;
+                    cr_out[out_row + x] = (32768 * r - 27439 * g - 5329 * b + 32768) >> 16;
+                } else {
+                    y_out[out_row + x] = 0;
+                    cb_out[out_row + x] = 0;
+                    cr_out[out_row + x] = 0;
+                }
             }
         }
     }

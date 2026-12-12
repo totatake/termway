@@ -214,6 +214,10 @@ impl Default for KittyStreamEncoder {
             .ok()
             .and_then(|v| v.trim().parse::<u8>().ok())
             .unwrap_or(75);
+        let jpeg_subsampling = std::env::var("TERMWAY_JPEG_SUBSAMPLING")
+            .ok()
+            .and_then(|v| crate::protocol::JpegSubsampling::from_str_opt(&v))
+            .unwrap_or_default();
         let use_shm = std::env::var("TERMWAY_KITTY_SHM")
             .map(|v| {
                 let v = v.trim();
@@ -242,7 +246,7 @@ impl Default for KittyStreamEncoder {
             use_shm,
             no_compress,
             shm_names: std::collections::VecDeque::with_capacity(SHM_RING_CAP),
-            jpeg_encoder: JpegEncoder::new(jpeg_quality),
+            jpeg_encoder: JpegEncoder::with_subsampling(jpeg_quality, jpeg_subsampling),
         }
     }
 }
@@ -535,6 +539,16 @@ impl KittyStreamEncoder {
     /// Set JPEG compression quality (1-100).
     pub fn set_jpeg_quality(&mut self, quality: u8) {
         self.jpeg_encoder.set_quality(quality);
+    }
+
+    /// Sets JPEG chroma subsampling mode (`4:2:0`, `4:2:2`, `4:4:4`, or `auto`).
+    pub fn set_jpeg_subsampling(&mut self, subsampling: crate::protocol::JpegSubsampling) {
+        self.jpeg_encoder.set_subsampling(subsampling);
+    }
+
+    /// Gets the current JPEG chroma subsampling mode.
+    pub fn jpeg_subsampling(&self) -> crate::protocol::JpegSubsampling {
+        self.jpeg_encoder.subsampling()
     }
 
     /// Returns the maximum screen area percentage (25..=95) eligible for partial overlays.

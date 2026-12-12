@@ -362,3 +362,156 @@ pub unsafe fn extract_mcu_avx2(
         }
     }
 }
+
+/// Fused 4:2:2 MCU extraction in AVX2 (16x8 RGBA -> 2 Y blocks + 1 Cb + 1 Cr).
+///
+/// # Safety
+///
+/// The caller must ensure AVX2 support and that `base_offset + 7 * stride_bytes + 64 <= rgba.len()`.
+#[target_feature(enable = "avx2")]
+pub unsafe fn extract_mcu_422_avx2(
+    rgba: &[u8],
+    stride_bytes: usize,
+    base_offset: usize,
+    y_out: &mut [[__m256i; 8]; 2],
+    cb_out: &mut [__m256i; 8],
+    cr_out: &mut [__m256i; 8],
+) {
+    let mask_ff = _mm256_set1_epi32(0xFF);
+    let c19595 = _mm256_set1_epi32(19595);
+    let c38470 = _mm256_set1_epi32(38470);
+    let c7471 = _mm256_set1_epi32(7471);
+    let c32768 = _mm256_set1_epi32(32768);
+    let c128 = _mm256_set1_epi32(128);
+    let c1 = _mm256_set1_epi32(1);
+
+    let cb_r_coef = _mm256_set1_epi32(-11058);
+    let cb_g_coef = _mm256_set1_epi32(-21710);
+    let cr_r_coef = _mm256_set1_epi32(32768);
+    let cr_g_coef = _mm256_set1_epi32(-27439);
+    let cr_b_coef = _mm256_set1_epi32(-5329);
+
+    for y in 0..8 {
+        let row_offset = base_offset + y * stride_bytes;
+        let ptr_l = rgba.as_ptr().add(row_offset);
+        let ptr_r = ptr_l.add(32);
+
+        let v_l = _mm256_loadu_si256(ptr_l as *const __m256i);
+        let v_r = _mm256_loadu_si256(ptr_r as *const __m256i);
+
+        let r_l = _mm256_and_si256(v_l, mask_ff);
+        let g_l = _mm256_and_si256(_mm256_srli_epi32(v_l, 8), mask_ff);
+        let b_l = _mm256_and_si256(_mm256_srli_epi32(v_l, 16), mask_ff);
+
+        let y_l_sum = _mm256_add_epi32(
+            _mm256_add_epi32(
+                _mm256_mullo_epi32(r_l, c19595),
+                _mm256_mullo_epi32(g_l, c38470),
+            ),
+            _mm256_add_epi32(_mm256_mullo_epi32(b_l, c7471), c32768),
+        );
+        y_out[0][y] = _mm256_sub_epi32(_mm256_srai_epi32(y_l_sum, 16), c128);
+
+        let r_r = _mm256_and_si256(v_r, mask_ff);
+        let g_r = _mm256_and_si256(_mm256_srli_epi32(v_r, 8), mask_ff);
+        let b_r = _mm256_and_si256(_mm256_srli_epi32(v_r, 16), mask_ff);
+
+        let y_r_sum = _mm256_add_epi32(
+            _mm256_add_epi32(
+                _mm256_mullo_epi32(r_r, c19595),
+                _mm256_mullo_epi32(g_r, c38470),
+            ),
+            _mm256_add_epi32(_mm256_mullo_epi32(b_r, c7471), c32768),
+        );
+        y_out[1][y] = _mm256_sub_epi32(_mm256_srai_epi32(y_r_sum, 16), c128);
+
+        // Horizontal pairwise sum across 16 pixels -> 8 chroma samples
+        let r_sum = _mm256_permute4x64_epi64(_mm256_hadd_epi32(r_l, r_r), 0xD8);
+        let g_sum = _mm256_permute4x64_epi64(_mm256_hadd_epi32(g_l, g_r), 0xD8);
+        let b_sum = _mm256_permute4x64_epi64(_mm256_hadd_epi32(b_l, b_r), 0xD8);
+
+        let r_avg = _mm256_srai_epi32(_mm256_add_epi32(r_sum, c1), 1);
+        let g_avg = _mm256_srai_epi32(_mm256_add_epi32(g_sum, c1), 1);
+        let b_avg = _mm256_srai_epi32(_mm256_add_epi32(b_sum, c1), 1);
+
+        let cb_term = _mm256_add_epi32(
+            _mm256_add_epi32(
+                _mm256_mullo_epi32(r_avg, cb_r_coef),
+                _mm256_mullo_epi32(g_avg, cb_g_coef),
+            ),
+            _mm256_add_epi32(_mm256_mullo_epi32(b_avg, c32768), c32768),
+        );
+        cb_out[y] = _mm256_srai_epi32(cb_term, 16);
+
+        let cr_term = _mm256_add_epi32(
+            _mm256_add_epi32(
+                _mm256_mullo_epi32(r_avg, cr_r_coef),
+                _mm256_mullo_epi32(g_avg, cr_g_coef),
+            ),
+            _mm256_add_epi32(_mm256_mullo_epi32(b_avg, cr_b_coef), c32768),
+        );
+        cr_out[y] = _mm256_srai_epi32(cr_term, 16);
+    }
+}
+
+/// Fused 4:4:4 MCU extraction in AVX2 (8x8 RGBA -> 1 Y + 1 Cb + 1 Cr).
+///
+/// # Safety
+///
+/// The caller must ensure AVX2 support and that `base_offset + 7 * stride_bytes + 32 <= rgba.len()`.
+#[target_feature(enable = "avx2")]
+pub unsafe fn extract_mcu_444_avx2(
+    rgba: &[u8],
+    stride_bytes: usize,
+    base_offset: usize,
+    y_out: &mut [__m256i; 8],
+    cb_out: &mut [__m256i; 8],
+    cr_out: &mut [__m256i; 8],
+) {
+    let mask_ff = _mm256_set1_epi32(0xFF);
+    let c19595 = _mm256_set1_epi32(19595);
+    let c38470 = _mm256_set1_epi32(38470);
+    let c7471 = _mm256_set1_epi32(7471);
+    let c32768 = _mm256_set1_epi32(32768);
+    let c128 = _mm256_set1_epi32(128);
+
+    let cb_r_coef = _mm256_set1_epi32(-11058);
+    let cb_g_coef = _mm256_set1_epi32(-21710);
+    let cr_r_coef = _mm256_set1_epi32(32768);
+    let cr_g_coef = _mm256_set1_epi32(-27439);
+    let cr_b_coef = _mm256_set1_epi32(-5329);
+
+    for y in 0..8 {
+        let row_offset = base_offset + y * stride_bytes;
+        let ptr = rgba.as_ptr().add(row_offset);
+        let v = _mm256_loadu_si256(ptr as *const __m256i);
+
+        let r = _mm256_and_si256(v, mask_ff);
+        let g = _mm256_and_si256(_mm256_srli_epi32(v, 8), mask_ff);
+        let b = _mm256_and_si256(_mm256_srli_epi32(v, 16), mask_ff);
+
+        let y_sum = _mm256_add_epi32(
+            _mm256_add_epi32(_mm256_mullo_epi32(r, c19595), _mm256_mullo_epi32(g, c38470)),
+            _mm256_add_epi32(_mm256_mullo_epi32(b, c7471), c32768),
+        );
+        y_out[y] = _mm256_sub_epi32(_mm256_srai_epi32(y_sum, 16), c128);
+
+        let cb_term = _mm256_add_epi32(
+            _mm256_add_epi32(
+                _mm256_mullo_epi32(r, cb_r_coef),
+                _mm256_mullo_epi32(g, cb_g_coef),
+            ),
+            _mm256_add_epi32(_mm256_mullo_epi32(b, c32768), c32768),
+        );
+        cb_out[y] = _mm256_srai_epi32(cb_term, 16);
+
+        let cr_term = _mm256_add_epi32(
+            _mm256_add_epi32(
+                _mm256_mullo_epi32(r, cr_r_coef),
+                _mm256_mullo_epi32(g, cr_g_coef),
+            ),
+            _mm256_add_epi32(_mm256_mullo_epi32(b, cr_b_coef), c32768),
+        );
+        cr_out[y] = _mm256_srai_epi32(cr_term, 16);
+    }
+}

@@ -248,6 +248,8 @@ pub struct TerminalBackend {
     adaptive_enabled: Arc<AtomicBool>,
     use_shm: Arc<AtomicBool>,
     no_compress: Arc<AtomicBool>,
+    jpeg_subsampling: Arc<AtomicU8>,
+    sixel_palette: Arc<AtomicU8>,
 }
 
 impl TerminalBackend {
@@ -304,6 +306,20 @@ impl TerminalBackend {
         let adaptive_enabled = Arc::new(AtomicBool::new(false));
         let use_shm = Arc::new(AtomicBool::new(false));
         let no_compress = Arc::new(AtomicBool::new(false));
+        let jpeg_subsampling = Arc::new(AtomicU8::new(
+            std::env::var("TERMWAY_JPEG_SUBSAMPLING")
+                .ok()
+                .and_then(|v| crate::protocol::JpegSubsampling::from_str_opt(&v))
+                .unwrap_or_default()
+                .to_u8(),
+        ));
+        let sixel_palette = Arc::new(AtomicU8::new(
+            std::env::var("TERMWAY_SIXEL_PALETTE")
+                .ok()
+                .and_then(|v| crate::protocol::SixelPaletteMode::from_str_opt(&v))
+                .unwrap_or_default()
+                .to_u8(),
+        ));
 
         let mode_desc = if use_sixel {
             "Sixel"
@@ -328,6 +344,8 @@ impl TerminalBackend {
             let serial_adaptive = Arc::clone(&adaptive_enabled);
             let serial_shm = Arc::clone(&use_shm);
             let serial_no_compress = Arc::clone(&no_compress);
+            let serial_jpeg_sub = Arc::clone(&jpeg_subsampling);
+            let serial_sixel_pal = Arc::clone(&sixel_palette);
 
             let worker_handle = std::thread::Builder::new()
                 .name("termway-async-render".into())
@@ -377,6 +395,11 @@ impl TerminalBackend {
                         };
                         let mut is_partial_frame = false;
                         let bytes_encoded = if use_sixel {
+                            sixel_stream.set_palette_mode(
+                                crate::protocol::SixelPaletteMode::from_u8(
+                                    serial_sixel_pal.load(Ordering::Relaxed),
+                                ),
+                            );
                             sixel_stream.encode_frame_into(
                                 &job.pixels,
                                 job.width,
@@ -397,6 +420,11 @@ impl TerminalBackend {
                             kitty_stream.set_use_shm(serial_shm.load(Ordering::Relaxed));
                             kitty_stream
                                 .set_no_compress(serial_no_compress.load(Ordering::Relaxed));
+                            kitty_stream.set_jpeg_subsampling(
+                                crate::protocol::JpegSubsampling::from_u8(
+                                    serial_jpeg_sub.load(Ordering::Relaxed),
+                                ),
+                            );
                             let image_rows =
                                 compute_image_rows(job.term_rows, job.reserve_bottom_row);
                             let is_partial = kitty_stream.encode_frame_into(
@@ -658,6 +686,8 @@ impl TerminalBackend {
                 adaptive_enabled,
                 use_shm,
                 no_compress,
+                jpeg_subsampling,
+                sixel_palette,
             };
         }
 
@@ -684,6 +714,8 @@ impl TerminalBackend {
         let write_adaptive = Arc::clone(&adaptive_enabled);
         let encode_shm = Arc::clone(&use_shm);
         let encode_no_compress = Arc::clone(&no_compress);
+        let encode_jpeg_sub = Arc::clone(&jpeg_subsampling);
+        let encode_sixel_pal = Arc::clone(&sixel_palette);
 
         let encode_handle = std::thread::Builder::new()
             .name("termway-async-render".into())
@@ -769,6 +801,9 @@ impl TerminalBackend {
                     };
                     let mut is_partial_frame = false;
                     let bytes_encoded = if use_sixel {
+                        sixel_stream.set_palette_mode(crate::protocol::SixelPaletteMode::from_u8(
+                            encode_sixel_pal.load(Ordering::Relaxed),
+                        ));
                         sixel_stream.encode_frame_into(
                             &job.pixels,
                             job.width,
@@ -788,6 +823,11 @@ impl TerminalBackend {
                         kitty_stream.set_partial_area_pct(cur_pct);
                         kitty_stream.set_use_shm(encode_shm.load(Ordering::Relaxed));
                         kitty_stream.set_no_compress(encode_no_compress.load(Ordering::Relaxed));
+                        kitty_stream.set_jpeg_subsampling(
+                            crate::protocol::JpegSubsampling::from_u8(
+                                encode_jpeg_sub.load(Ordering::Relaxed),
+                            ),
+                        );
                         let image_rows = compute_image_rows(job.term_rows, job.reserve_bottom_row);
                         let is_partial = kitty_stream.encode_frame_into(
                             &job.pixels,
@@ -1159,6 +1199,8 @@ impl TerminalBackend {
             adaptive_enabled,
             use_shm,
             no_compress,
+            jpeg_subsampling,
+            sixel_palette,
         }
     }
 
@@ -1168,6 +1210,15 @@ impl TerminalBackend {
 
     pub fn set_kitty_no_compress(&self, enabled: bool) {
         self.no_compress.store(enabled, Ordering::Relaxed);
+    }
+
+    pub fn set_jpeg_subsampling(&self, subsampling: crate::protocol::JpegSubsampling) {
+        self.jpeg_subsampling
+            .store(subsampling.to_u8(), Ordering::Relaxed);
+    }
+
+    pub fn set_sixel_palette_mode(&self, mode: crate::protocol::SixelPaletteMode) {
+        self.sixel_palette.store(mode.to_u8(), Ordering::Relaxed);
     }
 
     pub fn set_adaptive_enabled(&self, enabled: bool) {

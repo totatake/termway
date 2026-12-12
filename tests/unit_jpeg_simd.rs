@@ -6,7 +6,7 @@
 //! 3. Environment variable override `TERMWAY_JPEG_SIMD=0`.
 
 use termway::protocol::jpeg_simd::JpegBackend;
-use termway::protocol::JpegEncoder;
+use termway::protocol::{JpegEncoder, JpegSubsampling};
 
 fn generate_test_rgba(width: u32, height: u32, pattern: u32) -> Vec<u8> {
     let mut buf = vec![0u8; (width * height * 4) as usize];
@@ -271,4 +271,123 @@ fn test_termway_jpeg_simd_env_override() {
 
     // Clean up
     std::env::remove_var("TERMWAY_JPEG_SIMD");
+}
+
+fn find_sof0_y_sampling(jpeg: &[u8]) -> Option<u8> {
+    jpeg.windows(12)
+        .find(|w| w[0] == 0xFF && w[1] == 0xC0 && w[9] == 0x03 && w[10] == 0x01)
+        .map(|w| w[11])
+}
+
+#[test]
+fn test_subsampling_422_and_444_simd_vs_scalar_bit_exact() {
+    let host_backend = JpegBackend::detect();
+    let resolutions = [(7, 5), (15, 17), (16, 16), (33, 25), (127, 99), (160, 120)];
+    let qualities = [1, 50, 75, 95];
+    let patterns = [0, 1, 2, 3, 4];
+
+    for (subsampling, expected_sof0) in [
+        (JpegSubsampling::Yuv422, 0x21u8),
+        (JpegSubsampling::Yuv444, 0x11u8),
+    ] {
+        for &q in &qualities {
+            let enc_scalar =
+                JpegEncoder::with_backend_and_subsampling(q, JpegBackend::Scalar, subsampling);
+            let enc_simd = JpegEncoder::with_backend_and_subsampling(q, host_backend, subsampling);
+
+            for &(w, h) in &resolutions {
+                for &pat in &patterns {
+                    let rgba = generate_test_rgba(w, h, pat);
+                    let mut out_scalar = Vec::new();
+                    let mut out_simd = Vec::new();
+                    enc_scalar.encode_subimage_into(&rgba, w, 0, 0, w, h, &mut out_scalar);
+                    enc_simd.encode_subimage_into(&rgba, w, 0, 0, w, h, &mut out_simd);
+
+                    assert_eq!(
+                        find_sof0_y_sampling(&out_scalar),
+                        Some(expected_sof0),
+                        "SOF0 sampling mismatch for {:?}",
+                        subsampling
+                    );
+                    assert_eq!(
+                        out_simd, out_scalar,
+                        "INV-4 bitstream mismatch for {:?} {}x{} q={} pat={}",
+                        subsampling, w, h, q, pat
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn test_subsampling_422_and_444_subrectangles_with_stride() {
+    let host_backend = JpegBackend::detect();
+    let full_w = 1920u32;
+    let full_h = 1080u32;
+    let rgba = generate_test_rgba(full_w, full_h, 4);
+    let rects = [(10, 20, 75, 60), (17, 33, 49, 41), (320, 180, 160, 96)];
+
+    for subsampling in [JpegSubsampling::Yuv422, JpegSubsampling::Yuv444] {
+        let enc_scalar =
+            JpegEncoder::with_backend_and_subsampling(85, JpegBackend::Scalar, subsampling);
+        let enc_simd = JpegEncoder::with_backend_and_subsampling(85, host_backend, subsampling);
+
+        for &(rx, ry, rw, rh) in &rects {
+            let mut out_scalar = Vec::new();
+            let mut out_simd = Vec::new();
+            enc_scalar.encode_subimage_into(&rgba, full_w, rx, ry, rw, rh, &mut out_scalar);
+            enc_simd.encode_subimage_into(&rgba, full_w, rx, ry, rw, rh, &mut out_simd);
+            assert_eq!(
+                out_simd, out_scalar,
+                "INV-4 subrect mismatch for {:?} ({},{},{},{})",
+                subsampling, rx, ry, rw, rh
+            );
+        }
+    }
+}
+
+#[test]
+fn test_subsampling_auto_ui_vs_gradient() {
+    let w = 256u32;
+    let h = 128u32;
+
+    // 1. Smooth gradient -> Auto selects 4:2:0 (SOF0 0x22)
+    let mut grad = vec![0u8; (w * h * 4) as usize];
+    for y in 0..h {
+        for x in 0..w {
+            let i = ((y * w + x) * 4) as usize;
+            grad[i] = x as u8;
+            grad[i + 1] = (y * 2) as u8;
+            grad[i + 2] = ((x + y) / 2) as u8;
+            grad[i + 3] = 255;
+        }
+    }
+    assert_eq!(
+        JpegEncoder::classify_subsampling_auto(&grad, w, 0, 0, w, h),
+        JpegSubsampling::Yuv420
+    );
+
+    // 2. Flat background + crisp high-contrast thin UI strokes -> Auto selects 4:4:4 (SOF0 0x11)
+    let mut ui = vec![255u8; (w * h * 4) as usize];
+    for y in 20..100u32 {
+        for x in (20..220u32).step_by(16) {
+            let i = ((y * w + x) * 4) as usize;
+            ui[i] = 200;
+            ui[i + 1] = 20;
+            ui[i + 2] = 20;
+        }
+    }
+    assert_eq!(
+        JpegEncoder::classify_subsampling_auto(&ui, w, 0, 0, w, h),
+        JpegSubsampling::Yuv444
+    );
+
+    let enc = JpegEncoder::with_subsampling(80, JpegSubsampling::Auto);
+    let mut out_grad = Vec::new();
+    let mut out_ui = Vec::new();
+    enc.encode_subimage_into(&grad, w, 0, 0, w, h, &mut out_grad);
+    enc.encode_subimage_into(&ui, w, 0, 0, w, h, &mut out_ui);
+    assert_eq!(find_sof0_y_sampling(&out_grad), Some(0x22));
+    assert_eq!(find_sof0_y_sampling(&out_ui), Some(0x11));
 }

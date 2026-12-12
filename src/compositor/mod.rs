@@ -63,6 +63,8 @@ pub struct EngineConfig {
     pub use_sixel: bool,
     pub use_jpeg: Option<bool>,
     pub jpeg_quality: Option<u8>,
+    pub jpeg_subsampling: crate::protocol::JpegSubsampling,
+    pub sixel_palette: crate::protocol::SixelPaletteMode,
     pub use_shm: Option<bool>,
     pub no_compress: bool,
     pub hud: bool,
@@ -114,6 +116,14 @@ impl Default for EngineConfig {
                 v == "1" || v.eq_ignore_ascii_case("true")
             })
             .unwrap_or(false);
+        let jpeg_subsampling = std::env::var("TERMWAY_JPEG_SUBSAMPLING")
+            .ok()
+            .and_then(|v| crate::protocol::JpegSubsampling::from_str_opt(&v))
+            .unwrap_or_default();
+        let sixel_palette = std::env::var("TERMWAY_SIXEL_PALETTE")
+            .ok()
+            .and_then(|v| crate::protocol::SixelPaletteMode::from_str_opt(&v))
+            .unwrap_or_default();
 
         Self {
             width: None,
@@ -125,6 +135,8 @@ impl Default for EngineConfig {
             use_sixel: false,
             use_jpeg: None,
             jpeg_quality: None,
+            jpeg_subsampling,
+            sixel_palette,
             use_shm: None,
             no_compress,
             hud: false,
@@ -362,6 +374,8 @@ impl TermwayCompositor {
         let mut backend = TerminalBackend::new(term_size, config.use_sixel, use_jpeg, jpeg_quality);
         backend.set_kitty_shm(use_shm);
         backend.set_kitty_no_compress(no_compress);
+        backend.set_jpeg_subsampling(config.jpeg_subsampling);
+        backend.set_sixel_palette_mode(config.sixel_palette);
         backend.reserve_bottom_row = config.enable_wm || config.use_sixel;
         if config.hud {
             backend.set_hud_enabled(true);
