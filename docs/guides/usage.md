@@ -76,6 +76,71 @@ termway --cell-size 10x22 -- gvim
 | `—` | `TERMWAY_JPEG_SIMD=0` | SIMD JPEG を無効化しスカラー実装へ切替 | SIMD 有効 |
 | `—` | `TERMWAY_PIPELINE=serial` | Double-Buffering を無効化し直列実行へ切替 | 並列有効 |
 
+### 3.1 設定ファイル (`config.toml`) の書き方
+
+CLI フラグや環境変数を毎回指定する代わりに設定ファイルを利用できます。優先順位は **`CLI フラグ > 環境変数 (TERMWAY_*) > config.toml > デフォルト値`** です（詳細は [ADR-0008](../adr/0008-config-file-precedence.md) を参照）。
+
+- **探索順**: `--config <PATH>`（存在必須） → 環境変数 `TERMWAY_CONFIG`（存在必須） → `$XDG_CONFIG_HOME/termway/config.toml` → `~/.config/termway/config.toml`（既定パスは未存在でもエラーになりません）
+- **構文**: `#` コメント、フラットな `key = value` 記述、`[display]` / `[protocol]` / `[performance]` / `[security]` / `[trace]` セクションの双方に対応し、キー名の `-` と `_` は同一視されます。未知のキーや範囲外値は起動時にファイルパスと行番号付きでエラーになります。
+
+**例 1: `--no-wm` をデフォルトにする最小設定 (`~/.config/termway/config.toml`)**
+
+```toml
+[display]
+enable_wm = false
+```
+
+**例 2: 全オプション設定テンプレート**
+
+```toml
+[display]
+# width = 1280                # 320..=7680
+# height = 720                # 240..=4320
+# virtual_size = "1920x1080"  # --virtual-size
+# cell_size = "10x20"         # --cell-size
+fps = 30                      # 1..=240
+scale = 1.0                   # 0.25..=4.0
+enable_wm = true              # false で --no-wm 相当
+
+[protocol]
+protocol = "auto"             # "auto" | "kitty" | "sixel"
+jpeg = "auto"                 # true | false | "auto"
+jpeg_quality = 75             # 1..=100
+jpeg_subsampling = "4:2:0"    # "4:4:4" | "4:2:2" | "4:2:0" | "auto"
+sixel_palette = "rgb332"      # "rgb332" | "adaptive"
+shm = "auto"                  # true | false | "auto"
+no_compress = false           # true で --no-compress
+pixel_mouse = "auto"          # true | false | "auto"
+
+[performance]
+hud = false                   # --hud
+adaptive = false              # --adaptive
+profile = false               # --profile
+no_splash = false             # --no-splash
+
+[security]
+no_host_keyring = false       # --no-host-keyring
+no_osc52 = false              # --no-osc52
+no_polkit = false             # --no-polkit
+
+[trace]
+trace = false                 # --trace
+# trace_file = "/tmp/termway_trace.json"
+trace_buffer = "64k"          # 数値または "64k", "1m" 等
+trace_flush_secs = 0          # --trace-flush-secs
+trace_no_input = false        # --trace-no-input
+```
+
+**反映確認・一時無効化**:
+
+```bash
+# 有効値と参照元（cli / env / file / default）を確認
+termway --query
+
+# 1回だけ ~/.config/termway/config.toml をバイパスして起動
+termway --config /dev/null -- firefox
+```
+
 ---
 
 ## 4. プロファイル・Perfetto トレース手順
