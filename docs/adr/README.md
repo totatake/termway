@@ -17,13 +17,10 @@
 | [ADR-0005](0005-double-buffering-simd-jpeg-and-vectored-io.md) | 完全非同期パイプライン・SIMD JPEG・ベクタード I/O による描画スループット最適化 | Accepted | 2026-11-09 |
 | [ADR-0006](0006-multiple-disjoint-partial-overlays.md) | 複数の互いに素な部分オーバーレイ（最大 8 個）による Kitty 差分転送の帯域削減 | Accepted | 2026-12-07 |
 | [ADR-0007](0007-trust-boundary-defaults.md) | クリップボード・シークレット中継の信頼境界既定値と制限方針 | Accepted | 2026-12-11 |
+| [ADR-0008](0008-config-file-precedence.md) | 設定読込の優先順位階層（CLI > 環境変数 > `config.toml`） | Accepted | 2026-12-12 |
 
 ---
 
 ## 計画済み（未作成）
 
-[ロードマップ](../roadmap.md#16-次期ロードマップv0260-計画未着手) の実施に伴い、以下の ADR 起案が確定しています。着手時に `NNNN-<title>.md` を作成し、上記一覧へ移動してください。
-
-| ADR 番号 | タイトル（予定） | 決定事項 | 対象フェーズ | 予定ステータス |
-| :--- | :--- | :--- | :--- | :--- |
-| ADR-0008 | 設定読込の優先順位階層（CLI > 環境変数 > `config.toml`） | 設定ファイル形式・既定パス・検証規則・`--query` 設定ダンプ仕様 | フェーズ 35 | Proposed |
+現在、起案待ちの予定 ADR はありません。すべての計画済み ADR が作成・承認済みです。

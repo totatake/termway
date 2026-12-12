@@ -456,4 +456,47 @@ fn test_cli_query_capability_report() {
     assert!(stdout.contains("Graphics Protocol"), "stdout: {}", stdout);
     assert!(stdout.contains("Mouse Tracking"), "stdout: {}", stdout);
     assert!(stdout.contains("XWayland Server"), "stdout: {}", stdout);
+    assert!(stdout.contains("Effective Config"), "stdout: {}", stdout);
+}
+
+#[test]
+fn test_cli_config_file_precedence_and_query_dump() {
+    use std::io::Write;
+    let binary = env!("CARGO_BIN_EXE_termway");
+
+    let mut tmp = tempfile::NamedTempFile::new().expect("create temp config file");
+    writeln!(
+        tmp,
+        "[display]\nfps = 55\nscale = 1.5\n[protocol]\nsixel_palette = \"adaptive\""
+    )
+    .unwrap();
+
+    let output = std::process::Command::new(binary)
+        .env_remove("TERMWAY_FPS")
+        .env_remove("TERMWAY_SIXEL_PALETTE")
+        .args([
+            "--config",
+            tmp.path().to_str().unwrap(),
+            "--fps",
+            "45",
+            "--query",
+        ])
+        .output()
+        .expect("execute termway --config ... --query");
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("(loaded)"), "stdout: {}", stdout);
+    assert!(stdout.contains("cli: --fps"), "stdout: {}", stdout);
+    assert!(stdout.contains("45"), "stdout: {}", stdout);
+    assert!(stdout.contains("1.50"), "stdout: {}", stdout);
+    assert!(stdout.contains("adaptive"), "stdout: {}", stdout);
+    assert!(
+        stdout.contains(&format!("file: {}", tmp.path().display())),
+        "stdout: {}",
+        stdout
+    );
 }

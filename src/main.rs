@@ -1,5 +1,9 @@
 use std::env;
-use termway::compositor::{EngineConfig, TermwayCompositor};
+use std::path::PathBuf;
+use termway::compositor::TermwayCompositor;
+use termway::config::{
+    parse_cell_size_str, resolve_config, CliOverrides, ProtocolChoice, ResolvedConfig,
+};
 use termway::Result;
 
 fn print_help() {
@@ -10,6 +14,7 @@ USAGE:
     termway [OPTIONS] [--] [COMMAND [ARGS...]]
 
 OPTIONS:
+    --config <PATH>           Load TOML config file (default: ~/.config/termway/config.toml)
     --width <PIXELS>          Virtual display width (320..=7680, default: auto from terminal)
     --height <PIXELS>         Virtual display height (240..=4320, default: auto from terminal)
     --cell-size <WxH>         Font cell pixel size (e.g. 10x20, default: auto/env/10x20)
@@ -56,7 +61,7 @@ EXAMPLES:
     );
 }
 
-fn print_capability_report() -> Result<()> {
+fn print_capability_report(resolved: &ResolvedConfig) -> Result<()> {
     use termway::terminal::query::{
         is_ssh_session, query_graphics_protocol, query_kitty_jpeg_support, query_kitty_shm_support,
         query_pixel_mouse_support, GraphicsProtocol,
@@ -64,7 +69,11 @@ fn print_capability_report() -> Result<()> {
     use termway::terminal::TerminalSize;
 
     let term_size = TerminalSize::query().unwrap_or_else(|_| TerminalSize::fallback(80, 24));
-    let proto = query_graphics_protocol();
+    let proto = match resolved.protocol {
+        ProtocolChoice::Kitty => GraphicsProtocol::Kitty,
+        ProtocolChoice::Sixel => GraphicsProtocol::Sixel,
+        ProtocolChoice::Auto => query_graphics_protocol(),
+    };
     let proto_str = match proto {
         GraphicsProtocol::Kitty => "Kitty Graphics Protocol",
         GraphicsProtocol::Sixel => "Sixel",
@@ -135,6 +144,7 @@ fn print_capability_report() -> Result<()> {
     println!("  XWayland Server   : {}", xwayland_info);
     println!("  D-Bus Session     : {}", dbus_info);
     println!("  Polkit Agent      : {}", polkit_agent);
+    print!("{}", resolved.format_report());
 
     Ok(())
 }
@@ -143,13 +153,11 @@ fn main() -> Result<()> {
     TermwayCompositor::ensure_xdg_runtime_dir();
     termway::terminal::winsize::setup_sigwinch();
     let args: Vec<String> = env::args().collect();
-    let mut config = EngineConfig::default();
-
-    let mut explicit_sixel = false;
-    let mut explicit_kitty = false;
+    let mut cli = CliOverrides::default();
 
     let mut i = 1;
     let mut run_demo = false;
+    let mut run_query = false;
 
     while i < args.len() {
         let arg = &args[i];
@@ -160,18 +168,14 @@ fn main() -> Result<()> {
             println!("termway {}", env!("CARGO_PKG_VERSION"));
             return Ok(());
         } else if arg == "--query" {
-            let has_trace_arg = args.iter().any(|a| {
-                a == "--trace"
-                    || a == "--trace-file"
-                    || a == "--trace-buffer"
-                    || a == "--trace-flush-secs"
-                    || a == "--trace-no-input"
-            });
-            if has_trace_arg {
-                eprintln!("Warning: --trace options are ignored with --query diagnostic mode.");
+            run_query = true;
+        } else if arg == "--config" {
+            i += 1;
+            if i >= args.len() {
+                eprintln!("Error: --config requires a file path argument");
+                std::process::exit(1);
             }
-            print_capability_report()?;
-            return Ok(());
+            cli.config_path = Some(PathBuf::from(&args[i]));
         } else if arg == "--width" {
             i += 1;
             if i >= args.len() {
@@ -180,7 +184,7 @@ fn main() -> Result<()> {
             }
             match args[i].parse::<u32>() {
                 Ok(w) if (320..=termway::compositor::MAX_DISPLAY_WIDTH).contains(&w) => {
-                    config.width = Some(w)
+                    cli.width = Some(w)
                 }
                 _ => {
                     eprintln!(
@@ -198,7 +202,7 @@ fn main() -> Result<()> {
             }
             match args[i].parse::<u32>() {
                 Ok(h) if (240..=termway::compositor::MAX_DISPLAY_HEIGHT).contains(&h) => {
-                    config.height = Some(h)
+                    cli.height = Some(h)
                 }
                 _ => {
                     eprintln!(
@@ -218,8 +222,11 @@ fn main() -> Result<()> {
             let parts: Vec<&str> = val.split(['x', 'X']).collect();
             if parts.len() == 2 {
                 if let (Ok(w), Ok(h)) = (parts[0].parse::<u16>(), parts[1].parse::<u16>()) {
-                    if w > 0 && h > 0 {
-                        config.cell_size = Some((w, h));
+                    if let Some(dim) = (w > 0 && h > 0)
+                        .then_some((w, h))
+                        .or_else(|| parse_cell_size_str(val))
+                    {
+                        cli.cell_size = Some(dim);
                     } else {
                         eprintln!("Error: --cell-size dimensions must be greater than zero");
                         std::process::exit(1);
@@ -239,7 +246,7 @@ fn main() -> Result<()> {
                 std::process::exit(1);
             }
             match args[i].parse::<u32>() {
-                Ok(fps) if (1..=240).contains(&fps) => config.fps = fps,
+                Ok(fps) if (1..=240).contains(&fps) => cli.fps = Some(fps),
                 _ => {
                     eprintln!("Error: --fps must be an integer between 1 and 240");
                     std::process::exit(1);
@@ -252,7 +259,7 @@ fn main() -> Result<()> {
                 std::process::exit(1);
             }
             match args[i].parse::<f64>() {
-                Ok(s) if (0.25..=4.0).contains(&s) => config.scale = s,
+                Ok(s) if (0.25..=4.0).contains(&s) => cli.scale = Some(s),
                 _ => {
                     eprintln!(
                         "Error: --scale must be a float between 0.25 and 4.0 (e.g. 1.25, 1.5, 2.0)"
@@ -261,19 +268,19 @@ fn main() -> Result<()> {
                 }
             }
         } else if arg == "--sixel" {
-            explicit_sixel = true;
+            cli.protocol = Some(ProtocolChoice::Sixel);
         } else if arg == "--kitty" {
-            explicit_kitty = true;
+            cli.protocol = Some(ProtocolChoice::Kitty);
         } else if arg == "--jpeg" {
-            config.use_jpeg = Some(true);
+            cli.use_jpeg = Some(true);
         } else if arg == "--no-jpeg" {
-            config.use_jpeg = Some(false);
+            cli.use_jpeg = Some(false);
         } else if arg == "--shm" {
-            config.use_shm = Some(true);
+            cli.use_shm = Some(true);
         } else if arg == "--no-shm" {
-            config.use_shm = Some(false);
+            cli.use_shm = Some(false);
         } else if arg == "--no-compress" {
-            config.no_compress = true;
+            cli.no_compress = Some(true);
         } else if arg == "--jpeg-quality" {
             i += 1;
             if i >= args.len() {
@@ -281,7 +288,7 @@ fn main() -> Result<()> {
                 std::process::exit(1);
             }
             match args[i].parse::<u8>() {
-                Ok(q) if (1..=100).contains(&q) => config.jpeg_quality = Some(q),
+                Ok(q) if (1..=100).contains(&q) => cli.jpeg_quality = Some(q),
                 _ => {
                     eprintln!("Error: --jpeg-quality must be an integer between 1 and 100");
                     std::process::exit(1);
@@ -294,7 +301,7 @@ fn main() -> Result<()> {
                 std::process::exit(1);
             }
             match termway::protocol::JpegSubsampling::from_str_opt(&args[i]) {
-                Some(sub) => config.jpeg_subsampling = sub,
+                Some(sub) => cli.jpeg_subsampling = Some(sub),
                 None => {
                     eprintln!(
                         "Error: --jpeg-subsampling must be one of: 4:4:4, 4:2:2, 4:2:0, auto"
@@ -309,32 +316,32 @@ fn main() -> Result<()> {
                 std::process::exit(1);
             }
             match termway::protocol::SixelPaletteMode::from_str_opt(&args[i]) {
-                Some(pal) => config.sixel_palette = pal,
+                Some(pal) => cli.sixel_palette = Some(pal),
                 None => {
                     eprintln!("Error: --sixel-palette must be one of: rgb332, adaptive");
                     std::process::exit(1);
                 }
             }
         } else if arg == "--pixel-mouse" {
-            config.pixel_mouse = Some(true);
+            cli.pixel_mouse = Some(true);
         } else if arg == "--no-pixel-mouse" {
-            config.pixel_mouse = Some(false);
+            cli.pixel_mouse = Some(false);
         } else if arg == "--hud" {
-            config.hud = true;
+            cli.hud = Some(true);
         } else if arg == "--adaptive" {
-            config.adaptive = true;
+            cli.adaptive = Some(true);
         } else if arg == "--profile" {
-            config.profile = true;
+            cli.profile = Some(true);
         } else if arg == "--trace" {
-            config.trace = true;
+            cli.trace = Some(true);
         } else if arg == "--trace-file" {
             i += 1;
             if i >= args.len() {
                 eprintln!("Error: --trace-file requires a path argument");
                 std::process::exit(1);
             }
-            config.trace = true;
-            config.trace_file = Some(args[i].clone());
+            cli.trace = Some(true);
+            cli.trace_file = Some(args[i].clone());
         } else if arg == "--trace-buffer" {
             i += 1;
             if i >= args.len() {
@@ -342,7 +349,7 @@ fn main() -> Result<()> {
                 std::process::exit(1);
             }
             match termway::trace::parse_buffer_capacity(&args[i]) {
-                Some(cap) if cap > 0 => config.trace_buffer = Some(cap),
+                Some(cap) if cap > 0 => cli.trace_buffer = Some(cap),
                 _ => {
                     eprintln!(
                         "Error: --trace-buffer must be a valid capacity (e.g. 4k, 64k, 256k, 1m)"
@@ -357,29 +364,29 @@ fn main() -> Result<()> {
                 std::process::exit(1);
             }
             match args[i].parse::<u64>() {
-                Ok(s) => config.trace_flush_secs = Some(s),
+                Ok(s) => cli.trace_flush_secs = Some(s),
                 Err(_) => {
                     eprintln!("Error: --trace-flush-secs must be an integer");
                     std::process::exit(1);
                 }
             }
         } else if arg == "--trace-no-input" {
-            config.trace_no_input = true;
+            cli.trace_no_input = Some(true);
         } else if arg == "--no-host-keyring" {
-            config.no_host_keyring = true;
+            cli.no_host_keyring = Some(true);
         } else if arg == "--no-osc52" {
-            config.no_osc52 = true;
+            cli.no_osc52 = Some(true);
         } else if arg == "--no-wm" {
-            config.enable_wm = false;
+            cli.enable_wm = Some(false);
         } else if arg == "--no-polkit" {
-            config.no_polkit = true;
+            cli.no_polkit = Some(true);
         } else if arg == "--no-splash" {
-            config.no_splash = true;
+            cli.no_splash = Some(true);
         } else if arg == "--demo" {
             run_demo = true;
         } else if arg == "--" {
             i += 1;
-            config.command = args[i..].to_vec();
+            cli.command = args[i..].to_vec();
             break;
         } else if arg.starts_with('-') {
             eprintln!(
@@ -389,38 +396,65 @@ fn main() -> Result<()> {
             std::process::exit(1);
         } else {
             // Non-option argument, treat as start of command
-            config.command = args[i..].to_vec();
+            cli.command = args[i..].to_vec();
             break;
         }
         i += 1;
     }
 
-    // グラフィックスプロトコルの決定:
-    // 1. --sixel が明示指定された場合 -> Sixel
-    // 2. --kitty が明示指定された場合 -> Kitty
-    // 3. 指定がない場合 -> query_graphics_protocol() で環境変数および実機プローブ判定
-    if explicit_sixel {
-        config.use_sixel = true;
-        if config.use_jpeg == Some(true) || config.jpeg_quality.is_some() {
-            eprintln!("Warning: --jpeg / --jpeg-quality is only applicable to Kitty graphics protocol and is ignored with --sixel.");
+    let resolved = match resolve_config(&cli) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("Error: {}", e);
+            std::process::exit(1);
         }
-    } else if explicit_kitty {
-        config.use_sixel = false;
-    } else {
-        use std::io::IsTerminal;
-        use termway::terminal::query::{query_graphics_protocol, GraphicsProtocol};
-        let is_atty = std::io::stdin().is_terminal();
-        match query_graphics_protocol() {
-            GraphicsProtocol::Kitty => {
-                config.use_sixel = false;
+    };
+
+    if run_query {
+        let has_trace_arg = args.iter().any(|a| {
+            a == "--trace"
+                || a == "--trace-file"
+                || a == "--trace-buffer"
+                || a == "--trace-flush-secs"
+                || a == "--trace-no-input"
+        });
+        if has_trace_arg {
+            eprintln!("Warning: --trace options are ignored with --query diagnostic mode.");
+        }
+        print_capability_report(&resolved)?;
+        return Ok(());
+    }
+
+    let mut config = resolved.config;
+
+    // グラフィックスプロトコルの決定:
+    // 1. CLI / Env / File で kitty / sixel が指定された場合
+    // 2. Auto の場合 -> query_graphics_protocol() で環境変数および実機プローブ判定
+    match resolved.protocol {
+        ProtocolChoice::Sixel => {
+            config.use_sixel = true;
+            if config.use_jpeg == Some(true) || config.jpeg_quality.is_some() {
+                eprintln!("Warning: --jpeg / --jpeg-quality is only applicable to Kitty graphics protocol and is ignored with --sixel.");
             }
-            GraphicsProtocol::Sixel => {
-                config.use_sixel = true;
-            }
-            GraphicsProtocol::None => {
-                if is_atty {
-                    eprintln!(
-                        r#"Error: No supported graphics protocol detected in current terminal.
+        }
+        ProtocolChoice::Kitty => {
+            config.use_sixel = false;
+        }
+        ProtocolChoice::Auto => {
+            use std::io::IsTerminal;
+            use termway::terminal::query::{query_graphics_protocol, GraphicsProtocol};
+            let is_atty = std::io::stdin().is_terminal();
+            match query_graphics_protocol() {
+                GraphicsProtocol::Kitty => {
+                    config.use_sixel = false;
+                }
+                GraphicsProtocol::Sixel => {
+                    config.use_sixel = true;
+                }
+                GraphicsProtocol::None => {
+                    if is_atty {
+                        eprintln!(
+                            r#"Error: No supported graphics protocol detected in current terminal.
 termway requires inline graphics support (Kitty Graphics Protocol or Sixel).
 
 Supported terminals:
@@ -436,11 +470,12 @@ Note: Standard GNOME Terminal, standard Alacritty, and standard Apple Terminal d
 If your terminal supports Sixel or Kitty but auto-detection failed, you can explicitly force the protocol:
   termway --sixel [COMMAND...]
   termway --kitty [COMMAND...]"#
-                    );
-                    std::process::exit(1);
-                } else {
-                    // Non-TTY (e.g. piped tests/automated capture), default to Sixel
-                    config.use_sixel = true;
+                        );
+                        std::process::exit(1);
+                    } else {
+                        // Non-TTY (e.g. piped tests/automated capture), default to Sixel
+                        config.use_sixel = true;
+                    }
                 }
             }
         }

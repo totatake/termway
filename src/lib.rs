@@ -1,5 +1,6 @@
 pub mod backend;
 pub mod compositor;
+pub mod config;
 pub mod display;
 pub mod error;
 pub mod protocol;
