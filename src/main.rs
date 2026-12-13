@@ -68,8 +68,9 @@ EXAMPLES:
 
 fn print_capability_report(resolved: &ResolvedConfig) -> Result<()> {
     use termway::terminal::query::{
-        is_ssh_session, query_graphics_protocol, query_kitty_jpeg_support, query_kitty_shm_support,
-        query_pixel_mouse_support, GraphicsProtocol,
+        is_ssh_session, query_graphics_protocol, query_kitty_jpeg_support,
+        query_kitty_placement_id, query_kitty_shm_support, query_pixel_mouse_support,
+        GraphicsProtocol,
     };
     use termway::terminal::TerminalSize;
 
@@ -102,6 +103,16 @@ fn print_capability_report(resolved: &ResolvedConfig) -> Result<()> {
             "Supported (t=s)"
         } else {
             "Unsupported / Disabled"
+        }
+    } else {
+        "N/A (Sixel)"
+    };
+
+    let placement_id = if proto == GraphicsProtocol::Kitty {
+        if query_kitty_placement_id() {
+            "p=1"
+        } else {
+            "Omitted (WezTerm)"
         }
     } else {
         "N/A (Sixel)"
@@ -148,6 +159,7 @@ fn print_capability_report(resolved: &ResolvedConfig) -> Result<()> {
     println!("  Graphics Protocol : {}", proto_str);
     println!("  Kitty JPEG Support: {}", jpeg_support);
     println!("  Kitty SHM Support : {}", shm_support);
+    println!("  Kitty Placement Id: {}", placement_id);
     println!("  Mouse Tracking    : {}", pixel_mouse);
     println!("  XWayland Server   : {}", xwayland_info);
     println!("  D-Bus Session     : {}", dbus_info);

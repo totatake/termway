@@ -1836,3 +1836,54 @@ fn test_kitty_transfer_mode_precedence_and_ssh_guard() {
         }
     }
 }
+
+#[test]
+fn test_xtversion_reply_identifies_wezterm() {
+    use termway::terminal::query::xtversion_is_wezterm;
+    assert!(xtversion_is_wezterm(
+        "\x1bP>|WezTerm 20260827-135150-08e50ca2\x1b\\\x1b[?65;4;6;18;22c"
+    ));
+    assert!(!xtversion_is_wezterm(
+        "\x1bP>|kitty(0.39.0)\x1b\\\x1b[?62;c"
+    ));
+    assert!(!xtversion_is_wezterm("\x1b[?62;4c"));
+    assert!(!xtversion_is_wezterm(""));
+}
+
+/// The XTVERSION probe stops on its Secondary DA barrier, never on a late Primary DA left by an
+/// earlier probe (slow SSH link).
+#[test]
+fn test_xtversion_probe_barrier_is_secondary_da() {
+    use termway::terminal::query::da2_reply_seen;
+    assert!(!da2_reply_seen("\x1b[?65;4;6;18;22c"));
+    assert!(!da2_reply_seen(
+        "\x1b[?65;4;6;18;22c\x1bP>|WezTerm 20260827-135150-08e50ca2\x1b\\"
+    ));
+    assert!(da2_reply_seen(
+        "\x1b[?65;4c\x1bP>|WezTerm 20260827-135150-08e50ca2\x1b\\\x1b[>1;277;0c"
+    ));
+    assert!(da2_reply_seen("\x1b[>0;10;1c"));
+    assert!(!da2_reply_seen("\x1b[>4;2m"));
+    assert!(!da2_reply_seen("\x1b[>1;277"));
+}
+
+/// `p=1` on every placement by default (Noctty, ADR-0002); none when omitted for WezTerm.
+#[test]
+fn test_kitty_placement_id_default_and_omitted() {
+    let (w, h) = (64u32, 48u32);
+    let rgba = vec![200u8; (w * h * 4) as usize];
+    for (placement_id, expect) in [(true, true), (false, false)] {
+        let mut enc = KittyStreamEncoder::new();
+        assert!(enc.placement_id(), "default must keep p=1");
+        enc.set_placement_id(placement_id);
+        let mut out = Vec::new();
+        enc.encode_frame_into(&rgba, w, h, 8, 3, 8, 16, None, false, &mut out);
+        let s = String::from_utf8_lossy(&out);
+        assert_eq!(
+            s.contains(",p=1,"),
+            expect,
+            "placement_id={placement_id}: {s:.80}"
+        );
+        assert!(s.contains("a=T,q=2,i=1"), "base placement missing: {s:.80}");
+    }
+}

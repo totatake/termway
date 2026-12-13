@@ -184,6 +184,8 @@ pub struct KittyStreamEncoder {
     use_jpeg: bool,
     use_shm: bool,
     no_compress: bool,
+    /// Whether placements carry an explicit placement id (`p=1`); see `set_placement_id`.
+    placement_id: bool,
     shm_names: std::collections::VecDeque<String>,
     jpeg_encoder: JpegEncoder,
 }
@@ -245,6 +247,7 @@ impl Default for KittyStreamEncoder {
             use_jpeg,
             use_shm,
             no_compress,
+            placement_id: true,
             shm_names: std::collections::VecDeque::with_capacity(SHM_RING_CAP),
             jpeg_encoder: JpegEncoder::with_subsampling(jpeg_quality, jpeg_subsampling),
         }
@@ -581,6 +584,31 @@ impl KittyStreamEncoder {
         self.no_compress = enable;
     }
 
+    /// Whether placements carry an explicit placement id (`p=1`).
+    pub fn placement_id(&self) -> bool {
+        self.placement_id
+    }
+
+    /// Enable (default) or omit the explicit placement id (`p=1`) on every placement.
+    ///
+    /// Noctty needs `p=1`: without it each `a=T` adds a new placement instead of replacing the
+    /// previous one (ADR-0002). WezTerm needs it omitted: when an image is placed over cells that
+    /// already hold another image, WezTerm re-attaches every old image that has a placement id
+    /// on top of the cell it cloned (`VecStorage::set_cell`), so each placement doubles the images
+    /// under it until the GPU vertex buffer allocation fails. Without `p=`, WezTerm still replaces
+    /// the previous placement of the same image id.
+    pub fn set_placement_id(&mut self, enable: bool) {
+        self.placement_id = enable;
+    }
+
+    fn placement_key(&self) -> &'static str {
+        if self.placement_id {
+            ",p=1"
+        } else {
+            ""
+        }
+    }
+
     /// Returns the effective transfer mode based on active options.
     pub fn transfer_mode(&self) -> KittyTransferMode {
         if self.use_jpeg {
@@ -675,8 +703,9 @@ impl KittyStreamEncoder {
         output.reserve(96 + b64_len);
         let _ = write!(
             output,
-            "\x1b_Ga=T,q=2,i={},p=1,C=1,f=32,t=s,z={},s={},v={},c={},r={},S={};",
+            "\x1b_Ga=T,q=2,i={}{},C=1,f=32,t=s,z={},s={},v={},c={},r={},S={};",
             image_id,
+            self.placement_key(),
             z_index,
             width,
             height,
@@ -827,7 +856,7 @@ impl KittyStreamEncoder {
                 // (`merge_damage`), so no id is re-placed elsewhere before its absorber.
                 for (k, (prev, next)) in self.overlays.iter().zip(overlays.iter()).enumerate() {
                     if prev.is_some() && next.is_none() {
-                        Self::write_transparent_overlay(IMAGE_ID_SUBIMAGE + k as u32, output);
+                        self.write_transparent_overlay(IMAGE_ID_SUBIMAGE + k as u32, output);
                     }
                 }
                 self.overlays = overlays;
@@ -859,11 +888,12 @@ impl KittyStreamEncoder {
     /// Overwrites an overlay with an invisible 1x1 transparent dummy pixel.
     /// Never issue a=d (image delete) because it triggers a Use-After-Free race condition
     /// in Ghostty/Noctty's multi-threaded GPU renderer.
-    fn write_transparent_overlay(image_id: u32, output: &mut Vec<u8>) {
+    fn write_transparent_overlay(&self, image_id: u32, output: &mut Vec<u8>) {
         let _ = write!(
             output,
-            "\x1b[1;1H\x1b_Ga=T,q=2,i={},p=1,C=1,f=32,s=1,v=1,c=1,r=1;AAAAAA==\x1b\\",
-            image_id
+            "\x1b[1;1H\x1b_Ga=T,q=2,i={}{},C=1,f=32,s=1,v=1,c=1,r=1;AAAAAA==\x1b\\",
+            image_id,
+            self.placement_key()
         );
     }
 
@@ -1010,6 +1040,7 @@ impl KittyStreamEncoder {
 
         let chunk_raw_size = 3072;
         let total_raw = payload_bytes.len();
+        let p_key = self.placement_key();
         let mut offset = 0;
         let mut first = true;
 
@@ -1023,20 +1054,20 @@ impl KittyStreamEncoder {
                 if self.use_jpeg {
                     let _ = write!(
                         output,
-                        "\x1b_Ga=T,q=2,i={},p=1,C=1,f=101,z=-2147483647,s={},v={},c={},r={},m={};",
-                        image_id, rect_w, rect_h, cell_cols, cell_rows, m_flag
+                        "\x1b_Ga=T,q=2,i={}{},C=1,f=101,z=-2147483647,s={},v={},c={},r={},m={};",
+                        image_id, p_key, rect_w, rect_h, cell_cols, cell_rows, m_flag
                     );
                 } else if use_raw_f32 {
                     let _ = write!(
                         output,
-                        "\x1b_Ga=T,q=2,i={},p=1,C=1,f=32,z=-2147483647,s={},v={},c={},r={},m={};",
-                        image_id, rect_w, rect_h, cell_cols, cell_rows, m_flag
+                        "\x1b_Ga=T,q=2,i={}{},C=1,f=32,z=-2147483647,s={},v={},c={},r={},m={};",
+                        image_id, p_key, rect_w, rect_h, cell_cols, cell_rows, m_flag
                     );
                 } else {
                     let _ = write!(
                         output,
-                        "\x1b_Ga=T,q=2,i={},p=1,C=1,f=32,o=z,z=-2147483647,s={},v={},c={},r={},m={};",
-                        image_id, rect_w, rect_h, cell_cols, cell_rows, m_flag
+                        "\x1b_Ga=T,q=2,i={}{},C=1,f=32,o=z,z=-2147483647,s={},v={},c={},r={},m={};",
+                        image_id, p_key, rect_w, rect_h, cell_cols, cell_rows, m_flag
                     );
                 }
                 first = false;
@@ -1107,7 +1138,7 @@ impl KittyStreamEncoder {
             ) {
                 for k in 0..MAX_OVERLAYS {
                     if stale_overlays & (1 << k) != 0 {
-                        Self::write_transparent_overlay(IMAGE_ID_SUBIMAGE + k as u32, output);
+                        self.write_transparent_overlay(IMAGE_ID_SUBIMAGE + k as u32, output);
                     }
                 }
                 return;
@@ -1165,6 +1196,7 @@ impl KittyStreamEncoder {
 
         let chunk_raw_size = 3072;
         let total_raw = payload_bytes.len();
+        let p_key = self.placement_key();
         let mut offset = 0;
         let mut first = true;
 
@@ -1178,20 +1210,20 @@ impl KittyStreamEncoder {
                 if self.use_jpeg {
                     let _ = write!(
                         output,
-                        "\x1b_Ga=T,q=2,i={},p=1,C=1,f=101,z=-2147483648,s={},v={},c={},r={},m={};",
-                        image_id, width, height, term_cols, term_rows, m_flag
+                        "\x1b_Ga=T,q=2,i={}{},C=1,f=101,z=-2147483648,s={},v={},c={},r={},m={};",
+                        image_id, p_key, width, height, term_cols, term_rows, m_flag
                     );
                 } else if use_raw_f32 {
                     let _ = write!(
                         output,
-                        "\x1b_Ga=T,q=2,i={},p=1,C=1,f=32,z=-2147483648,s={},v={},c={},r={},m={};",
-                        image_id, width, height, term_cols, term_rows, m_flag
+                        "\x1b_Ga=T,q=2,i={}{},C=1,f=32,z=-2147483648,s={},v={},c={},r={},m={};",
+                        image_id, p_key, width, height, term_cols, term_rows, m_flag
                     );
                 } else {
                     let _ = write!(
                         output,
-                        "\x1b_Ga=T,q=2,i={},p=1,C=1,f=32,o=z,z=-2147483648,s={},v={},c={},r={},m={};",
-                        image_id, width, height, term_cols, term_rows, m_flag
+                        "\x1b_Ga=T,q=2,i={}{},C=1,f=32,o=z,z=-2147483648,s={},v={},c={},r={},m={};",
+                        image_id, p_key, width, height, term_cols, term_rows, m_flag
                     );
                 }
                 first = false;
@@ -1215,7 +1247,7 @@ impl KittyStreamEncoder {
         // After the new base, so the stale base never shows where the overlays were.
         for k in 0..MAX_OVERLAYS {
             if stale_overlays & (1 << k) != 0 {
-                Self::write_transparent_overlay(IMAGE_ID_SUBIMAGE + k as u32, output);
+                self.write_transparent_overlay(IMAGE_ID_SUBIMAGE + k as u32, output);
             }
         }
     }

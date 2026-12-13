@@ -54,6 +54,7 @@ termway --cell-size 10x22 -- gvim
 | `--sixel-palette <MODE>` | `TERMWAY_SIXEL_PALETTE` | Sixel パレット方式（`rgb332` または `adaptive`） | `rgb332` |
 | `--shm` / `--no-shm` | `TERMWAY_KITTY_SHM` | ローカル Kitty POSIX 共有メモリ転送（`t=s`）制御 | ローカル自動検出 / SSH 時は無効 |
 | `--no-compress` | `TERMWAY_NO_COMPRESS=1` | Kitty PTY で無圧縮生 RGBA（`f=32`）転送 | 無効 |
+| — | `TERMWAY_KITTY_PLACEMENT_ID=0\|1` | Kitty 配置 ID（`p=1`）の付与。WezTerm（XTVERSION、応答がなければ `WEZTERM_PANE` / `TERM_PROGRAM` で検出）では省略（[ADR-0002 §8.5](../adr/0002-fixed-image-id-partial-placement.md)） | 自動（WezTerm のみ省略） |
 | `--pixel-mouse` / `--no-pixel-mouse` | — | SGR-Pixels (`1016h`) 1px マウス追従制御 | 自動検出 |
 | `--no-host-keyring` | `TERMWAY_NO_HOST_KEYRING=1` | ホスト Secret Service キーリング中継を無効化 | 有効 |
 | `--no-osc52` | `TERMWAY_NO_OSC52=1` | OSC 52 クリップボード同期を無効化 | 有効 |

@@ -377,6 +377,152 @@ impl KittyScreen {
 }
 
 // ---------------------------------------------------------------------------------------------
+// WezTerm cell model
+// ---------------------------------------------------------------------------------------------
+
+/// Model of how WezTerm attaches Kitty images to cells (wezterm main:
+/// `term/src/terminalstate/kitty.rs` `kitty_img_place` / `kitty_remove_placement`,
+/// `term/src/terminalstate/image.rs` `assign_image_to_cells`,
+/// `wezterm-surface/src/line/vecstorage.rs` `VecStorage::set_cell`).
+///
+/// A placement first removes the previous placement with the same `(i, p)` (every `p` of `i` when
+/// `p` is absent), then for each covered cell clones the cell, attaches the new image and stores it
+/// with `set_cell`, which re-attaches every image of the old cell that has a placement id. Images
+/// with a placement id under a new placement are therefore duplicated: the GPU quads double at each
+/// placement until WezTerm panics.
+struct WezCells {
+    cols: u32,
+    rows: u32,
+    cur_row: u32,
+    cur_col: u32,
+    /// Images attached to each cell, as (image id, placement id).
+    cells: Vec<Vec<(u32, Option<u32>)>>,
+    /// (image id, placement id) -> (first row, rows), 0-based.
+    placements: HashMap<(u32, Option<u32>), (u32, u32)>,
+}
+
+impl WezCells {
+    fn new(cols: u16, rows: u16) -> Self {
+        Self {
+            cols: cols as u32,
+            rows: rows as u32,
+            cur_row: 1,
+            cur_col: 1,
+            cells: vec![Vec::new(); cols as usize * rows as usize],
+            placements: HashMap::new(),
+        }
+    }
+
+    /// Replays the cursor moves, erases and kitty commands of `out` (continuation chunks carry no
+    /// action and are skipped: the cursor does not move between the chunks of one transmission).
+    fn feed(&mut self, out: &[u8]) {
+        let mut i = 0;
+        while i < out.len() {
+            match out[i + 1] {
+                b'[' => {
+                    let mut j = i + 2;
+                    while !(0x40..=0x7e).contains(&out[j]) {
+                        j += 1;
+                    }
+                    let params = std::str::from_utf8(&out[i + 2..j]).unwrap();
+                    match out[j] {
+                        b'H' => {
+                            let mut it = params.split(';').map(|s| s.parse().unwrap_or(1));
+                            self.cur_row = it.next().unwrap_or(1);
+                            self.cur_col = it.next().unwrap_or(1);
+                        }
+                        // ED 2 blanks every cell, dropping its images.
+                        b'J' if params == "2" => self.cells.iter_mut().for_each(Vec::clear),
+                        _ => {}
+                    }
+                    i = j + 1;
+                }
+                b'_' => {
+                    let end = out[i + 3..]
+                        .windows(2)
+                        .position(|w| w == b"\x1b\\")
+                        .unwrap()
+                        + i
+                        + 3;
+                    let body = std::str::from_utf8(&out[i + 3..end]).unwrap();
+                    let keys = parse_keys(body.split_once(';').map_or(body, |(c, _)| c));
+                    let id = key_u32(&keys, "i");
+                    let p = key_u32(&keys, "p");
+                    match (keys.get("a").map(String::as_str), id) {
+                        (Some("T"), Some(id)) => self.place(
+                            id,
+                            p,
+                            key_u32(&keys, "c").expect("c"),
+                            key_u32(&keys, "r").expect("r"),
+                        ),
+                        (Some("d"), Some(id)) => self.remove_placement(id, p),
+                        (Some("d"), None) => {
+                            self.placements.clear();
+                            self.cells.iter_mut().for_each(Vec::clear);
+                        }
+                        _ => {}
+                    }
+                    i = end + 2;
+                }
+                other => panic!("unexpected escape introducer {other:#x} at offset {i}"),
+            }
+        }
+    }
+
+    fn place(&mut self, id: u32, p: Option<u32>, cols: u32, rows: u32) {
+        self.remove_placement(id, p);
+        let (row0, col0) = (self.cur_row - 1, self.cur_col - 1);
+        // C=1: the image is clipped at the bottom instead of scrolling.
+        let rows = rows.min(self.rows - row0);
+        let cols = cols.min(self.cols - col0);
+        for r in row0..row0 + rows {
+            for c in col0..col0 + cols {
+                let idx = (r * self.cols + c) as usize;
+                let old = std::mem::take(&mut self.cells[idx]);
+                let mut cell = old.clone();
+                cell.push((id, p));
+                cell.extend(old.iter().filter(|im| im.1.is_some()).copied());
+                self.cells[idx] = cell;
+            }
+        }
+        self.placements.insert((id, p), (row0, rows));
+    }
+
+    fn remove_placement(&mut self, id: u32, p: Option<u32>) {
+        let keys: Vec<_> = if p.is_some() {
+            vec![(id, p)]
+        } else {
+            self.placements
+                .keys()
+                .filter(|k| k.0 == id)
+                .copied()
+                .collect()
+        };
+        for key in keys {
+            if let Some((row0, rows)) = self.placements.remove(&key) {
+                for r in row0..row0 + rows {
+                    for c in 0..self.cols {
+                        self.cells[(r * self.cols + c) as usize].retain(|im| *im != key);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Largest number of copies of one image in a single cell.
+    fn max_copies(&self) -> usize {
+        self.cells
+            .iter()
+            .flat_map(|cell| {
+                cell.iter()
+                    .map(|im| cell.iter().filter(|o| o.0 == im.0).count())
+            })
+            .max()
+            .unwrap_or(0)
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
 // Synthetic desktop and scenarios
 // ---------------------------------------------------------------------------------------------
 
@@ -873,6 +1019,31 @@ fn test_kitty_absorbed_overlay_slot_is_not_reused_mid_frame() {
 /// cell grid and periodic `needs_clear`: stresses overlay merging, the overlay limit and rebases.
 #[test]
 fn test_kitty_partial_random_damage_reconstructs_exactly() {
+    run_random_damage(true, None);
+}
+
+/// Without the placement id (WezTerm mode) the stream carries no `p=`, still reconstructs exactly
+/// every frame, and WezTerm never holds two copies of one image in a cell.
+#[test]
+fn test_kitty_random_damage_without_placement_id_never_duplicates_in_wezterm() {
+    let mut wez = WezCells::new(80, 30);
+    run_random_damage(false, Some(&mut wez));
+}
+
+/// Fails when no kitty command of `out` lacks the placement id key `p`.
+fn assert_no_placement_id(out: &[u8], ctx: &str) {
+    let s = String::from_utf8_lossy(out);
+    for apc in s.split("\x1b_G").skip(1) {
+        let control = apc.split([';', '\x1b']).next().unwrap();
+        assert!(
+            !parse_keys(control).contains_key("p"),
+            "{ctx}: placement id in {control}"
+        );
+    }
+}
+
+/// A full-width strip re-placed on the same cells, like a status bar refreshing every few seconds.
+fn strip_frames(placement_id: bool, frames: u64, mut check: impl FnMut(&[u8], &WezCells, u64)) {
     let (cols, rows) = (80u16, 30u16);
     let (w, h) = (cols as u32 * CW, rows as u32 * CH);
     let mut d = Desktop {
@@ -882,6 +1053,62 @@ fn test_kitty_partial_random_damage_reconstructs_exactly() {
     };
     d.fill(0, 0, w, h, [40, 44, 52]);
     let mut enc = new_encoder(false);
+    enc.set_placement_id(placement_id);
+    let mut wez = WezCells::new(cols, rows);
+    let mut out = Vec::new();
+    enc.encode_frame_into(
+        &d.px, w, h, cols, rows, CW as u16, CH as u16, None, false, &mut out,
+    );
+    wez.feed(&out);
+    for f in 0..frames {
+        let damage = [scribble(&mut d, 0, 0, w, 2 * CH, f)];
+        let partial = enc.encode_frame_into(
+            &d.px,
+            w,
+            h,
+            cols,
+            rows,
+            CW as u16,
+            CH as u16,
+            Some(&damage),
+            false,
+            &mut out,
+        );
+        assert!(partial, "strip frame {f} must be partial");
+        wez.feed(&out);
+        check(&out, &wez, f);
+    }
+}
+
+/// The WezTerm model reproduces the bug: with `p=1` the base under a re-placed strip doubles at
+/// every placement.
+#[test]
+fn test_wezterm_model_doubles_images_with_placement_id() {
+    strip_frames(true, 4, |_, wez, f| {
+        assert_eq!(wez.max_copies(), 2 << f, "strip frame {f}");
+    });
+}
+
+/// Without the placement id the same strip never duplicates the base in WezTerm.
+#[test]
+fn test_wezterm_strip_without_placement_id_keeps_one_copy() {
+    strip_frames(false, 8, |out, wez, f| {
+        assert_no_placement_id(out, &format!("strip frame {f}"));
+        assert_eq!(wez.max_copies(), 1, "strip frame {f}");
+    });
+}
+
+fn run_random_damage(placement_id: bool, mut wez: Option<&mut WezCells>) {
+    let (cols, rows) = (80u16, 30u16);
+    let (w, h) = (cols as u32 * CW, rows as u32 * CH);
+    let mut d = Desktop {
+        w,
+        h,
+        px: vec![0; (w * h * 4) as usize],
+    };
+    d.fill(0, 0, w, h, [40, 44, 52]);
+    let mut enc = new_encoder(false);
+    enc.set_placement_id(placement_id);
     let mut scr = KittyScreen::new(cols, rows, CW, CH);
     let mut out = Vec::new();
     let mut r = Lcg::new(12345);
@@ -890,6 +1117,9 @@ fn test_kitty_partial_random_damage_reconstructs_exactly() {
         &d.px, w, h, cols, rows, CW as u16, CH as u16, None, false, &mut out,
     );
     scr.feed(&out);
+    if let Some(wez) = wez.as_deref_mut() {
+        wez.feed(&out);
+    }
     for f in 0..600 {
         let mut damage = Vec::new();
         for _ in 0..1 + r.next() % 4 {
@@ -919,7 +1149,11 @@ fn test_kitty_partial_random_damage_reconstructs_exactly() {
         let needs_clear = f % 97 == 96;
         if needs_clear {
             // What the backend prepends on needs_clear (src/backend/terminal.rs).
-            scr.feed_prefix_with_delete(b"\x1b[2J\x1b[H\x1b_Ga=d,d=i,i=2,q=2\x1b\\");
+            let prefix = b"\x1b[2J\x1b[H\x1b_Ga=d,d=i,i=2,q=2\x1b\\";
+            scr.feed_prefix_with_delete(prefix);
+            if let Some(wez) = wez.as_deref_mut() {
+                wez.feed(prefix);
+            }
         }
         let dmg = if needs_clear {
             None
@@ -943,6 +1177,15 @@ fn test_kitty_partial_random_damage_reconstructs_exactly() {
         assert_no_delete_or_frame_edit(&out, &format!("random frame {f}"));
         scr.feed_frame(&out);
         scr.assert_matches(&d.px, w, h, &format!("random frame {f}"));
+        if let Some(wez) = wez.as_deref_mut() {
+            assert_no_placement_id(&out, &format!("random frame {f}"));
+            wez.feed(&out);
+            assert_eq!(
+                wez.max_copies(),
+                1,
+                "random frame {f}: duplicated image in WezTerm"
+            );
+        }
     }
     assert!(partial > 100, "too few partial frames: {partial}");
 }
