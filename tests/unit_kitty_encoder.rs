@@ -1887,3 +1887,83 @@ fn test_kitty_placement_id_default_and_omitted() {
         assert!(s.contains("a=T,q=2,i=1"), "base placement missing: {s:.80}");
     }
 }
+
+#[test]
+fn test_query_kitty_placement_id_env_and_fallback() {
+    use termway::terminal::query::query_kitty_placement_id;
+
+    static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = ENV_LOCK.lock().unwrap();
+
+    let prev_pid = std::env::var_os("TERMWAY_KITTY_PLACEMENT_ID");
+    let prev_pane = std::env::var_os("WEZTERM_PANE");
+    let prev_tp = std::env::var_os("TERM_PROGRAM");
+    let prev_term = std::env::var_os("TERM");
+
+    // 1. Explicit TERMWAY_KITTY_PLACEMENT_ID=1/true overrides WezTerm env vars
+    unsafe {
+        std::env::set_var("WEZTERM_PANE", "0");
+        std::env::set_var("TERM_PROGRAM", "WezTerm");
+        std::env::set_var("TERMWAY_KITTY_PLACEMENT_ID", "1");
+    }
+    assert!(query_kitty_placement_id());
+    unsafe {
+        std::env::set_var("TERMWAY_KITTY_PLACEMENT_ID", "true");
+    }
+    assert!(query_kitty_placement_id());
+
+    // 2. Explicit TERMWAY_KITTY_PLACEMENT_ID=0/false forces omission even outside WezTerm
+    unsafe {
+        std::env::remove_var("WEZTERM_PANE");
+        std::env::set_var("TERM_PROGRAM", "kitty");
+        std::env::set_var("TERM", "xterm-kitty");
+        std::env::set_var("TERMWAY_KITTY_PLACEMENT_ID", "0");
+    }
+    assert!(!query_kitty_placement_id());
+    unsafe {
+        std::env::set_var("TERMWAY_KITTY_PLACEMENT_ID", "false");
+    }
+    assert!(!query_kitty_placement_id());
+
+    // 3. Unset / non-TTY fallback relies on WezTerm environment variables
+    unsafe {
+        std::env::remove_var("TERMWAY_KITTY_PLACEMENT_ID");
+        std::env::set_var("TERM_PROGRAM", "xterm-256color");
+        std::env::set_var("TERM", "xterm-256color");
+        std::env::remove_var("WEZTERM_PANE");
+    }
+    if !std::io::IsTerminal::is_terminal(&std::io::stdin()) {
+        assert!(query_kitty_placement_id());
+
+        unsafe {
+            std::env::set_var("WEZTERM_PANE", "1");
+        }
+        assert!(!query_kitty_placement_id());
+
+        unsafe {
+            std::env::remove_var("WEZTERM_PANE");
+            std::env::set_var("TERM_PROGRAM", "WezTerm");
+        }
+        assert!(!query_kitty_placement_id());
+    }
+
+    // Restore original environment
+    unsafe {
+        match prev_pid {
+            Some(v) => std::env::set_var("TERMWAY_KITTY_PLACEMENT_ID", v),
+            None => std::env::remove_var("TERMWAY_KITTY_PLACEMENT_ID"),
+        }
+        match prev_pane {
+            Some(v) => std::env::set_var("WEZTERM_PANE", v),
+            None => std::env::remove_var("WEZTERM_PANE"),
+        }
+        match prev_tp {
+            Some(v) => std::env::set_var("TERM_PROGRAM", v),
+            None => std::env::remove_var("TERM_PROGRAM"),
+        }
+        match prev_term {
+            Some(v) => std::env::set_var("TERM", v),
+            None => std::env::remove_var("TERM"),
+        }
+    }
+}

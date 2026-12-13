@@ -5,6 +5,17 @@ All notable changes to **termway** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.29.1] - 2026-12-13
+
+### Fixed
+- **WezTerm Placement ID Duplication (#1)**: Omitted explicit `p=1` on Kitty placements when running under WezTerm (detected via `XTVERSION` with Secondary DA barrier, falling back to `WEZTERM_PANE` / `TERM_PROGRAM` / `TERM`, overridable via `TERMWAY_KITTY_PLACEMENT_ID=0|1` and reported by `--query`), preventing WezTerm's `VecStorage::set_cell` from doubling underlying canvas placements on partial overlay updates while preserving `p=1` for Noctty and other terminals ([ADR-0002 §8.5](docs/adr/0002-fixed-image-id-partial-placement.md)).
+
+### Added
+- Added `TERMWAY_KITTY_PLACEMENT_ID` unit tests in [`tests/unit_kitty_encoder.rs`](tests/unit_kitty_encoder.rs) alongside the `WezCells` model tests in [`tests/unit_kitty_partial_overlays.rs`](tests/unit_kitty_partial_overlays.rs) and updated [`docs/guides/terminal-matrix.md`](docs/guides/terminal-matrix.md), [`docs/testing.md`](docs/testing.md), and test reports.
+
+### Changed
+- Bumped version to `0.29.1` and verified all 198 active tests (+ 1 ignored benchmark) across 20 Rust test suites.
+
 ## [0.29.0] - 2026-12-12
 
 ### Added
