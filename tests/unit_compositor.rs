@@ -3119,3 +3119,32 @@ fn test_transparent_surfaceless_window_does_not_punch_through_windows_below() {
     // Inside B's body, on A's opaque title bar.
     assert_eq!(pixels[(40 * 400 + 150) * 4 + 3], 255);
 }
+
+#[test]
+fn test_transparent_render_clears_previous_frame() {
+    use smithay::utils::{Point, Size};
+    use termway::compositor::window::ManagedWindow;
+
+    let display = Display::<TermwayState>::new().expect("Failed to create Wayland Display");
+    let dh = display.handle();
+    let mut state = TermwayState::new(&dh, 400, 300, true);
+    state.show_splash = false;
+    state.wm.windows.push(ManagedWindow::new_dummy(
+        1,
+        "Test App".into(),
+        Point::from((50, 50)),
+        Size::from((200, 150)),
+    ));
+    let alpha_at = |pixels: &[u8], x: usize, y: usize| pixels[(y * 400 + x) * 4 + 3];
+
+    // The in-place conversion relies on every frame starting from a full clear.
+    let mut renderer = TermwayRenderer::new(400, 300).unwrap();
+    renderer.set_transparent(true);
+    let pixels = renderer.render(&state).unwrap();
+    assert_eq!(alpha_at(pixels, 150, 40), 255); // title bar (y 27..50)
+
+    state.wm.windows[0].loc = Point::from((50, 120));
+    let pixels = renderer.render(&state).unwrap();
+    assert_eq!(alpha_at(pixels, 150, 40), 0); // old title bar is gone
+    assert_eq!(alpha_at(pixels, 150, 110), 255); // new title bar (y 97..120)
+}

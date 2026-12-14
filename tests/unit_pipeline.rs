@@ -204,3 +204,61 @@ fn test_serial_pipeline_fallback() {
 
     std::env::remove_var("TERMWAY_PIPELINE");
 }
+
+/// Encodes a full frame, then a frame with a small change, and returns the Kitty image ids sent.
+fn kitty_image_ids_for_small_update(transparent: bool) -> Vec<String> {
+    let (pipe_write, reader_handle) = create_test_pipe_draining();
+    let mut backend =
+        TerminalBackend::with_output_fd(dummy_term_size(), false, false, 75, pipe_write.as_raw_fd());
+    backend.set_kitty_transparent(transparent);
+
+    let (w, h) = (400u32, 300u32);
+    let mut pixels = vec![200u8; (w * h * 4) as usize];
+    let _ = backend.render_pixels_with_damage_and_id(&pixels, w, h, None, None, 1);
+    // Let the first frame through: raw frames still queued may be dropped (INV-1).
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    for y in 100..120 {
+        for x in 100..120 {
+            let o = ((y * w + x) * 4) as usize;
+            pixels[o..o + 3].copy_from_slice(&[50, 50, 50]);
+        }
+    }
+    let damage = termway::display::DamageRect {
+        x: 100,
+        y: 100,
+        width: 20,
+        height: 20,
+    };
+    let _ = backend.render_pixels_with_damage_and_id(&pixels, w, h, None, Some(vec![damage]), 2);
+    std::thread::sleep(std::time::Duration::from_millis(300));
+
+    drop(backend);
+    drop(pipe_write);
+    let output = String::from_utf8_lossy(&reader_handle.join().expect("reader join")).into_owned();
+    output
+        .split("\x1b_G")
+        .skip(1)
+        .filter_map(|cmd| {
+            let ctrl = cmd.split([';', '\x1b']).next()?;
+            ctrl.split(',').find_map(|kv| kv.strip_prefix("i=").map(str::to_string))
+        })
+        .collect()
+}
+
+#[test]
+fn test_kitty_transparent_disables_partial_overlays() {
+    let opaque = kitty_image_ids_for_small_update(false);
+    assert!(
+        opaque.iter().any(|i| i != "1"),
+        "control: a small update should use a partial overlay, got ids {:?}",
+        opaque
+    );
+
+    let transparent = kitty_image_ids_for_small_update(true);
+    assert!(!transparent.is_empty());
+    assert!(
+        transparent.iter().all(|i| i == "1"),
+        "transparent mode must only send the full image i=1, got ids {:?}",
+        transparent
+    );
+}

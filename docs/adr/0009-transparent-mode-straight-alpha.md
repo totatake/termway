@@ -72,4 +72,8 @@ termway はデスクトップ背景を不透明な灰色（`0.08, 0.08, 0.10, 1.
 * `tests/unit_compositor.rs::test_unpremultiply_rgba_in_place`: アルファ 0 / 255 のピクセルが変化しないこと、半透明ピクセルの変換値、不正な乗算済み値（$c > a$）の 255 への飽和、全アルファ（1〜254）× 全色値でのテーブル値と丸め付き除算の完全一致、往復誤差が量子化誤差以内であることを検証する。
 * `tests/unit_compositor.rs::test_transparent_render_clears_to_alpha_zero`: 既定では全ピクセルが不透明、透過モードではデスクトップとサーフェスのないウィンドウ本体がアルファ 0、SSD 装飾が不透明で、アルファが 0 か 255 以外にならないことを検証する。
 * `tests/unit_config.rs::test_transparent_precedence_cli_file_default`: デフォルト `false`、ファイル > デフォルト、CLI > ファイルの優先順位と参照元、型不一致（`transparent = 1`）のエラーを検証する。
+* `tests/unit_compositor.rs::test_transparent_surfaceless_window_does_not_punch_through_windows_below`: 最初のバッファが届く前のウィンドウが、下にあるウィンドウの不透明なピクセルをアルファ 0 にしないことを検証する。
+* `tests/unit_compositor.rs::test_transparent_render_clears_previous_frame`: 同じレンダラでウィンドウを移動して 2 回描画し、前フレームの装飾がアルファ 0 に戻ること（インプレース変換の前提である毎フレームの全画面クリア）を検証する。
+* `tests/unit_pipeline.rs::test_kitty_transparent_disables_partial_overlays`: `TerminalBackend::set_kitty_transparent(true)` では小さな更新でも `i=1` の全画面画像だけが送られ、フラグなしの対照では部分オーバーレイ（`i=2`）が使われることを検証する。
+* `tests/integration_pipeline.rs::test_cli_transparent_warns_on_stderr_when_alpha_is_unavailable`: `--transparent` と Sixel、または JPEG の併用時に標準エラーへ警告が出ること、Kitty 単独では警告が出ないことを検証する。
 * 実機確認: 背景を 60% 透過にした GTK テーマで `termway --transparent --kitty --no-jpeg --no-compress --no-shm` の出力を `script` で記録し、`i=1,f=32` のフレームを復号した結果、ウィンドウ背景のアルファは 153（色 (45,52,63)、テーマ指定 (46,52,64) との差は量子化誤差）、テキスト等の不透明ピクセルはアルファ 255、部分オーバーレイ（`i=2..9`）の送出は 0 件だった。同条件で `--transparent` を外すと全ピクセルがアルファ 255 で、部分オーバーレイも従来どおり送出された。ウィンドウのない領域のアルファ 0 は `test_transparent_render_clears_to_alpha_zero` で検証する。
