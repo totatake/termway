@@ -28,7 +28,6 @@ use super::window::WindowSurface;
 use crate::error::TermwayError;
 
 const OPAQUE_BACKGROUND: Color32F = Color32F::new(0.08, 0.08, 0.10, 1.0);
-const CLEAR_BACKGROUND: Color32F = Color32F::new(0.0, 0.0, 0.0, 0.0);
 
 /// Converts premultiplied RGBA pixels (Pixman's native layout) to straight RGBA in place,
 /// as Kitty `f=32` expects. Fully transparent and fully opaque pixels are left untouched.
@@ -330,7 +329,7 @@ impl TermwayRenderer {
         // Consolidate background clear, surface rendering, popups, and fallbacks into minimal passes.
         // Re-binding is only done when SSD decorations require direct raw buffer access.
         let background = if self.transparent {
-            CLEAR_BACKGROUND
+            Color32F::TRANSPARENT
         } else {
             OPAQUE_BACKGROUND
         };
