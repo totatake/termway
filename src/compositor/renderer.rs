@@ -346,7 +346,9 @@ impl TermwayRenderer {
             if let Some((ref elems, ref win_clips)) = layer.surface_layer {
                 draw_render_elements(&mut frame, scale, elems, win_clips)
                     .map_err(|e| TermwayError::Renderer(format!("{:?}", e)))?;
-            } else if window.x11_shape.is_none() {
+            } else if window.x11_shape.is_none() && !self.transparent {
+                // Opaque placeholder until the first buffer. In transparent mode a clear would
+                // punch an alpha-0 hole through the windows below, so the body is left as is.
                 let win_clip: Rectangle<i32, Physical> =
                     Rectangle::new(to_phys(window.loc), to_phys_size(window.size));
                 if let Some(clipped) = win_clip.intersection(screen_damage) {

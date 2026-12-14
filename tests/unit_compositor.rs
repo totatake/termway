@@ -3080,3 +3080,33 @@ fn test_transparent_render_clears_to_alpha_zero() {
     assert!(px.iter().any(|p| p[3] == 255));
     assert!(px.iter().all(|p| p[3] == 0 || p[3] == 255));
 }
+
+#[test]
+fn test_transparent_surfaceless_window_does_not_punch_through_windows_below() {
+    use smithay::utils::{Point, Size};
+    use termway::compositor::window::ManagedWindow;
+
+    let display = Display::<TermwayState>::new().expect("Failed to create Wayland Display");
+    let dh = display.handle();
+    let mut state = TermwayState::new(&dh, 400, 300, true);
+    state.show_splash = false;
+    // A's title bar spans y 27..50; B (on top, no buffer yet) has its body over part of it.
+    state.wm.windows.push(ManagedWindow::new_dummy(
+        1,
+        "A".into(),
+        Point::from((50, 50)),
+        Size::from((200, 150)),
+    ));
+    state.wm.windows.push(ManagedWindow::new_dummy(
+        2,
+        "B".into(),
+        Point::from((100, 30)),
+        Size::from((100, 100)),
+    ));
+
+    let mut renderer = TermwayRenderer::new(400, 300).unwrap();
+    renderer.set_transparent(true);
+    let pixels = renderer.render(&state).unwrap();
+    // Inside B's body, on A's opaque title bar.
+    assert_eq!(pixels[(40 * 400 + 150) * 4 + 3], 255);
+}
