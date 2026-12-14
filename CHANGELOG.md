@@ -5,6 +5,11 @@ All notable changes to **termway** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **Transparent Window Backgrounds (`--transparent`)**: Opt-in mode that clears the desktop to alpha 0 and converts Pixman's premultiplied buffer to straight RGBA in place (no hot-path allocation), so window alpha (e.g. GTK themes with `background-color: rgba(...)`) reaches Kitty and the terminal's own background shows through; server-side decorations, indicators, and the splash stay opaque. Kitty only: partial overlays and JPEG (`f=101`) are disabled, so every change resends the full `f=32` frame; ignored with a log message under Sixel. Configurable via `transparent` in `config.toml` (precedence CLI > file > default `false`, reported by `--query`); output without the flag is unchanged ([ADR-0009](docs/adr/0009-transparent-mode-straight-alpha.md)); covered by [`tests/unit_compositor.rs`](tests/unit_compositor.rs) and [`tests/unit_config.rs`](tests/unit_config.rs).
+
 ## [0.29.1] - 2026-12-13
 
 ### Fixed

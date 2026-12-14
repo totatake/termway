@@ -56,6 +56,7 @@ flowchart LR
         FR40["FR-40: SGR-Pixels 高精度 1px マウストラッキング (DECSET 1016h)"]
         FR43["FR-43: ゼロアロケーション・タイムライントレーシング (--trace)"]
         FR44["FR-44: Wayland ポインタフレーム分離 & 水平スクロール (GTK/Tauri 互換)"]
+        FR45["FR-45: 透過ウィンドウ背景 (--transparent)"]
     end
 
     subgraph Verification["テスト検証 (Verification)"]
@@ -75,6 +76,7 @@ flowchart LR
         T_JpegSimd["unit_jpeg_simd<br/>(単体テスト: 8件)"]
         T_Pipeline["unit_pipeline<br/>(単体テスト: 4件)"]
         T_Perf["perf_pipeline<br/>(性能ベンチマーク: 3件)"]
+        T_Config["unit_config<br/>(単体テスト: 6件)"]
     end
 
     FR1 --> T_Kitty
@@ -121,6 +123,8 @@ flowchart LR
     FR40 --> T_Integ
     FR44 --> T_Mouse
     FR44 --> T_Comp
+    FR45 --> T_Comp
+    FR45 --> T_Config
 ```
 
 ---
@@ -130,8 +134,8 @@ flowchart LR
 | テストターゲット | テスト数 | 検証内容 |
 | :--- | :---: | :--- |
 | `src/lib.rs` | 8 | 純粋 Rust Baseline JPEG (YCbCr 4:2:0) エンコーダ（SOF0, DQT, DHT, SOS）、任意ストライド部分矩形抽出、奇数解像度、1x1〜1080p 色再現性・高解像度ベンチマーク、固定小数点逆数乗算テーブル、端末テキストサニタイズ、CJK 文字カラム幅計算 |
-| `tests/unit_compositor.rs` | 53 | `TermwayState` / `WindowManager` ドメイン操作、SSD/CSD 装飾、最大化・80%中央復元・最小化、8方向リサイズ（4辺・4隅）・安全画面外ドラッグ移動、動的リサイズ (`SIGWINCH`)、OSC 52 クリップボード送信と選択解除時クリア、`--no-wm` ホバー・最小化ガード、ネスト Xwayland ラッパー除外 (`find_xwayland_in_path`)、WM 操作時の不要な全画面クリア回避、マウスホイール（上下・左右ディスパッチ、Wayland ポインタフレーム分離、冗長 `pointer.motion` 抑止）、`--virtual-size` 仮想デスクトップパン＆座標変換・タスクバーパン操作・エッジインジケータ、`zwp_text_input_v3` IME Preedit HUD＆タスクバー表示、`zwp_pointer_constraints_v1` / `zwp_relative_pointer_v1` 相対モーション＆コンファイン境界クランプ、スプラッシュ描画・消去、JSON 状態ダンプ、UTF-8 日本語入力、Fractional Scale / Viewporter / HiDPI スケールレンダリング、OSC 22 カーソル形状同期 (`wp_cursor_shape_v1`)、`xdg_output_v1`、`xdg_activation_v1`（タスクバー urgency 表示と raise 時解除）、`wp_presentation` プレゼンテーション同期＆`--adaptive` 適応制御ループ、SHM `ABGR8888` / `XBGR8888` 広告、Wayland Primary Selection、OSC 2 端末タブタイトル同期、SGR-Pixels (1016h) 1px 精度マウスディスパッチ、`TERMWAY_NO_CURSOR_SHAPE` オプトアウト、`TERMWAY_FPS`、`LatencyHistogram` p95/p99 レイテンシ検証 |
-| `tests/unit_config.rs` | 5 | `config.toml` 純粋 Rust サブセット構文解析・厳格バリデーション（セクション・範囲・型検証）・XDG/HOME 既定パス・CLI > Env > File > Default 優先順位階層・`virtual_size` 解決検証 |
+| `tests/unit_compositor.rs` | 55 | `TermwayState` / `WindowManager` ドメイン操作、SSD/CSD 装飾、最大化・80%中央復元・最小化、8方向リサイズ（4辺・4隅）・安全画面外ドラッグ移動、動的リサイズ (`SIGWINCH`)、OSC 52 クリップボード送信と選択解除時クリア、`--no-wm` ホバー・最小化ガード、ネスト Xwayland ラッパー除外 (`find_xwayland_in_path`)、WM 操作時の不要な全画面クリア回避、マウスホイール（上下・左右ディスパッチ、Wayland ポインタフレーム分離、冗長 `pointer.motion` 抑止）、`--virtual-size` 仮想デスクトップパン＆座標変換・タスクバーパン操作・エッジインジケータ、`zwp_text_input_v3` IME Preedit HUD＆タスクバー表示、`zwp_pointer_constraints_v1` / `zwp_relative_pointer_v1` 相対モーション＆コンファイン境界クランプ、スプラッシュ描画・消去、JSON 状態ダンプ、UTF-8 日本語入力、Fractional Scale / Viewporter / HiDPI スケールレンダリング、OSC 22 カーソル形状同期 (`wp_cursor_shape_v1`)、`xdg_output_v1`、`xdg_activation_v1`（タスクバー urgency 表示と raise 時解除）、`wp_presentation` プレゼンテーション同期＆`--adaptive` 適応制御ループ、SHM `ABGR8888` / `XBGR8888` 広告、Wayland Primary Selection、OSC 2 端末タブタイトル同期、SGR-Pixels (1016h) 1px 精度マウスディスパッチ、`TERMWAY_NO_CURSOR_SHAPE` オプトアウト、`TERMWAY_FPS`、`LatencyHistogram` p95/p99 レイテンシ検証、`--transparent` 透過モードのアルファ 0 背景クリア＆SSD 装飾の不透明維持・乗算済み → 非乗算 RGBA インプレース変換（往復量子化誤差） |
+| `tests/unit_config.rs` | 6 | `config.toml` 純粋 Rust サブセット構文解析・厳格バリデーション（セクション・範囲・型検証）・XDG/HOME 既定パス・CLI > Env > File > Default 優先順位階層・`virtual_size` 解決検証、`transparent` の CLI > File > Default 優先順位・参照元・型検証 |
 | `tests/unit_session.rs` | 7 | ハイブリッド D-Bus セッション起動、Snap コマンド判定・PATH シムルーティング、Polkit エージェント検出、コマンド存在性検証、`/tmp/.X11-unix` 書込検査 |
 | `tests/unit_kitty_partial_overlays.rs` | 8 (+1 ignored) | ミニ Kitty デコーダ（`KittyScreen`）および WezTerm セルモデル（`WezCells`）による画面再構成検証：複数オーバーレイ部分転送（ADR-0006）の 8 シナリオ（実解像度 2570x1334）と 600 フレームのランダムダメージでの残像ゼロ検証、画像 ID 付きコマンドの `q=2`・同一 z のオーバーレイ非重複・`a=d` / `a=f` 不使用検査、同形疎ダメージでのリベース非発生、スロット非再利用、JPEG 単一オーバーレイ維持、および WezTerm の `p=1` 倍増再現と `p=` 省略時の非複製検証。`bench_kitty_partial_scenarios`（`--ignored --nocapture`）はシナリオ別の bytes/frame・リベース数・エンコード時間を出力 |
 | `tests/unit_kitty_encoder.rs` | 27 | Kitty フルスクリーン RFC 1950 zlib 圧縮 (`o=z`)・4096B チャンク分割・ラウンドトリップ解凍検証、複数オーバーレイ部分矩形プレースメント転送・デコード検証、`XTVERSION` / Secondary DA バリア / `p=1` 省略・`TERMWAY_KITTY_PLACEMENT_ID` 環境変数分岐検証、ローカル POSIX 共有メモリ転送 (`t=s`) ＆ `Drop` 時自動アンリンク・SSH ガード、`--no-compress` 無圧縮 `f=32` 検証、大面積更新時フルフレームフォールバック、定点動画の無制限連続部分転送、解像度変更ガード、端末合成シミュレータによるピクセルレベル残像完全ゼロ検証、Kitty-JPEG (`f=101`) フルスクリーン/部分プレースメント/透過ダミー保護検証、品質設定検証、1080x720 パフォーマンス検証 |
