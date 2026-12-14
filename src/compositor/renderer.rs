@@ -29,16 +29,34 @@ use crate::error::TermwayError;
 
 const OPAQUE_BACKGROUND: Color32F = Color32F::new(0.08, 0.08, 0.10, 1.0);
 
+/// `UNPREMULTIPLY[a][c]` = round(c * 255 / a), clamped to 255. Built at compile time (64 KiB)
+/// so the per-frame conversion does table lookups instead of three divisions per pixel.
+static UNPREMULTIPLY: [[u8; 256]; 256] = {
+    let mut table = [[0u8; 256]; 256];
+    let mut a = 1;
+    while a < 256 {
+        let mut c = 0;
+        while c < 256 {
+            let v = (c * 255 + a / 2) / a;
+            table[a][c] = if v > 255 { 255 } else { v as u8 };
+            c += 1;
+        }
+        a += 1;
+    }
+    table
+};
+
 /// Converts premultiplied RGBA pixels (Pixman's native layout) to straight RGBA in place,
 /// as Kitty `f=32` expects. Fully transparent and fully opaque pixels are left untouched.
 pub fn unpremultiply_rgba_in_place(pixels: &mut [u8]) {
     for px in pixels.as_chunks_mut::<4>().0 {
-        let a = px[3] as u32;
+        let a = px[3];
         if a == 0 || a == 255 {
             continue;
         }
+        let row = &UNPREMULTIPLY[a as usize];
         for c in &mut px[..3] {
-            *c = ((*c as u32 * 255 + a / 2) / a).min(255) as u8;
+            *c = row[*c as usize];
         }
     }
 }

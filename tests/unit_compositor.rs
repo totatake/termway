@@ -3031,6 +3031,15 @@ fn test_unpremultiply_rgba_in_place() {
     assert_eq!(&px[8..12], &[46, 52, 64, 128]);
     assert_eq!(&px[12..16], &[255, 0, 0, 100]);
 
+    // Exact rounded division for every (alpha, channel) pair.
+    for a in 1u32..=254 {
+        for c in 0u32..=255 {
+            let mut p = [c as u8, 0, 0, a as u8];
+            unpremultiply_rgba_in_place(&mut p);
+            assert_eq!(p[0] as u32, ((c * 255 + a / 2) / a).min(255), "a={a} c={c}");
+        }
+    }
+
     // Round trip through premultiplication stays within the 8-bit quantization error.
     for a in 1u32..=254 {
         for c in 0u32..=255 {

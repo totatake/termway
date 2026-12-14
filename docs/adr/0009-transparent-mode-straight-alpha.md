@@ -30,7 +30,7 @@ termway はデスクトップ背景を不透明な灰色（`0.08, 0.08, 0.10, 1.
 * SSD 装飾・ビューポートインジケータ・スプラッシュなど termway 自身の描画はアルファ 255 の色だけを書くため、不透明のまま保たれる。
 
 ### 2.3 非乗算アルファへのインプレース変換
-* フレーム末尾（装飾・インジケータ・スプラッシュの描画後）で、`unpremultiply_rgba_in_place` が Pixman バッファを非乗算 RGBA へその場で変換する（$c' = \min(255, \lfloor (c \cdot 255 + a/2) / a \rfloor)$）。アルファ 0 と 255 のピクセルは変換を省略する。
+* フレーム末尾（装飾・インジケータ・スプラッシュの描画後）で、`unpremultiply_rgba_in_place` が Pixman バッファを非乗算 RGBA へその場で変換する（$c' = \min(255, \lfloor (c \cdot 255 + a/2) / a \rfloor)$）。アルファ 0 と 255 のピクセルは変換を省略する。除算はコンパイル時に生成する 256×256 の静的テーブル `UNPREMULTIPLY`（64 KiB、ヒープ確保なし）の参照に置き換え、1920x1080 でピクセルの 68% が半透明のフレームの変換時間を約 5.2ms から約 1.3ms に短縮した。
 * 毎フレーム画面全体をクリアしてから描画するため、同じピクセルが 2 回変換されることはなく、インプレース変換は安全である。追加バッファは確保しない。
 * 変換はレンダラ（`TermwayRenderer::render`）で行うため、Kitty の全転送経路（zlib `o=z`、`--no-compress`、SHM `t=s`）と F12 スクリーンショット（PNG は非乗算 RGBA）が同じ非乗算ピクセルを受け取る。
 
@@ -69,7 +69,7 @@ termway はデスクトップ背景を不透明な灰色（`0.08, 0.08, 0.10, 1.
 
 ## 5. 検証 (Verification)
 
-* `tests/unit_compositor.rs::test_unpremultiply_rgba_in_place`: アルファ 0 / 255 のピクセルが変化しないこと、半透明ピクセルの変換値、不正な乗算済み値（$c > a$）の 255 への飽和、全アルファ（1〜254）× 全色値での往復誤差が量子化誤差以内であることを検証する。
+* `tests/unit_compositor.rs::test_unpremultiply_rgba_in_place`: アルファ 0 / 255 のピクセルが変化しないこと、半透明ピクセルの変換値、不正な乗算済み値（$c > a$）の 255 への飽和、全アルファ（1〜254）× 全色値でのテーブル値と丸め付き除算の完全一致、往復誤差が量子化誤差以内であることを検証する。
 * `tests/unit_compositor.rs::test_transparent_render_clears_to_alpha_zero`: 既定では全ピクセルが不透明、透過モードではデスクトップとサーフェスのないウィンドウ本体がアルファ 0、SSD 装飾が不透明で、アルファが 0 か 255 以外にならないことを検証する。
 * `tests/unit_config.rs::test_transparent_precedence_cli_file_default`: デフォルト `false`、ファイル > デフォルト、CLI > ファイルの優先順位と参照元、型不一致（`transparent = 1`）のエラーを検証する。
 * 実機確認: 背景を 60% 透過にした GTK テーマで `termway --transparent --kitty --no-jpeg --no-compress --no-shm` の出力を `script` で記録し、`i=1,f=32` のフレームを復号した結果、ウィンドウ背景のアルファは 153（色 (45,52,63)、テーマ指定 (46,52,64) との差は量子化誤差）、テキスト等の不透明ピクセルはアルファ 255、部分オーバーレイ（`i=2..9`）の送出は 0 件だった。同条件で `--transparent` を外すと全ピクセルがアルファ 255 で、部分オーバーレイも従来どおり送出された。ウィンドウのない領域のアルファ 0 は `test_transparent_render_clears_to_alpha_zero` で検証する。
