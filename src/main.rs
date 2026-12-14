@@ -539,7 +539,9 @@ If your terminal supports Sixel or Kitty but auto-detection failed, you can expl
         if config.use_sixel {
             eprintln!("Warning: --transparent requires the Kitty graphics protocol and is ignored with Sixel (no alpha channel).");
         } else if config.use_jpeg == Some(true) {
-            eprintln!("Warning: --jpeg is disabled with --transparent (JPEG has no alpha channel).");
+            eprintln!(
+                "Warning: --jpeg is disabled with --transparent (JPEG has no alpha channel)."
+            );
         }
     }
 

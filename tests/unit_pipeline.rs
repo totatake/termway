@@ -208,8 +208,13 @@ fn test_serial_pipeline_fallback() {
 /// Encodes a full frame, then a frame with a small change, and returns the Kitty image ids sent.
 fn kitty_image_ids_for_small_update(transparent: bool) -> Vec<String> {
     let (pipe_write, reader_handle) = create_test_pipe_draining();
-    let mut backend =
-        TerminalBackend::with_output_fd(dummy_term_size(), false, false, 75, pipe_write.as_raw_fd());
+    let mut backend = TerminalBackend::with_output_fd(
+        dummy_term_size(),
+        false,
+        false,
+        75,
+        pipe_write.as_raw_fd(),
+    );
     backend.set_kitty_transparent(transparent);
 
     let (w, h) = (400u32, 300u32);
@@ -240,7 +245,8 @@ fn kitty_image_ids_for_small_update(transparent: bool) -> Vec<String> {
         .skip(1)
         .filter_map(|cmd| {
             let ctrl = cmd.split([';', '\x1b']).next()?;
-            ctrl.split(',').find_map(|kv| kv.strip_prefix("i=").map(str::to_string))
+            ctrl.split(',')
+                .find_map(|kv| kv.strip_prefix("i=").map(str::to_string))
         })
         .collect()
 }
