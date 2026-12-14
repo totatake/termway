@@ -62,6 +62,8 @@ pub struct EngineConfig {
     pub fps: u32,
     pub scale: f64,
     pub enable_wm: bool,
+    /// Keep window alpha up to the terminal (Kitty only; disables partial overlays and JPEG).
+    pub transparent: bool,
     pub use_sixel: bool,
     pub use_jpeg: Option<bool>,
     pub jpeg_quality: Option<u8>,
@@ -150,6 +152,7 @@ impl Default for EngineConfig {
             fps,
             scale: 1.0,
             enable_wm: true,
+            transparent: false,
             use_sixel: false,
             use_jpeg: None,
             jpeg_quality: None,
@@ -373,8 +376,15 @@ impl TermwayCompositor {
             ));
         }
 
+        // Sixel has no alpha channel, so transparency only applies to Kitty.
+        let transparent = config.transparent && !config.use_sixel;
+        if config.transparent && config.use_sixel {
+            log_line("[termway] --transparent ignored: Sixel has no alpha channel");
+        }
+
         // 3. Initialize Pixman Offscreen Renderer
-        let renderer = TermwayRenderer::new(width, height)?;
+        let mut renderer = TermwayRenderer::new(width, height)?;
+        renderer.set_transparent(transparent);
 
         // 4. Initialize Terminal Output Backend
         let (use_jpeg, jpeg_quality, use_shm, no_compress) = if config.use_sixel {
@@ -402,9 +412,15 @@ impl TermwayCompositor {
                 (j, q, false, false)
             }
         };
+        // JPEG (f=101) has no alpha channel.
+        if transparent && use_jpeg {
+            log_line("[termway] --transparent: JPEG disabled (no alpha channel)");
+        }
+        let use_jpeg = use_jpeg && !transparent;
         let mut backend = TerminalBackend::new(term_size, config.use_sixel, use_jpeg, jpeg_quality);
         backend.set_kitty_shm(use_shm);
         backend.set_kitty_no_compress(no_compress);
+        backend.set_kitty_transparent(transparent);
         if !config.use_sixel {
             let placement_id = crate::terminal::query::query_kitty_placement_id();
             backend.set_kitty_placement_id(placement_id);

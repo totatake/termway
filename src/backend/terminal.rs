@@ -249,6 +249,7 @@ pub struct TerminalBackend {
     use_shm: Arc<AtomicBool>,
     no_compress: Arc<AtomicBool>,
     kitty_placement_id: Arc<AtomicBool>,
+    kitty_transparent: Arc<AtomicBool>,
     jpeg_subsampling: Arc<AtomicU8>,
     sixel_palette: Arc<AtomicU8>,
 }
@@ -308,6 +309,7 @@ impl TerminalBackend {
         let use_shm = Arc::new(AtomicBool::new(false));
         let no_compress = Arc::new(AtomicBool::new(false));
         let kitty_placement_id = Arc::new(AtomicBool::new(true));
+        let kitty_transparent = Arc::new(AtomicBool::new(false));
         let jpeg_subsampling = Arc::new(AtomicU8::new(
             std::env::var("TERMWAY_JPEG_SUBSAMPLING")
                 .ok()
@@ -347,6 +349,7 @@ impl TerminalBackend {
             let serial_shm = Arc::clone(&use_shm);
             let serial_no_compress = Arc::clone(&no_compress);
             let serial_placement_id = Arc::clone(&kitty_placement_id);
+            let serial_transparent = Arc::clone(&kitty_transparent);
             let serial_jpeg_sub = Arc::clone(&jpeg_subsampling);
             let serial_sixel_pal = Arc::clone(&sixel_palette);
 
@@ -425,6 +428,10 @@ impl TerminalBackend {
                                 .set_no_compress(serial_no_compress.load(Ordering::Relaxed));
                             kitty_stream
                                 .set_placement_id(serial_placement_id.load(Ordering::Relaxed));
+                            // Translucent overlays would blend with the stale base image.
+                            if serial_transparent.load(Ordering::Relaxed) {
+                                kitty_stream.set_enable_partial(false);
+                            }
                             kitty_stream.set_jpeg_subsampling(
                                 crate::protocol::JpegSubsampling::from_u8(
                                     serial_jpeg_sub.load(Ordering::Relaxed),
@@ -692,6 +699,7 @@ impl TerminalBackend {
                 use_shm,
                 no_compress,
                 kitty_placement_id,
+                kitty_transparent,
                 jpeg_subsampling,
                 sixel_palette,
             };
@@ -721,6 +729,7 @@ impl TerminalBackend {
         let encode_shm = Arc::clone(&use_shm);
         let encode_no_compress = Arc::clone(&no_compress);
         let encode_placement_id = Arc::clone(&kitty_placement_id);
+        let encode_transparent = Arc::clone(&kitty_transparent);
         let encode_jpeg_sub = Arc::clone(&jpeg_subsampling);
         let encode_sixel_pal = Arc::clone(&sixel_palette);
 
@@ -831,6 +840,10 @@ impl TerminalBackend {
                         kitty_stream.set_use_shm(encode_shm.load(Ordering::Relaxed));
                         kitty_stream.set_no_compress(encode_no_compress.load(Ordering::Relaxed));
                         kitty_stream.set_placement_id(encode_placement_id.load(Ordering::Relaxed));
+                        // Translucent overlays would blend with the stale base image.
+                        if encode_transparent.load(Ordering::Relaxed) {
+                            kitty_stream.set_enable_partial(false);
+                        }
                         kitty_stream.set_jpeg_subsampling(
                             crate::protocol::JpegSubsampling::from_u8(
                                 encode_jpeg_sub.load(Ordering::Relaxed),
@@ -1208,6 +1221,7 @@ impl TerminalBackend {
             use_shm,
             no_compress,
             kitty_placement_id,
+            kitty_transparent,
             jpeg_subsampling,
             sixel_palette,
         }
@@ -1224,6 +1238,11 @@ impl TerminalBackend {
     /// Enable (default) or omit the Kitty placement id `p=1` (omitted for WezTerm).
     pub fn set_kitty_placement_id(&self, enabled: bool) {
         self.kitty_placement_id.store(enabled, Ordering::Relaxed);
+    }
+
+    /// Transparent mode: frames carry real alpha, so Kitty partial overlays are disabled.
+    pub fn set_kitty_transparent(&self, enabled: bool) {
+        self.kitty_transparent.store(enabled, Ordering::Relaxed);
     }
 
     pub fn set_jpeg_subsampling(&self, subsampling: crate::protocol::JpegSubsampling) {

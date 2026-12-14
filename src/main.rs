@@ -38,6 +38,8 @@ OPTIONS:
     --no-osc52                Disable OSC 52 host clipboard synchronization
     --no-wm                   Disable the built-in window manager (no decorations, no taskbar;
                               for a nested compositor such as sway)
+    --transparent             Pass window alpha to Kitty so the terminal background shows through
+                              (Kitty only; disables partial overlays and JPEG)
     --no-polkit               Disable automatic startup of Polkit authentication agent
     --hud                     Enable real-time performance HUD indicator
     --adaptive                Enable adaptive fps / JPEG quality / partial-overlay control
@@ -427,6 +429,8 @@ fn main() -> Result<()> {
             cli.no_osc52 = Some(true);
         } else if arg == "--no-wm" {
             cli.enable_wm = Some(false);
+        } else if arg == "--transparent" {
+            cli.transparent = Some(true);
         } else if arg == "--no-polkit" {
             cli.no_polkit = Some(true);
         } else if arg == "--no-splash" {
