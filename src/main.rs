@@ -534,6 +534,15 @@ If your terminal supports Sixel or Kitty but auto-detection failed, you can expl
         }
     }
 
+    // After the protocol choice, so auto-detected Sixel is covered too.
+    if config.transparent {
+        if config.use_sixel {
+            eprintln!("Warning: --transparent requires the Kitty graphics protocol and is ignored with Sixel (no alpha channel).");
+        } else if config.use_jpeg == Some(true) {
+            eprintln!("Warning: --jpeg is disabled with --transparent (JPEG has no alpha channel).");
+        }
+    }
+
     if run_demo || config.command.is_empty() {
         if termway::session::find_executable("python3").is_none() {
             eprintln!("Error: The built-in demo requires 'python3' with PyGObject (python3-gi) and GTK 3.0.");

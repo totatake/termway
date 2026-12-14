@@ -376,11 +376,8 @@ impl TermwayCompositor {
             ));
         }
 
-        // Sixel has no alpha channel, so transparency only applies to Kitty.
+        // Sixel has no alpha channel, so transparency only applies to Kitty (main.rs warns).
         let transparent = config.transparent && !config.use_sixel;
-        if config.transparent && config.use_sixel {
-            log_line("[termway] --transparent ignored: Sixel has no alpha channel");
-        }
 
         // 3. Initialize Pixman Offscreen Renderer
         let mut renderer = TermwayRenderer::new(width, height)?;
@@ -389,9 +386,6 @@ impl TermwayCompositor {
         // 4. Initialize Terminal Output Backend
         // JPEG (f=101) has no alpha channel: in transparent mode a JPEG request is dropped before
         // the transfer-mode chain, so SHM / --no-compress / zlib keep their usual precedence.
-        if transparent && config.use_jpeg == Some(true) {
-            log_line("[termway] --transparent: JPEG disabled (no alpha channel)");
-        }
         let jpeg_request = if transparent {
             Some(false)
         } else {
