@@ -207,6 +207,8 @@ fn test_serial_pipeline_fallback() {
 
 /// Encodes a full frame, then a frame with a small change, and returns the Kitty image ids sent.
 fn kitty_image_ids_for_small_update(transparent: bool) -> Vec<String> {
+    // The encoder reads it at startup; an inherited TERMWAY_KITTY_PARTIAL=0 would break the control.
+    std::env::remove_var("TERMWAY_KITTY_PARTIAL");
     let (pipe_write, reader_handle) = create_test_pipe_draining();
     let mut backend = TerminalBackend::with_output_fd(
         dummy_term_size(),
@@ -216,12 +218,19 @@ fn kitty_image_ids_for_small_update(transparent: bool) -> Vec<String> {
         pipe_write.as_raw_fd(),
     );
     backend.set_kitty_transparent(transparent);
+    // Wait until `n` frames are encoded: a raw frame still queued is replaced by the next one (INV-1).
+    let wait_rendered = |backend: &TerminalBackend, n: u64| {
+        let start = Instant::now();
+        while backend.metrics().jobs_rendered.load(Ordering::Relaxed) < n {
+            assert!(start.elapsed().as_secs() < 10, "frame {} not encoded", n);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    };
 
     let (w, h) = (400u32, 300u32);
     let mut pixels = vec![200u8; (w * h * 4) as usize];
     let _ = backend.render_pixels_with_damage_and_id(&pixels, w, h, None, None, 1);
-    // Let the first frame through: raw frames still queued may be dropped (INV-1).
-    std::thread::sleep(std::time::Duration::from_millis(300));
+    wait_rendered(&backend, 1);
     for y in 100..120 {
         for x in 100..120 {
             let o = ((y * w + x) * 4) as usize;
@@ -235,7 +244,7 @@ fn kitty_image_ids_for_small_update(transparent: bool) -> Vec<String> {
         height: 20,
     };
     let _ = backend.render_pixels_with_damage_and_id(&pixels, w, h, None, Some(vec![damage]), 2);
-    std::thread::sleep(std::time::Duration::from_millis(300));
+    wait_rendered(&backend, 2);
 
     drop(backend);
     drop(pipe_write);
