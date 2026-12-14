@@ -35,7 +35,7 @@ termway はデスクトップ背景を不透明な灰色（`0.08, 0.08, 0.10, 1.
 
 ### 2.4 部分オーバーレイと JPEG の無効化
 * `TerminalBackend::set_kitty_transparent(true)` により、Encode スレッド（直列パイプラインを含む）が毎フレーム `KittyStreamEncoder::set_enable_partial(false)` を呼ぶ。`--adaptive` は部分矩形の面積閾値を変えるだけで、オーバーレイを再有効化しない。変化があるたびに全画面フレーム（`i=1`, `f=32`）を再送する。
-* JPEG（`f=101`）はアルファを持たないため無効化する。自動プローブで有効になった場合も `--jpeg` を明示した場合も、ログに `--transparent: JPEG disabled (no alpha channel)` を出力する。
+* JPEG（`f=101`）はアルファを持たないため無効化する。JPEG の要求（`--jpeg`、`TERMWAY_KITTY_JPEG`、`config.toml` の `jpeg`）は転送モードの選択より前に破棄するため、SHM・`--no-compress`・zlib は JPEG を要求しなかった場合と同じ優先順位で選ばれ、JPEG の自動プローブも行わない。JPEG を明示的に要求した場合はログに `--transparent: JPEG disabled (no alpha channel)` を出力する。
 
 ### 2.5 Sixel
 * Sixel はアルファを持たないため、`--sixel` 選択時は `--transparent` を無視し、ログに `--transparent ignored: Sixel has no alpha channel` を出力する。

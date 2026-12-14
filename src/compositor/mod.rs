@@ -387,6 +387,16 @@ impl TermwayCompositor {
         renderer.set_transparent(transparent);
 
         // 4. Initialize Terminal Output Backend
+        // JPEG (f=101) has no alpha channel: in transparent mode a JPEG request is dropped before
+        // the transfer-mode chain, so SHM / --no-compress / zlib keep their usual precedence.
+        if transparent && config.use_jpeg == Some(true) {
+            log_line("[termway] --transparent: JPEG disabled (no alpha channel)");
+        }
+        let jpeg_request = if transparent {
+            Some(false)
+        } else {
+            config.use_jpeg
+        };
         let (use_jpeg, jpeg_quality, use_shm, no_compress) = if config.use_sixel {
             (false, 75, false, false)
         } else {
@@ -396,7 +406,7 @@ impl TermwayCompositor {
                     .and_then(|v| v.trim().parse::<u8>().ok())
                     .unwrap_or(75)
             });
-            if config.use_jpeg == Some(true) {
+            if jpeg_request == Some(true) {
                 (true, q, false, false)
             } else if config.use_shm == Some(true) {
                 (false, q, true, false)
@@ -406,17 +416,10 @@ impl TermwayCompositor {
             {
                 (false, q, true, false)
             } else {
-                let j = config
-                    .use_jpeg
-                    .unwrap_or_else(crate::terminal::query_kitty_jpeg_support);
+                let j = jpeg_request.unwrap_or_else(crate::terminal::query_kitty_jpeg_support);
                 (j, q, false, false)
             }
         };
-        // JPEG (f=101) has no alpha channel.
-        if transparent && use_jpeg {
-            log_line("[termway] --transparent: JPEG disabled (no alpha channel)");
-        }
-        let use_jpeg = use_jpeg && !transparent;
         let mut backend = TerminalBackend::new(term_size, config.use_sixel, use_jpeg, jpeg_quality);
         backend.set_kitty_shm(use_shm);
         backend.set_kitty_no_compress(no_compress);
