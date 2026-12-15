@@ -467,7 +467,7 @@ flowchart LR
 | フェーズ | 項目 | 優先度 | 期待効果 | ステータス |
 | :--- | :--- | :---: | :--- | :--- |
 | **フェーズ 40**（PTY 出力・シャットダウン堅牢化 ＆ D-Bus タイムアウト） | `writev_all` に `EAGAIN` 待機上限（時間/回数ベース）および終了要求フラグ連動キャンセルを導入し、`TerminalBackend::drop` での永久ハングを解消（`INV-5` 強化）。併せて書込エラー時のログ・ドロップ計上と非 `STDOUT` fd 時の不要 `stdout.lock()` 整理、`secret_bridge::Connection::call` への `SO_RCVTIMEO` タイムアウト付与を実施（G-10, G-11） | 最優先 | PTY 閉塞・tmux detach・D-Bus ハング時でも確実にシグナル終了・端末復元可能に | **実装済み (v0.30.0 予定)** |
-| **フェーズ 41**（端末入力／応答パーサ厳格化 ＆ プローブ統合） | `KeyboardParser` で不正 UTF-8 先頭バイト（および非 UTF-8 ゴミバイト）を 1 バイト消費するリカバリを追加。`process_terminal_input` の `\x1b[6;...t` / `\x1b[4;...t` 応答パーサを厳格化（数値パラメータ検証・起動時クエリ応答ウィンドウ限定・正当範囲外値の拒否）（G-12, G-13）。さらに [`src/terminal/query.rs`](../src/terminal/query.rs) のプローブ用 Raw モード復元を RAII ガード化し、`XTVERSION` (`CSI > 0 q`) を用いたプローブ統合により SSH 越し WezTerm/Kitty/Ghostty の Kitty 自動信頼に対応（G-14） | 最優先 | 不正バイトによるキー入力スタックと解像度誤破壊を根絶し、SSH 越し Kitty 自動判定精度を向上 | 計画済み |
+| **フェーズ 41**（端末入力／応答パーサ厳格化 ＆ プローブ統合） | `KeyboardParser` で不正 UTF-8 先頭バイト（および非 UTF-8 ゴミバイト）を 1 バイト消費するリカバリを追加。`process_terminal_input` の `\x1b[6;...t` / `\x1b[4;...t` 応答パーサを厳格化（数値パラメータ検証・起動時クエリ応答ウィンドウ限定・正当範囲外値の拒否）（G-12, G-13）。さらに [`src/terminal/query.rs`](../src/terminal/query.rs) のプローブ用 Raw モード復元を RAII ガード化し、`XTVERSION` (`CSI > 0 q`) を用いたプローブ統合により SSH 越し WezTerm/Kitty/Ghostty の Kitty 自動信頼に対応（G-14） | 最優先 | 不正バイトによるキー入力スタックと解像度誤破壊を根絶し、SSH 越し Kitty 自動判定精度を向上 | **実装済み (v0.30.0 予定)** |
 
 #### v0.31.0 — コンテナ/VPS 実運用・設定一貫性・周辺堅牢化
 

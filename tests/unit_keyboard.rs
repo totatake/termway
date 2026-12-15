@@ -421,3 +421,61 @@ fn test_alt_super_modifiers_and_legacy_alt() {
     assert_eq!(len, 2);
     assert_eq!(ev.code, KeyCode::Ignore);
 }
+
+#[test]
+fn test_invalid_utf8_lead_byte_recovers_immediately() {
+    // Lone continuation bytes, 0xFF, and overlong 0xC0 must consume 1 byte as Ignore
+    // immediately so following keystrokes never stall.
+    for &(input, expected_char) in &[
+        (b"\x80a".as_slice(), 'a'),
+        (b"\xffb".as_slice(), 'b'),
+        (b"\xc0c".as_slice(), 'c'),
+    ] {
+        let (ev1, len1) = KeyboardParser::parse(input).expect("discard invalid UTF-8 byte");
+        assert_eq!(len1, 1);
+        assert_eq!(ev1.code, KeyCode::Ignore);
+
+        let (ev2, len2) = KeyboardParser::parse(&input[len1..]).expect("parse trailing ASCII");
+        assert_eq!(len2, 1);
+        assert_eq!(ev2.code, KeyCode::Char(expected_char));
+    }
+
+    // Genuinely incomplete valid 3-byte Japanese UTF-8 sequence ("あ" = E3 81 82)
+    // must still return None until the 3rd byte arrives.
+    let full = "あ".as_bytes();
+    assert_eq!(KeyboardParser::parse(&full[..2]), None);
+    let (ev, len) = KeyboardParser::parse(full).expect("parse complete UTF-8");
+    assert_eq!(len, 3);
+    assert_eq!(ev.code, KeyCode::Char('あ'));
+}
+
+#[test]
+fn test_malformed_csi_recovers_and_preserves_following_escape() {
+    // Second ESC interrupting an incomplete CSI discards the broken prefix cleanly.
+    let buf = b"\x1b[\x1b[A";
+    let (ev1, len1) = KeyboardParser::parse(buf).expect("discard broken CSI prefix");
+    assert_eq!(len1, 2);
+    assert_eq!(ev1.code, KeyCode::Ignore);
+    let (ev2, len2) = KeyboardParser::parse(&buf[len1..]).expect("parse Up arrow");
+    assert_eq!(len2, 3);
+    assert_eq!(ev2.code, KeyCode::Up);
+
+    // High byte inside CSI discards CSI prefix + high byte, then parses 'a'.
+    let buf2 = b"\x1b[\xffa";
+    let (ev1, len1) = KeyboardParser::parse(buf2).expect("discard broken CSI");
+    assert_eq!(len1, 2);
+    assert_eq!(ev1.code, KeyCode::Ignore);
+    let (ev2, len2) = KeyboardParser::parse(&buf2[len1..]).expect("discard invalid byte");
+    assert_eq!(len2, 1);
+    assert_eq!(ev2.code, KeyCode::Ignore);
+    let (ev3, len3) = KeyboardParser::parse(&buf2[len1 + len2..]).expect("parse 'a'");
+    assert_eq!(len3, 1);
+    assert_eq!(ev3.code, KeyCode::Char('a'));
+
+    // Stray DA1/DA2 responses ending in 'c' with params must be ignored, not ShiftRight.
+    for da in [b"\x1b[?62;4c".as_slice(), b"\x1b[>1;10;0c".as_slice()] {
+        let (ev, len) = KeyboardParser::parse(da).expect("consume stray DA");
+        assert_eq!(len, da.len());
+        assert_eq!(ev.code, KeyCode::Ignore);
+    }
+}

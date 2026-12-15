@@ -1,8 +1,158 @@
 use std::env;
 use std::io::{self, Write};
 use std::os::fd::AsRawFd;
+use std::sync::OnceLock;
 
 use crate::protocol::TINY_1X1_JPEG_BASE64;
+
+static CACHED_XTVERSION: OnceLock<String> = OnceLock::new();
+
+/// RAII guard for temporary raw-mode terminal probing; drains late bytes and
+/// restores the original `termios` even if a panic unwinds mid-probe.
+struct ProbeTermGuard {
+    stdin_fd: std::os::unix::io::RawFd,
+    orig_termios: libc::termios,
+}
+
+impl ProbeTermGuard {
+    fn enter() -> Option<Self> {
+        let stdin_fd = io::stdin().as_raw_fd();
+        if !nix::unistd::isatty(stdin_fd).unwrap_or(false) {
+            return None;
+        }
+
+        let mut termios = std::mem::MaybeUninit::<libc::termios>::uninit();
+        if unsafe { libc::tcgetattr(stdin_fd, termios.as_mut_ptr()) } != 0 {
+            return None;
+        }
+        let orig_termios = unsafe { termios.assume_init() };
+        let mut raw = orig_termios;
+        unsafe { libc::cfmakeraw(&mut raw) };
+        unsafe { libc::tcsetattr(stdin_fd, libc::TCSANOW, &raw) };
+
+        Some(Self {
+            stdin_fd,
+            orig_termios,
+        })
+    }
+
+    fn fd(&self) -> std::os::unix::io::RawFd {
+        self.stdin_fd
+    }
+
+    fn drain_stdin(&self) {
+        loop {
+            let mut poll_drain = [nix::poll::PollFd::new(
+                unsafe { std::os::fd::BorrowedFd::borrow_raw(self.stdin_fd) },
+                nix::poll::PollFlags::POLLIN,
+            )];
+            if let Ok(1) = nix::poll::poll(
+                &mut poll_drain,
+                nix::poll::PollTimeout::try_from(0).unwrap_or(nix::poll::PollTimeout::NONE),
+            ) {
+                let mut drain_buf = [0u8; 256];
+                let n = unsafe {
+                    libc::read(
+                        self.stdin_fd,
+                        drain_buf.as_mut_ptr() as *mut libc::c_void,
+                        drain_buf.len(),
+                    )
+                };
+                if n <= 0 {
+                    break;
+                }
+            } else {
+                break;
+            }
+        }
+    }
+}
+
+impl Drop for ProbeTermGuard {
+    fn drop(&mut self) {
+        self.drain_stdin();
+        unsafe { libc::tcsetattr(self.stdin_fd, libc::TCSANOW, &self.orig_termios) };
+    }
+}
+
+struct ProbeShmGuard(std::ffi::CString);
+
+impl Drop for ProbeShmGuard {
+    fn drop(&mut self) {
+        unsafe {
+            libc::shm_unlink(self.0.as_ptr());
+        }
+    }
+}
+
+fn env_kitty_trusted() -> bool {
+    let term_program = env::var("TERM_PROGRAM").unwrap_or_default().to_lowercase();
+    let term = env::var("TERM").unwrap_or_default().to_lowercase();
+    term_program.contains("kitty")
+        || term_program.contains("wezterm")
+        || term_program.contains("ghostty")
+        || term.contains("kitty")
+        || term.contains("wezterm")
+        || term.contains("ghostty")
+        || env::var("KITTY_WINDOW_ID").is_ok()
+        || env::var("KITTY_PID").is_ok()
+        || env::var("WEZTERM_PANE").is_ok()
+        || env::var("GHOSTTY_RESOURCES_DIR").is_ok()
+}
+
+fn extract_complete_xtversion(reply: &str) -> Option<&str> {
+    let start = reply.find("\x1bP>|")?;
+    let rest = &reply[start + 4..];
+    let end_rel = rest
+        .find("\x1b\\")
+        .map(|p| p + 2)
+        .or_else(|| rest.find('\x07').map(|p| p + 1))?;
+    Some(&reply[start..start + 4 + end_rel])
+}
+
+/// Extracts the terminal name payload from an XTVERSION reply (`DCS > | name ST`).
+pub fn extract_xtversion_name(reply: &str) -> Option<&str> {
+    let start = reply.find("\x1bP>|")?;
+    let rest = &reply[start + 4..];
+    let end = rest
+        .find("\x1b\\")
+        .or_else(|| rest.find('\x07'))
+        .unwrap_or(rest.len());
+    Some(&rest[..end])
+}
+
+/// Returns `true` when an XTVERSION reply identifies a terminal with verified full Kitty
+/// Graphics Protocol rendering (including over SSH when env vars are absent).
+pub fn xtversion_is_trusted_kitty(reply: &str) -> bool {
+    extract_xtversion_name(reply).is_some_and(|name| {
+        let lower = name.trim().to_ascii_lowercase();
+        lower.starts_with("kitty")
+            || lower.starts_with("wezterm")
+            || lower.starts_with("ghostty")
+            || lower.starts_with("noctty")
+    })
+}
+
+/// Selects the graphics protocol from DA1/Kitty probe signals plus env and XTVERSION trust.
+pub fn resolve_da_graphics_protocol(
+    found_kitty: bool,
+    has_sixel: bool,
+    env_trusted: bool,
+    xtversion_reply: Option<&str>,
+) -> GraphicsProtocol {
+    let kitty_trusted = env_trusted || xtversion_reply.is_some_and(xtversion_is_trusted_kitty);
+    if found_kitty && kitty_trusted {
+        GraphicsProtocol::Kitty
+    } else if has_sixel {
+        // Untrusted Kitty ACK (e.g. xterm.js/VS Code) or non-Kitty environment with DA1 Sixel
+        GraphicsProtocol::Sixel
+    } else if found_kitty {
+        // Fall back to Kitty only when Sixel is completely absent
+        GraphicsProtocol::Kitty
+    } else {
+        GraphicsProtocol::None
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GraphicsProtocol {
@@ -123,25 +273,19 @@ pub fn query_pixel_mouse_support() -> bool {
 }
 
 fn query_graphics_protocol_via_da() -> GraphicsProtocol {
-    // 2. Terminal querying via escape sequence
-    let stdin_fd = io::stdin().as_raw_fd();
-    if !nix::unistd::isatty(stdin_fd).unwrap_or(false) {
+    // 2. Terminal querying via escape sequence (Kitty a=q + XTVERSION + Primary DA barrier)
+    let Some(term_guard) = ProbeTermGuard::enter() else {
         return GraphicsProtocol::None; // Not a TTY, can't query
-    }
+    };
+    let stdin_fd = term_guard.fd();
+    let env_trusted = env_kitty_trusted();
 
-    let mut termios = std::mem::MaybeUninit::<libc::termios>::uninit();
-    if unsafe { libc::tcgetattr(stdin_fd, termios.as_mut_ptr()) } != 0 {
-        return GraphicsProtocol::None;
-    }
-    let orig_termios = unsafe { termios.assume_init() };
-    let mut raw = orig_termios;
-    unsafe { libc::cfmakeraw(&mut raw) };
-    unsafe { libc::tcsetattr(stdin_fd, libc::TCSANOW, &raw) };
-
-    // Send Kitty query (a=q) followed by Primary DA (\x1b[c)
-    // The DA acts as a flush/barrier and also queries Sixel (DA response has '4' if Sixel is supported)
+    // Send Kitty query (a=q), XTVERSION (\x1b[>0q) for SSH trust identification, and Primary DA (\x1b[c)
     let mut stdout = io::stdout();
-    let _ = write!(stdout, "\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\\x1b[c");
+    let _ = write!(
+        stdout,
+        "\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\\x1b[>0q\x1b[c"
+    );
     let _ = stdout.flush();
 
     let mut buffer = Vec::new();
@@ -151,7 +295,7 @@ fn query_graphics_protocol_via_da() -> GraphicsProtocol {
     let mut has_sixel = false;
 
     let start_time = std::time::Instant::now();
-    let max_timeout_ms = 200;
+    let max_timeout_ms = 250;
     let mut da_received_time: Option<std::time::Instant> = None;
 
     while start_time.elapsed().as_millis() < max_timeout_ms {
@@ -178,12 +322,10 @@ fn query_graphics_protocol_via_da() -> GraphicsProtocol {
                             buffer.extend_from_slice(&chunk[..n as usize]);
                             let resp = String::from_utf8_lossy(&buffer);
 
-                            // Check if we got a Kitty OK response
                             if resp.contains("\x1b_Gi=31;OK\x1b\\") {
                                 found_kitty = true;
                             }
 
-                            // Check if we got the DA response `\x1b[? ... c`
                             if let Some(start) = resp.find("\x1b[?") {
                                 if let Some(end) = resp[start..].find('c') {
                                     found_da = true;
@@ -195,8 +337,9 @@ fn query_graphics_protocol_via_da() -> GraphicsProtocol {
                                 }
                             }
 
-                            // If both responses received, break immediately
-                            if found_kitty && found_da {
+                            let xtversion_pending = resp.contains("\x1bP>|")
+                                && extract_complete_xtversion(&resp).is_none();
+                            if found_kitty && found_da && !xtversion_pending {
                                 break;
                             }
                         }
@@ -205,86 +348,34 @@ fn query_graphics_protocol_via_da() -> GraphicsProtocol {
             }
         }
 
-        // If Kitty is confirmed, give up to 20ms to drain any accompanying DA response
-        if found_kitty {
+        let resp_so_far = String::from_utf8_lossy(&buffer);
+        let xtversion_pending =
+            resp_so_far.contains("\x1bP>|") && extract_complete_xtversion(&resp_so_far).is_none();
+
+        if found_kitty && !xtversion_pending {
             if let Some(da_time) = da_received_time {
                 if da_time.elapsed().as_millis() > 20 {
                     break;
                 }
-            } else if start_time.elapsed().as_millis() > 60 {
+            } else if start_time.elapsed().as_millis() > 120 {
                 break;
             }
         }
 
-        // If DA is received without Kitty response, wait up to 50ms more for Kitty response
         if let Some(da_time) = da_received_time {
-            if da_time.elapsed().as_millis() >= 50 {
+            if !xtversion_pending && da_time.elapsed().as_millis() >= 50 {
                 break;
             }
         }
     }
 
-    // Drain any remaining bytes from stdin with 0-timeout poll to avoid leaking escape sequences
-    loop {
-        let mut poll_drain = [nix::poll::PollFd::new(
-            unsafe { std::os::fd::BorrowedFd::borrow_raw(stdin_fd) },
-            nix::poll::PollFlags::POLLIN,
-        )];
-        if let Ok(1) = nix::poll::poll(
-            &mut poll_drain,
-            nix::poll::PollTimeout::try_from(0).unwrap_or(nix::poll::PollTimeout::NONE),
-        ) {
-            let mut drain_buf = [0u8; 256];
-            let n = unsafe {
-                libc::read(
-                    stdin_fd,
-                    drain_buf.as_mut_ptr() as *mut libc::c_void,
-                    drain_buf.len(),
-                )
-            };
-            if n <= 0 {
-                break;
-            }
-        } else {
-            break;
-        }
+    let resp = String::from_utf8_lossy(&buffer).into_owned();
+    if let Some(xtver) = extract_complete_xtversion(&resp) {
+        let _ = CACHED_XTVERSION.set(xtver.to_string());
     }
+    drop(term_guard);
 
-    // Restore terminal
-    unsafe { libc::tcsetattr(stdin_fd, libc::TCSANOW, &orig_termios) };
-
-    // Determine protocol with false-positive protection:
-    // Some terminal emulators or web-based multiplexers (such as xterm.js in VS Code, Theia, etc.)
-    // return OK to Kitty `a=q` queries even though they do not fully render Kitty graphics,
-    // while properly supporting Sixel (declared via DA1 param '4').
-    // Only trust Kitty over Sixel when running in a verified Kitty-compatible environment,
-    // or when Sixel is not supported.
-    let kitty_trusted = {
-        let term_program = env::var("TERM_PROGRAM").unwrap_or_default().to_lowercase();
-        let term = env::var("TERM").unwrap_or_default().to_lowercase();
-        term_program.contains("kitty")
-            || term_program.contains("wezterm")
-            || term_program.contains("ghostty")
-            || term.contains("kitty")
-            || term.contains("wezterm")
-            || term.contains("ghostty")
-            || env::var("KITTY_WINDOW_ID").is_ok()
-            || env::var("KITTY_PID").is_ok()
-            || env::var("WEZTERM_PANE").is_ok()
-            || env::var("GHOSTTY_RESOURCES_DIR").is_ok()
-    };
-
-    if found_kitty && kitty_trusted {
-        GraphicsProtocol::Kitty
-    } else if has_sixel {
-        // Untrusted Kitty ACK or non-Kitty environment with DA1 Sixel support: choose Sixel
-        GraphicsProtocol::Sixel
-    } else if found_kitty {
-        // Fall back to Kitty only if Sixel is completely absent
-        GraphicsProtocol::Kitty
-    } else {
-        GraphicsProtocol::None
-    }
+    resolve_da_graphics_protocol(found_kitty, has_sixel, env_trusted, Some(&resp))
 }
 
 /// Probes terminal for Kitty Graphics Protocol JPEG extension (f=101) support.
@@ -307,19 +398,10 @@ pub fn query_kitty_jpeg_support() -> bool {
         }
     }
 
-    let stdin_fd = io::stdin().as_raw_fd();
-    if !nix::unistd::isatty(stdin_fd).unwrap_or(false) {
+    let Some(term_guard) = ProbeTermGuard::enter() else {
         return false;
-    }
-
-    let mut termios = std::mem::MaybeUninit::<libc::termios>::uninit();
-    if unsafe { libc::tcgetattr(stdin_fd, termios.as_mut_ptr()) } != 0 {
-        return false;
-    }
-    let orig_termios = unsafe { termios.assume_init() };
-    let mut raw = orig_termios;
-    unsafe { libc::cfmakeraw(&mut raw) };
-    unsafe { libc::tcsetattr(stdin_fd, libc::TCSANOW, &raw) };
+    };
+    let stdin_fd = term_guard.fd();
 
     let mut stdout = io::stdout();
     let _ = write!(
@@ -374,32 +456,7 @@ pub fn query_kitty_jpeg_support() -> bool {
         }
     }
 
-    loop {
-        let mut poll_drain = [nix::poll::PollFd::new(
-            unsafe { std::os::fd::BorrowedFd::borrow_raw(stdin_fd) },
-            nix::poll::PollFlags::POLLIN,
-        )];
-        if let Ok(1) = nix::poll::poll(
-            &mut poll_drain,
-            nix::poll::PollTimeout::try_from(0).unwrap_or(nix::poll::PollTimeout::NONE),
-        ) {
-            let mut drain_buf = [0u8; 256];
-            let n = unsafe {
-                libc::read(
-                    stdin_fd,
-                    drain_buf.as_mut_ptr() as *mut libc::c_void,
-                    drain_buf.len(),
-                )
-            };
-            if n <= 0 {
-                break;
-            }
-        } else {
-            break;
-        }
-    }
-
-    unsafe { libc::tcsetattr(stdin_fd, libc::TCSANOW, &orig_termios) };
+    drop(term_guard);
     supported
 }
 
@@ -433,8 +490,7 @@ pub fn query_kitty_shm_support() -> bool {
         return false;
     }
 
-    let stdin_fd = io::stdin().as_raw_fd();
-    if !nix::unistd::isatty(stdin_fd).unwrap_or(false) {
+    if !nix::unistd::isatty(io::stdin().as_raw_fd()).unwrap_or(false) {
         return false;
     }
 
@@ -452,10 +508,10 @@ pub fn query_kitty_shm_support() -> bool {
     if shm_fd < 0 {
         return false;
     }
+    let _shm_guard = ProbeShmGuard(c_name);
     if unsafe { libc::ftruncate(shm_fd, 4) } != 0 {
         unsafe {
             libc::close(shm_fd);
-            libc::shm_unlink(c_name.as_ptr());
         }
         return false;
     }
@@ -463,17 +519,10 @@ pub fn query_kitty_shm_support() -> bool {
         libc::close(shm_fd);
     }
 
-    let mut termios = std::mem::MaybeUninit::<libc::termios>::uninit();
-    if unsafe { libc::tcgetattr(stdin_fd, termios.as_mut_ptr()) } != 0 {
-        unsafe {
-            libc::shm_unlink(c_name.as_ptr());
-        }
+    let Some(term_guard) = ProbeTermGuard::enter() else {
         return false;
-    }
-    let orig_termios = unsafe { termios.assume_init() };
-    let mut raw = orig_termios;
-    unsafe { libc::cfmakeraw(&mut raw) };
-    unsafe { libc::tcsetattr(stdin_fd, libc::TCSANOW, &raw) };
+    };
+    let stdin_fd = term_guard.fd();
 
     use base64::Engine as _;
     let b64_name = base64::engine::general_purpose::STANDARD.encode(probe_name.as_bytes());
@@ -526,35 +575,7 @@ pub fn query_kitty_shm_support() -> bool {
         }
     }
 
-    loop {
-        let mut poll_drain = [nix::poll::PollFd::new(
-            unsafe { std::os::fd::BorrowedFd::borrow_raw(stdin_fd) },
-            nix::poll::PollFlags::POLLIN,
-        )];
-        if let Ok(1) = nix::poll::poll(
-            &mut poll_drain,
-            nix::poll::PollTimeout::try_from(0).unwrap_or(nix::poll::PollTimeout::NONE),
-        ) {
-            let mut drain_buf = [0u8; 256];
-            let n = unsafe {
-                libc::read(
-                    stdin_fd,
-                    drain_buf.as_mut_ptr() as *mut libc::c_void,
-                    drain_buf.len(),
-                )
-            };
-            if n <= 0 {
-                break;
-            }
-        } else {
-            break;
-        }
-    }
-
-    unsafe {
-        libc::tcsetattr(stdin_fd, libc::TCSANOW, &orig_termios);
-        libc::shm_unlink(c_name.as_ptr());
-    }
+    drop(term_guard);
     supported
 }
 
@@ -595,9 +616,7 @@ pub fn query_kitty_placement_id() -> bool {
 
 /// Returns `true` when an XTVERSION reply (`DCS > | name ST`) names WezTerm.
 pub fn xtversion_is_wezterm(reply: &str) -> bool {
-    reply
-        .find("\x1bP>|")
-        .map(|start| &reply[start + 4..])
+    extract_xtversion_name(reply)
         .is_some_and(|name| name.to_ascii_lowercase().starts_with("wezterm"))
 }
 
@@ -620,18 +639,11 @@ pub fn da2_reply_seen(reply: &str) -> bool {
 /// link their Primary DA replies can still be in flight, and taking one of them as this probe's
 /// barrier would stop it before the XTVERSION reply arrives.
 fn query_xtversion() -> Option<String> {
-    let stdin_fd = io::stdin().as_raw_fd();
-    if !nix::unistd::isatty(stdin_fd).unwrap_or(false) {
-        return None;
+    if let Some(cached) = CACHED_XTVERSION.get() {
+        return Some(cached.clone());
     }
-    let mut termios = std::mem::MaybeUninit::<libc::termios>::uninit();
-    if unsafe { libc::tcgetattr(stdin_fd, termios.as_mut_ptr()) } != 0 {
-        return None;
-    }
-    let orig_termios = unsafe { termios.assume_init() };
-    let mut raw = orig_termios;
-    unsafe { libc::cfmakeraw(&mut raw) };
-    unsafe { libc::tcsetattr(stdin_fd, libc::TCSANOW, &raw) };
+    let term_guard = ProbeTermGuard::enter()?;
+    let stdin_fd = term_guard.fd();
 
     let mut stdout = io::stdout();
     let _ = write!(stdout, "\x1b[>0q\x1b[>c");
@@ -671,32 +683,10 @@ fn query_xtversion() -> Option<String> {
         }
     }
 
-    // Drain any remaining bytes (late replies of earlier probes) so they do not reach the
-    // compositor's input as keystrokes.
-    loop {
-        let mut poll_drain = [nix::poll::PollFd::new(
-            unsafe { std::os::fd::BorrowedFd::borrow_raw(stdin_fd) },
-            nix::poll::PollFlags::POLLIN,
-        )];
-        if let Ok(1) = nix::poll::poll(
-            &mut poll_drain,
-            nix::poll::PollTimeout::try_from(0).unwrap_or(nix::poll::PollTimeout::NONE),
-        ) {
-            let n = unsafe {
-                libc::read(
-                    stdin_fd,
-                    chunk.as_mut_ptr() as *mut libc::c_void,
-                    chunk.len(),
-                )
-            };
-            if n <= 0 {
-                break;
-            }
-        } else {
-            break;
-        }
+    drop(term_guard);
+    let reply = String::from_utf8_lossy(&buffer).into_owned();
+    if let Some(xtver) = extract_complete_xtversion(&reply) {
+        let _ = CACHED_XTVERSION.set(xtver.to_string());
     }
-
-    unsafe { libc::tcsetattr(stdin_fd, libc::TCSANOW, &orig_termios) };
-    Some(String::from_utf8_lossy(&buffer).into_owned())
+    Some(reply)
 }

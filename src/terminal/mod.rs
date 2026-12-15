@@ -10,4 +10,4 @@ pub use raw::RawModeGuard;
 pub use sanitize::{
     char_column_width, sanitize_terminal_text, str_column_width, truncate_to_column_width,
 };
-pub use winsize::TerminalSize;
+pub use winsize::{find_terminal_size_response, TerminalSize, TerminalSizeResponse};

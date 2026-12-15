@@ -1,4 +1,6 @@
-use termway::terminal::{RawModeGuard, TerminalSize};
+use termway::terminal::{
+    find_terminal_size_response, RawModeGuard, TerminalSize, TerminalSizeResponse,
+};
 
 #[test]
 fn test_terminal_size_fallback() {
@@ -87,4 +89,64 @@ fn test_signal_exit_flag_and_raw_mode_restore() {
     let mut guard = RawModeGuard::dummy();
     guard.restore();
     drop(guard);
+}
+
+#[test]
+fn test_find_terminal_size_response_strict_parsing() {
+    assert_eq!(
+        find_terminal_size_response(b"\x1b[6;20;10t"),
+        Some((
+            TerminalSizeResponse::CellSize {
+                width_px: 10,
+                height_px: 20,
+            },
+            0,
+            10,
+        ))
+    );
+
+    assert_eq!(
+        find_terminal_size_response(b"abc\x1b[4;600;1200txyz"),
+        Some((
+            TerminalSizeResponse::WindowSize {
+                width_px: 1200,
+                height_px: 600,
+            },
+            3,
+            16,
+        ))
+    );
+
+    // Non-UTF-8 prefix before a valid response still works cleanly.
+    assert_eq!(
+        find_terminal_size_response(b"\xff\xfe\x1b[6;18;9t"),
+        Some((
+            TerminalSizeResponse::CellSize {
+                width_px: 9,
+                height_px: 18,
+            },
+            2,
+            11,
+        ))
+    );
+
+    // Malformed / non-numeric / extra-semicolon sequences must be ignored, not swallowed.
+    for invalid in [
+        b"\x1b[6;abc;10t".as_slice(),
+        b"\x1b[6;20;10;99t".as_slice(),
+        b"\x1b[6;20hello worldt".as_slice(),
+        b"\x1b[4;;100t".as_slice(),
+        // Out of range values
+        b"\x1b[6;0;10t".as_slice(),
+        b"\x1b[6;999;999t".as_slice(),
+        b"\x1b[4;10;10t".as_slice(),
+        b"\x1b[4;65000;65000t".as_slice(),
+    ] {
+        assert_eq!(
+            find_terminal_size_response(invalid),
+            None,
+            "Unexpected match for {:?}",
+            invalid
+        );
+    }
 }

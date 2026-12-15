@@ -1967,3 +1967,62 @@ fn test_query_kitty_placement_id_env_and_fallback() {
         }
     }
 }
+
+#[test]
+fn test_xtversion_trusted_kitty_and_da_resolution() {
+    use termway::terminal::query::{
+        resolve_da_graphics_protocol, xtversion_is_trusted_kitty, GraphicsProtocol,
+    };
+
+    for trusted in [
+        "\x1bP>|WezTerm 20260827-135150-08e50ca2\x1b\\",
+        "\x1bP>|kitty(0.39.0)\x1b\\",
+        "\x1bP>|ghostty 1.1.0\x1b\\",
+        "\x1bP>|Noctty 0.5.0\x1b\\",
+    ] {
+        assert!(xtversion_is_trusted_kitty(trusted), "trusted: {trusted:?}");
+    }
+
+    for untrusted in [
+        "\x1bP>|xterm.js(5.3.0)\x1b\\",
+        "\x1bP>|XTerm(388)\x1b\\",
+        "\x1bP>|tmux 3.4\x1b\\",
+        "\x1bP>|foot(1.16.2)\x1b\\",
+        "\x1b[?62;4c",
+        "",
+    ] {
+        assert!(
+            !xtversion_is_trusted_kitty(untrusted),
+            "untrusted: {untrusted:?}"
+        );
+    }
+
+    // SSH WezTerm (no local env vars, DA1 advertises Sixel too) trusts Kitty via XTVERSION
+    assert_eq!(
+        resolve_da_graphics_protocol(
+            true,
+            true,
+            false,
+            Some("\x1bP>|WezTerm 20260827-135150-08e50ca2\x1b\\")
+        ),
+        GraphicsProtocol::Kitty
+    );
+
+    // VS Code / xterm.js keeps Sixel priority even if Kitty a=q returned OK
+    assert_eq!(
+        resolve_da_graphics_protocol(true, true, false, Some("\x1bP>|xterm.js(5.3.0)\x1b\\")),
+        GraphicsProtocol::Sixel
+    );
+
+    // Unknown terminal without XTVERSION still falls back safely to Sixel when advertised
+    assert_eq!(
+        resolve_da_graphics_protocol(true, true, false, None),
+        GraphicsProtocol::Sixel
+    );
+
+    // Kitty-only without Sixel chooses Kitty
+    assert_eq!(
+        resolve_da_graphics_protocol(true, false, false, None),
+        GraphicsProtocol::Kitty
+    );
+}

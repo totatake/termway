@@ -108,10 +108,33 @@ impl KeyboardParser {
             }
 
             if bytes[1] == b'[' {
-                // Look for CSI terminator byte (ASCII 0x40..=0x7E, e.g. '@'..='~')
-                let term_pos = bytes[2..].iter().position(|&b| (0x40..=0x7e).contains(&b));
-                if let Some(rel_idx) = term_pos {
-                    let term_idx = 2 + rel_idx;
+                // Scan ECMA-48 CSI bytes: params/intermediates (0x20..=0x3F), terminator (0x40..=0x7E)
+                let mut term_idx = None;
+                let mut malformed_idx = None;
+                for (rel_idx, &b) in bytes[2..].iter().enumerate() {
+                    if (0x40..=0x7e).contains(&b) {
+                        term_idx = Some(2 + rel_idx);
+                        break;
+                    }
+                    if !(0x20..=0x3f).contains(&b) {
+                        malformed_idx = Some(2 + rel_idx);
+                        break;
+                    }
+                }
+
+                if let Some(bad_idx) = malformed_idx {
+                    // Malformed or interrupted CSI sequence (e.g. second ESC before terminator):
+                    // consume up to the bad byte so following valid sequences are preserved.
+                    return Some((
+                        KeyEvent {
+                            code: KeyCode::Ignore,
+                            is_press: true,
+                        },
+                        bad_idx,
+                    ));
+                }
+
+                if let Some(term_idx) = term_idx {
                     let term_char = bytes[term_idx];
                     let params = std::str::from_utf8(&bytes[2..term_idx]).unwrap_or("");
                     let total_len = term_idx + 1;
@@ -199,11 +222,11 @@ impl KeyboardParser {
                             _ => KeyCode::End,
                         },
                         b'Z' => KeyCode::ShiftTab,
-                        // rxvt shifted cursor keys
-                        b'a' => KeyCode::ShiftUp,
-                        b'b' => KeyCode::ShiftDown,
-                        b'c' => KeyCode::ShiftRight,
-                        b'd' => KeyCode::ShiftLeft,
+                        // rxvt shifted cursor keys (only without params so stray DA replies are ignored)
+                        b'a' if params.is_empty() => KeyCode::ShiftUp,
+                        b'b' if params.is_empty() => KeyCode::ShiftDown,
+                        b'c' if params.is_empty() => KeyCode::ShiftRight,
+                        b'd' if params.is_empty() => KeyCode::ShiftLeft,
                         b'~' => {
                             let parts: Vec<&str> = params.split(';').collect();
                             // Function/editing keys with Alt/Super: CSI <number>;<modifiers> ~
@@ -526,6 +549,17 @@ impl KeyboardParser {
                     Ok(s) => s,
                     Err(e) if e.valid_up_to() > 0 => {
                         std::str::from_utf8(&head[..e.valid_up_to()]).ok()?
+                    }
+                    Err(e) if e.error_len().is_some() => {
+                        // Invalid UTF-8 byte sequence: consume 1 byte immediately so valid
+                        // subsequent keystrokes cannot stall behind corrupt bytes.
+                        return Some((
+                            KeyEvent {
+                                code: KeyCode::Ignore,
+                                is_press: true,
+                            },
+                            1,
+                        ));
                     }
                     Err(_) => return None,
                 };

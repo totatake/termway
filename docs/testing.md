@@ -60,20 +60,20 @@ flowchart LR
 
     subgraph Verification["テスト検証 (Verification)"]
         T_Sys["system_e2e_gui<br/>(システムE2Eテスト: 2件)"]
-        T_Integ["integration_pipeline<br/>(結合テスト: 11件)"]
+        T_Integ["integration_pipeline<br/>(結合テスト: 12件)"]
         T_Mouse["unit_sgr_mouse<br/>(単体テスト: 7件)"]
-        T_Kitty["unit_kitty_encoder<br/>(単体テスト: 23件)"]
-        T_Term["unit_terminal<br/>(単体テスト: 6件)"]
+        T_Kitty["unit_kitty_encoder<br/>(単体テスト: 28件)"]
+        T_Term["unit_terminal<br/>(単体テスト: 7件)"]
         T_Damage["unit_damage_tracker<br/>(単体テスト: 9件)"]
-        T_Key["unit_keyboard<br/>(単体テスト: 7件)"]
-        T_Comp["unit_compositor<br/>(単体テスト: 50件)"]
+        T_Key["unit_keyboard<br/>(単体テスト: 9件)"]
+        T_Comp["unit_compositor<br/>(単体テスト: 53件)"]
         T_Sess["unit_session<br/>(単体テスト: 7件)"]
-        T_Secret["unit_secret_bridge<br/>(単体テスト: 6件)"]
+        T_Secret["unit_secret_bridge<br/>(単体テスト: 8件)"]
         T_Sixel["unit_sixel_encoder<br/>(単体テスト: 9件)"]
         T_Trace["unit_trace<br/>(単体テスト: 8件)"]
-        T_Vectored["unit_vectored<br/>(単体テスト: 4件)"]
+        T_Vectored["unit_vectored<br/>(単体テスト: 6件)"]
         T_JpegSimd["unit_jpeg_simd<br/>(単体テスト: 8件)"]
-        T_Pipeline["unit_pipeline<br/>(単体テスト: 4件)"]
+        T_Pipeline["unit_pipeline<br/>(単体テスト: 5件)"]
         T_Perf["perf_pipeline<br/>(性能ベンチマーク: 3件)"]
     end
 
@@ -134,18 +134,18 @@ flowchart LR
 | `tests/unit_config.rs` | 5 | `config.toml` 純粋 Rust サブセット構文解析・厳格バリデーション（セクション・範囲・型検証）・XDG/HOME 既定パス・CLI > Env > File > Default 優先順位階層・`virtual_size` 解決検証 |
 | `tests/unit_session.rs` | 7 | ハイブリッド D-Bus セッション起動、Snap コマンド判定・PATH シムルーティング、Polkit エージェント検出、コマンド存在性検証、`/tmp/.X11-unix` 書込検査 |
 | `tests/unit_kitty_partial_overlays.rs` | 8 (+1 ignored) | ミニ Kitty デコーダ（`KittyScreen`）および WezTerm セルモデル（`WezCells`）による画面再構成検証：複数オーバーレイ部分転送（ADR-0006）の 8 シナリオ（実解像度 2570x1334）と 600 フレームのランダムダメージでの残像ゼロ検証、画像 ID 付きコマンドの `q=2`・同一 z のオーバーレイ非重複・`a=d` / `a=f` 不使用検査、同形疎ダメージでのリベース非発生、スロット非再利用、JPEG 単一オーバーレイ維持、および WezTerm の `p=1` 倍増再現と `p=` 省略時の非複製検証。`bench_kitty_partial_scenarios`（`--ignored --nocapture`）はシナリオ別の bytes/frame・リベース数・エンコード時間を出力 |
-| `tests/unit_kitty_encoder.rs` | 27 | Kitty フルスクリーン RFC 1950 zlib 圧縮 (`o=z`)・4096B チャンク分割・ラウンドトリップ解凍検証、複数オーバーレイ部分矩形プレースメント転送・デコード検証、`XTVERSION` / Secondary DA バリア / `p=1` 省略・`TERMWAY_KITTY_PLACEMENT_ID` 環境変数分岐検証、ローカル POSIX 共有メモリ転送 (`t=s`) ＆ `Drop` 時自動アンリンク・SSH ガード、`--no-compress` 無圧縮 `f=32` 検証、大面積更新時フルフレームフォールバック、定点動画の無制限連続部分転送、解像度変更ガード、端末合成シミュレータによるピクセルレベル残像完全ゼロ検証、Kitty-JPEG (`f=101`) フルスクリーン/部分プレースメント/透過ダミー保護検証、品質設定検証、1080x720 パフォーマンス検証 |
+| `tests/unit_kitty_encoder.rs` | 28 | Kitty フルスクリーン RFC 1950 zlib 圧縮 (`o=z`)・4096B チャンク分割・ラウンドトリップ解凍検証、複数オーバーレイ部分矩形プレースメント転送・デコード検証、`XTVERSION` / Secondary DA バリア / `p=1` 省略・`TERMWAY_KITTY_PLACEMENT_ID` 環境変数・SSH 越し Kitty 信頼判定分岐検証、ローカル POSIX 共有メモリ転送 (`t=s`) ＆ `Drop` 時自動アンリンク・SSH ガード、`--no-compress` 無圧縮 `f=32` 検証、大面積更新時フルフレームフォールバック、定点動画の無制限連続部分転送、解像度変更ガード、端末合成シミュレータによるピクセルレベル残像完全ゼロ検証、Kitty-JPEG (`f=101`) フルスクリーン/部分プレースメント/透過ダミー保護検証、品質設定検証、1080x720 パフォーマンス検証 |
 | `tests/unit_sixel_encoder.rs` | 9 | Sixel AVX2 / ARM NEON SIMD 減色・6行バンド走査・単色バンド高速パス・RLE 圧縮・非8倍数幅エッジケース、6行バンド差分キャッシュ (`SixelStreamEncoder`)、適応 256 色 Median-Cut パレット (`--sixel-palette adaptive`) による MSE 低減とヒステリシス制御検証、1080x720 パフォーマンス検証 |
 | `tests/unit_damage_tracker.rs` | 9 | 32x32 タイル FNV-1a ハッシュ比較、AVX2 / ARM NEON SIMD 端数タイル一致検証、RGB565 量子化マスクノイズ除去検証、リセット・リサイズ検証、2D 隣接タイル結合 & 50% 閾値、SIMD タイルハッシュ拡散強化検証 |
 | `tests/unit_sgr_mouse.rs` | 7 | SGR 1006 クリック・ドラッグ・リリース・垂直/水平ホイール（Up/Down/Left/Right）・修飾キー・高値座標パース・不正シーケンス耐性検証 |
 | `tests/integration_pipeline.rs` | 12 | Framebuffer → DamageTracker → Kitty エンコード結合検証、マウス座標変換、プロトコル自動検出、Kitty-JPEG 自動プローブおよびフォールバック検証、SGR-Pixels (1016h) 端末サポート検出、`--version` / `-V` 検証、CLI 引数バリデーション検証、`--query` 診断レポート ＆ `--config` 有効設定・参照元ダンプ出力検証 |
-| `tests/unit_keyboard.rs` | 7 | UTF-8 文字、矢印キー、Ctrl 制御文字、Shift/Ctrl 修飾キー付きカーソル・選択キー、Alt/Super 修飾キー（CSI u・CSI 1;N・CSI N;M ~・レガシー Alt・不完全 CSI ガード）、日本語 UTF-8 複数バイト解析、Kitty Keyboard Protocol (CSI u) 解析検証 |
-| `tests/unit_secret_bridge.rs` | 6 | D-Bus Secret Service (`org.freedesktop.secrets`) メッセージエンディアン解析・境界安全性・Allow-list ポリシー・双方向リレー検証 |
-| `tests/unit_terminal.rs` | 6 | 端末サイズフォールバック、セル→ピクセル変換、TerminalBackend モード名検証、`RawModeGuard` RAII 安全性検証、シグナル終了フラグ & 生端末復元検証 |
+| `tests/unit_keyboard.rs` | 9 | UTF-8 文字、矢印キー、Ctrl 制御文字、Shift/Ctrl 修飾キー付きカーソル・選択キー、Alt/Super 修飾キー（CSI u・CSI 1;N・CSI N;M ~・レガシー Alt・不完全 CSI ガード）、日本語 UTF-8 複数バイト解析、不正 UTF-8/中断 CSI リカバリ＆誤 DA シーケンス無視、Kitty Keyboard Protocol (CSI u) 解析検証 |
+| `tests/unit_secret_bridge.rs` | 8 | D-Bus Secret Service (`org.freedesktop.secrets`) メッセージエンディアン解析・境界安全性・Allow-list ポリシー・双方向リレー・接続/呼出タイムアウト検証 |
+| `tests/unit_terminal.rs` | 7 | 端末サイズフォールバック、セル→ピクセル変換、厳格 `16t`/`14t` サイズ応答パーサ検証、TerminalBackend モード名検証、`RawModeGuard` RAII 安全性検証、シグナル終了フラグ & 生端末復元検証 |
 | `tests/unit_trace.rs` | 8 | 32B 固定長構造体検証 (TRC-001)、リングバッファ overflow & drop-oldest 順序検証 (TRC-001)、Chrome Trace Event JSON および `.gz` 圧縮出力 (TRC-001)、`frame_id` 跨スレッド非同期フロー & `BackendDrop` 原因追跡 (TRC-002)、高頻度マウスインプレース共結成 & `--trace-no-input` ゲート (TRC-003)、連番スナップショットローテーション & CLI パース (TRC-004)、WM 状態遷移カウンタトラック (`win_{id}_state`: 1→2→0→1) およびライフサイクルイベント (TRC-005) |
 | `tests/system_e2e_gui.rs` | 2 | Smithay コンポジタ描画 → DamageTracker → Kitty エンコード → SIMD BGRX 変換 E2E パイプライン検証、テストドライバ JSON ダンプ検証 |
-| `tests/unit_vectored.rs` | 4 | `writev_all` によるゼロコピー scatter-gather 出力検証 (PIP-001): 複数スライス結合完全性、空/単一スライス、1MB 超大容量ペイロード、ノンブロッキング `EAGAIN` / `EINTR` リカバリ |
+| `tests/unit_vectored.rs` | 6 | `writev_all` / `writev_all_cancellable` によるゼロコピー scatter-gather 出力検証 (PIP-001): 複数スライス結合完全性、空/単一スライス、1MB 超大容量ペイロード、ノンブロッキング `EAGAIN` リカバリ・タイムアウト上限・キャンセルフラグ即応検証 |
 | `tests/unit_jpeg_simd.rs` | 8 | SIMD JPEG ビット完全一致差分検証 (PIP-002 / INV-4): 4:2:0 / 4:2:2 / 4:4:4 / auto サブサンプリング・多解像度 (1x1 〜 1080p)・任意部分矩形・全品質 (1..100)・10,000 ランダムブロック単体での 2D FDCT & 量子化一致、`TERMWAY_JPEG_SIMD=0` 環境変数検証 |
-| `tests/unit_pipeline.rs` | 4 | Double-Buffering パイプライン検証 (PIP-003〜005): 順序保証・エンコード後非欠落 (INV-1)、人工遅延下でのパイプライン並列性 (PIP-004)、シャットダウン安全性・同期描画ブラケット `?2026` 整合性 (INV-5)、`TERMWAY_PIPELINE=serial` フォールバック |
+| `tests/unit_pipeline.rs` | 5 | Double-Buffering パイプライン検証 (PIP-003〜005): 順序保証・エンコード後非欠落 (INV-1)、人工遅延下でのパイプライン並列性 (PIP-004)、シャットダウン安全性・同期描画ブラケット `?2026` 整合性 (INV-5)、書込タイムアウト時の `write_errors` 計上・終了保証、`TERMWAY_PIPELINE=serial` フォールバック |
 | `tests/unit_gpu_dmabuf.rs` | 5 | GPU/dmabuf 機能プローブ安全性、線形 `Argb8888`/`Xrgb8888`/`Abgr8888` + `Y_INVERT` dmabuf リードバック＆バッファ容量再利用、既定 CPU モード時の `DmabufGlobal` 非公開および `--gpu` オプトイン・フォールバック、CLI > Env > `config.toml` 優先順位検証 |
 | `tests/perf_pipeline.rs` | 3 | パイプライン段別ベンチマーク検証、JPEG 1080p スカラー vs AVX2/NEON SIMD 速度比ベンチマーク、Kitty 1080p ローカル転送 (`o=z` vs `f=32` vs `t=s` SHM) 比較ベンチマーク |

@@ -5,6 +5,18 @@ All notable changes to **termway** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- **Phase 40 (PTY Output / Shutdown Hardening & D-Bus Setup Timeout)**:
+  - Bounded consecutive `EAGAIN` `poll` stalls in [`src/backend/vectored.rs`](src/backend/vectored.rs) (`writev_all_cancellable`, 5s default no-progress ceiling) with stack `iovec` fast path and cancellation hook wired to `EXIT_REQUESTED` / `TerminalBackend::cancel_writes` so `Drop::join()` cannot hang forever when a PTY is clogged.
+  - Added `BackendMetrics::write_errors` accounting and rate-limited error logging in [`src/backend/terminal.rs`](src/backend/terminal.rs), skipping unnecessary `stdout.lock()` when `output_fd != STDOUT_FILENO`.
+  - Applied `SO_RCVTIMEO` / `SO_SNDTIMEO` (3s setup ceiling) and call deadlines to blocking D-Bus setup calls in [`src/session/secret_bridge.rs`](src/session/secret_bridge.rs) while clearing timeouts in `into_relay()` so idle relay threads remain unaffected.
+- **Phase 41 (Terminal Input/Response Parser Hardening & RAII Probe Integration)**:
+  - Updated [`KeyboardParser`](src/protocol/keyboard.rs) to consume invalid UTF-8 bytes and interrupted/malformed CSI prefixes immediately instead of stalling short buffers, and ignored parameterized CSI `'c'` responses so stray DA replies cannot trigger `ShiftRight`.
+  - Replaced loose substring scanning in `process_terminal_input` with strict byte-level `find_terminal_size_response` syntax/range validation gated to the 5s startup query window (`\x1b[16t`/`\x1b[14t`).
+  - Unified raw-mode terminal probing under RAII `ProbeTermGuard` (and `ProbeShmGuard`) in [`src/terminal/query.rs`](src/terminal/query.rs), and integrated `XTVERSION` (`CSI > 0 q`) into `query_graphics_protocol_via_da` with `CACHED_XTVERSION` reuse so SSH sessions from Kitty/WezTerm/Ghostty/Noctty automatically trust Kitty graphics without falling back to Sixel while preserving VS Code/xterm.js Sixel fallback.
+
 ## [0.29.1] - 2026-12-13
 
 ### Fixed

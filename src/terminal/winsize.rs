@@ -157,3 +157,86 @@ impl TerminalSize {
         )
     }
 }
+
+pub const MIN_CELL_SIZE_PX: u16 = 2;
+pub const MAX_CELL_SIZE_PX: u16 = 128;
+pub const MIN_WINDOW_SIZE_PX: u16 = 64;
+pub const MAX_WINDOW_SIZE_PX: u16 = 16384;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TerminalSizeResponse {
+    CellSize { width_px: u16, height_px: u16 },
+    WindowSize { width_px: u16, height_px: u16 },
+}
+
+fn parse_u16_digits(bytes: &[u8]) -> Option<u16> {
+    if bytes.is_empty() || bytes.len() > 5 || !bytes.iter().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    std::str::from_utf8(bytes).ok()?.parse::<u16>().ok()
+}
+
+/// Strictly locates and parses a terminal size response (`ESC [ 6 ; <h> ; <w> t`
+/// or `ESC [ 4 ; <h> ; <w> t`) within `buf`, validating parameter syntax and bounds.
+pub fn find_terminal_size_response(buf: &[u8]) -> Option<(TerminalSizeResponse, usize, usize)> {
+    let mut i = 0;
+    while i + 4 <= buf.len() {
+        if buf[i] == 0x1b
+            && buf[i + 1] == b'['
+            && (buf[i + 2] == b'6' || buf[i + 2] == b'4')
+            && buf[i + 3] == b';'
+        {
+            let is_cell = buf[i + 2] == b'6';
+            let mut j = i + 4;
+            let mut semi_pos = None;
+            let mut end_pos = None;
+            while j < buf.len() && j - (i + 4) <= 12 {
+                let b = buf[j];
+                if b.is_ascii_digit() {
+                    j += 1;
+                } else if b == b';' && semi_pos.is_none() {
+                    semi_pos = Some(j);
+                    j += 1;
+                } else if b == b't' {
+                    end_pos = Some(j + 1);
+                    break;
+                } else {
+                    break;
+                }
+            }
+            if let (Some(semi), Some(end)) = (semi_pos, end_pos) {
+                let h_bytes = &buf[i + 4..semi];
+                let w_bytes = &buf[semi + 1..end - 1];
+                if let (Some(h), Some(w)) = (parse_u16_digits(h_bytes), parse_u16_digits(w_bytes)) {
+                    if is_cell {
+                        if (MIN_CELL_SIZE_PX..=MAX_CELL_SIZE_PX).contains(&w)
+                            && (MIN_CELL_SIZE_PX..=MAX_CELL_SIZE_PX).contains(&h)
+                        {
+                            return Some((
+                                TerminalSizeResponse::CellSize {
+                                    width_px: w,
+                                    height_px: h,
+                                },
+                                i,
+                                end,
+                            ));
+                        }
+                    } else if (MIN_WINDOW_SIZE_PX..=MAX_WINDOW_SIZE_PX).contains(&w)
+                        && (MIN_WINDOW_SIZE_PX..=MAX_WINDOW_SIZE_PX).contains(&h)
+                    {
+                        return Some((
+                            TerminalSizeResponse::WindowSize {
+                                width_px: w,
+                                height_px: h,
+                            },
+                            i,
+                            end,
+                        ));
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+    None
+}

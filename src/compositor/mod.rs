@@ -200,6 +200,7 @@ pub struct TermwayCompositor {
     session: crate::session::SessionManager,
     no_polkit: bool,
     cell_size_queried: bool,
+    size_query_deadline: Option<std::time::Instant>,
     wrap_dir: Option<tempfile::TempDir>,
     damage_tracker: crate::display::DamageTracker,
     prev_taskbar: Option<String>,
@@ -569,6 +570,11 @@ impl TermwayCompositor {
 
         let damage_tracker =
             crate::display::DamageTracker::new(renderer.width(), renderer.height(), 32);
+        let size_query_deadline = if cell_size_queried {
+            None
+        } else {
+            Some(std::time::Instant::now() + std::time::Duration::from_secs(5))
+        };
 
         Ok(Self {
             display,
@@ -588,6 +594,7 @@ impl TermwayCompositor {
             session,
             no_polkit: config.no_polkit || std::env::var("TERMWAY_NO_POLKIT").is_ok(),
             cell_size_queried,
+            size_query_deadline,
             wrap_dir: wrap_dir_guard,
             term_cols: term_size.cols.max(1),
             term_rows: term_size.rows.max(1),
@@ -622,6 +629,10 @@ impl TermwayCompositor {
     pub fn run(&mut self) -> Result<()> {
         // Raw mode guard ensures terminal is restored upon exit
         let _guard = RawModeGuard::enter_with_options(self.state.pixel_mouse)?;
+        if !self.cell_size_queried {
+            self.size_query_deadline =
+                Some(std::time::Instant::now() + std::time::Duration::from_secs(5));
+        }
 
         let mut chunk = [0u8; 512];
         let stdin = io::stdin();
@@ -1590,82 +1601,79 @@ impl TermwayCompositor {
                 }
             }
 
-            // 1. Try parsing cell size response (\x1b[6;height;widtht from \x1b[16t)
-            if let Ok(input_str) = std::str::from_utf8(&self.input_buffer) {
-                if let Some(start) = input_str.find("\x1b[6;") {
-                    if let Some(end_offset) = input_str[start..].find('t') {
-                        let inner = &input_str[start + 4..start + end_offset];
-                        let parts: Vec<&str> = inner.split(';').collect();
-                        if parts.len() == 2 {
-                            if let (Ok(h), Ok(w)) =
-                                (parts[0].parse::<u16>(), parts[1].parse::<u16>())
-                            {
-                                if w > 0 && h > 0 {
-                                    log_line(format!(
-                                        "[termway] Terminal reported cell size: {}x{}px",
-                                        w, h
-                                    ));
-                                    self.cell_size_queried = true;
-                                    let mut new_size = self.backend.term_size();
-                                    new_size.cell_width_px = w;
-                                    new_size.cell_height_px = h;
-                                    new_size.width_px = new_size
-                                        .cols
-                                        .saturating_mul(w)
-                                        .min(MAX_DISPLAY_WIDTH as u16);
-                                    new_size.height_px = new_size
-                                        .rows
-                                        .saturating_mul(h)
-                                        .min(MAX_DISPLAY_HEIGHT as u16);
-                                    self.apply_terminal_size(new_size);
-                                }
-                            }
-                        }
-                        self.input_buffer.drain(start..start + end_offset + 1);
-                        continue;
-                    }
+            // 1. Strictly parse terminal cell/window size responses (\x1b[6;h;wt / \x1b[4;h;wt)
+            //    only during the startup query window.
+            let size_window_active = match self.size_query_deadline {
+                Some(deadline) if std::time::Instant::now() <= deadline => true,
+                Some(_) => {
+                    self.size_query_deadline = None;
+                    false
                 }
-            }
-
-            // 2. Try parsing window pixel size response (\x1b[4;height;widtht from \x1b[14t)
-            if let Ok(input_str) = std::str::from_utf8(&self.input_buffer) {
-                if let Some(start) = input_str.find("\x1b[4;") {
-                    if let Some(end_offset) = input_str[start..].find('t') {
-                        let inner = &input_str[start + 4..start + end_offset];
-                        let parts: Vec<&str> = inner.split(';').collect();
-                        if parts.len() == 2 {
-                            if let (Ok(h), Ok(w)) =
-                                (parts[0].parse::<u16>(), parts[1].parse::<u16>())
-                            {
-                                if w > 0 && h > 0 {
-                                    log_line(format!(
-                                        "[termway] Terminal reported window size: {}x{}px",
-                                        w, h
-                                    ));
-                                    if !self.cell_size_queried {
-                                        let mut new_size = self.backend.term_size();
-                                        if let Some(res) = w.checked_div(new_size.cols) {
-                                            new_size.cell_width_px = res.max(1);
-                                        }
-                                        if let Some(res) = h.checked_div(new_size.rows) {
-                                            new_size.cell_height_px = res.max(1);
-                                        }
-                                        new_size.width_px = new_size
-                                            .cols
-                                            .saturating_mul(new_size.cell_width_px)
-                                            .min(MAX_DISPLAY_WIDTH as u16);
-                                        new_size.height_px = new_size
-                                            .rows
-                                            .saturating_mul(new_size.cell_height_px)
-                                            .min(MAX_DISPLAY_HEIGHT as u16);
-                                        self.apply_terminal_size(new_size);
-                                    }
+                None => false,
+            };
+            if size_window_active {
+                if let Some((resp, start, end)) =
+                    crate::terminal::find_terminal_size_response(&self.input_buffer)
+                {
+                    match resp {
+                        crate::terminal::TerminalSizeResponse::CellSize {
+                            width_px: w,
+                            height_px: h,
+                        } => {
+                            log_line(format!(
+                                "[termway] Terminal reported cell size: {}x{}px",
+                                w, h
+                            ));
+                            self.cell_size_queried = true;
+                            let mut new_size = self.backend.term_size();
+                            new_size.cell_width_px = w;
+                            new_size.cell_height_px = h;
+                            new_size.width_px = new_size
+                                .cols
+                                .saturating_mul(w)
+                                .min(MAX_DISPLAY_WIDTH as u16);
+                            new_size.height_px = new_size
+                                .rows
+                                .saturating_mul(h)
+                                .min(MAX_DISPLAY_HEIGHT as u16);
+                            self.apply_terminal_size(new_size);
+                        }
+                        crate::terminal::TerminalSizeResponse::WindowSize {
+                            width_px: w,
+                            height_px: h,
+                        } => {
+                            log_line(format!(
+                                "[termway] Terminal reported window size: {}x{}px",
+                                w, h
+                            ));
+                            if !self.cell_size_queried {
+                                let mut new_size = self.backend.term_size();
+                                if let Some(res) = w.checked_div(new_size.cols) {
+                                    new_size.cell_width_px = res.clamp(
+                                        crate::terminal::winsize::MIN_CELL_SIZE_PX,
+                                        crate::terminal::winsize::MAX_CELL_SIZE_PX,
+                                    );
                                 }
+                                if let Some(res) = h.checked_div(new_size.rows) {
+                                    new_size.cell_height_px = res.clamp(
+                                        crate::terminal::winsize::MIN_CELL_SIZE_PX,
+                                        crate::terminal::winsize::MAX_CELL_SIZE_PX,
+                                    );
+                                }
+                                new_size.width_px = new_size
+                                    .cols
+                                    .saturating_mul(new_size.cell_width_px)
+                                    .min(MAX_DISPLAY_WIDTH as u16);
+                                new_size.height_px = new_size
+                                    .rows
+                                    .saturating_mul(new_size.cell_height_px)
+                                    .min(MAX_DISPLAY_HEIGHT as u16);
+                                self.apply_terminal_size(new_size);
                             }
                         }
-                        self.input_buffer.drain(start..start + end_offset + 1);
-                        continue;
                     }
+                    self.input_buffer.drain(start..end);
+                    continue;
                 }
             }
 
