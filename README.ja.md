@@ -407,7 +407,7 @@ TERMWAY_TRACE_FILE=/tmp/termway_trace.json.gz \
 | `--no-host-keyring` | - | ホストの `org.freedesktop.secrets` キーリング中継を無効化（`TERMWAY_NO_HOST_KEYRING=1` でも可） | 有効（Allow-list制限あり） |
 | `--no-osc52` | - | OSC 52 によるホストクリップボード同期を無効化（`TERMWAY_NO_OSC52=1` でも可） | 有効 |
 | `--no-wm` | - | 内蔵ウィンドウマネージャを無効化（装飾・タスクバーなし。`sway` 等のネストコンポジタ向けに全画面配置し、Kitty モード時は最下行も画像描画に使用） | 有効 |
-| `--transparent` / `--no-transparent` | - | ウィンドウのアルファ値を Kitty へ渡し、ウィンドウが透明な部分（例: `background-color: rgba(...)` の GTK テーマ）に端末の背景を表示。Kitty のみ：部分オーバーレイと JPEG を無効化するため、変化のたびに全画面を再送。Sixel では無視 | 無効 |
+| `--transparent` / `--no-transparent` | - | ウィンドウのアルファ値を Kitty へ渡し、ウィンドウが透明な部分（例: `background-color: rgba(...)` の GTK テーマ）に端末の背景を表示。Kitty のみ：部分オーバーレイと JPEG を無効化。PTY 転送では変化に触れた 16x4 セルのタイルだけを再送し、SHM 転送やセルグリッドに整列しないフレームでは全画面を再送。Sixel では無視 | 無効 |
 | `--no-polkit` | - | Polkit 認証エージェントの自動起動を無効化（`TERMWAY_NO_POLKIT=1` でも可） | 有効 |
 | `--cell-size` | `<WxH>` | フォントセル寸法（幅x高さ）をピクセル単位で明示指定 (例: `10x22`) | SGR 14t 自動測定 |
 | `--width` | `<PIXELS>` | 仮想ディスプレイ解像度の幅 (`320..=7680`) | 端末サイズから自動算出 |
@@ -457,7 +457,7 @@ command = "mount -o remount,rw /tmp/.X11-unix"
 本プロジェクトは要求仕様からシステム受入テストまでの厳密なトレーサビリティを確保して開発されており、単体テスト・結合テスト・ベンチマークテスト・E2Eシステムテストが整備されています。
 
 ```bash
-# 全テスト (単体・結合・ベンチマーク・E2E: 計214テスト + 無視指定のエンコーダベンチマーク 1 件) の実行
+# 全テスト (単体・結合・ベンチマーク・E2E: 計224テスト + 無視指定のエンコーダベンチマーク 1 件) の実行
 cargo test --release
 ```
 

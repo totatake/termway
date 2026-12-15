@@ -19,6 +19,7 @@
 | [ADR-0007](0007-trust-boundary-defaults.md) | クリップボード・シークレット中継の信頼境界既定値と制限方針 | Accepted | 2026-12-11 |
 | [ADR-0008](0008-config-file-precedence.md) | 設定読込の優先順位階層（CLI > 環境変数 > `config.toml`） | Accepted | 2026-12-12 |
 | [ADR-0009](0009-transparent-mode-straight-alpha.md) | 透過モード（`--transparent`）における非乗算アルファ出力と部分オーバーレイの無効化 | Accepted | 2026-12-14 |
+| [ADR-0010](0010-transparent-mode-cell-aligned-tiles.md) | 透過モード（`--transparent`）におけるセル境界整列タイルによる Kitty 差分転送 | Accepted | 2026-12-15 |
 
 ---
 

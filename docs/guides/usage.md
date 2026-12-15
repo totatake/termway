@@ -59,7 +59,7 @@ termway --cell-size 10x22 -- gvim
 | `--no-host-keyring` | `TERMWAY_NO_HOST_KEYRING=1` | ホスト Secret Service キーリング中継を無効化 | 有効 |
 | `--no-osc52` | `TERMWAY_NO_OSC52=1` | OSC 52 クリップボード同期を無効化 | 有効 |
 | `--no-wm` | — | 内蔵 WM（装飾・タスクバー）を無効化し、ネストコンポジタ等向けに全画面表示 | 有効 |
-| `--transparent` / `--no-transparent` | — | ウィンドウのアルファ値を Kitty へ渡し、透明な部分に端末の背景を表示（Kitty のみ。部分オーバーレイと JPEG を無効化し、変化のたびに全画面 `f=32` を再送。Sixel では無視。[ADR-0009](../adr/0009-transparent-mode-straight-alpha.md)） | 無効 |
+| `--transparent` / `--no-transparent` | — | ウィンドウのアルファ値を Kitty へ渡し、透明な部分に端末の背景を表示（Kitty のみ。部分オーバーレイと JPEG を無効化。PTY 転送では変化に触れた 16x4 セルのタイルだけを再送し（[ADR-0010](../adr/0010-transparent-mode-cell-aligned-tiles.md)）、SHM 転送またはセルグリッドに整列しないフレームでは全画面 `f=32` を再送。Sixel では無視。[ADR-0009](../adr/0009-transparent-mode-straight-alpha.md)） | 無効 |
 | `--no-polkit` | `TERMWAY_NO_POLKIT=1` | Polkit 認証エージェント自動起動を無効化 | 有効 |
 | `--cell-size <WxH>` | `TERMWAY_CELL_SIZE` | セルピクセル寸法（例: `10x22`） | SGR 14t 自動測定 |
 | `--width <PX>` / `--height <PX>` | — | 仮想ディスプレイ解像度（最大 `7680x4320`） | 端末から算出 |
