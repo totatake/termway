@@ -28,12 +28,25 @@
   3. 既定パス：`$XDG_CONFIG_HOME/termway/config.toml`、未設定時は `$HOME/.config/termway/config.toml`（ファイル未存在時はエラーにせずデフォルト継続、存在して不正な場合はエラー）
 
 ### 2.2 優先順位階層（Precedence）
-全設定項目について、厳密に次の優先順位で評価する：
+環境変数レイヤーを持つ設定項目は次の 4 層で評価し、環境変数を持たない設定項目は環境変数層を飛ばした 3 層（`CLI フラグ > config.toml > デフォルト値`）で評価する：
 
 $$\text{CLI フラグ} > \text{環境変数 (TERMWAY\_*)} > \text{config.toml} > \text{デフォルト値}$$
 
 ### 2.3 `--query` による有効設定・参照元ダンプ
 `termway --query`（`--config <PATH>` やその他 CLI フラグ併用可）実行時、従来の端末機能診断レポートに加えて解決済み全設定値とその参照元（`cli: --fps`, `env: TERMWAY_FPS`, `file: <path>`, `default`）一覧を出力する。
+
+### 2.4 環境変数レイヤー（`TERMWAY_*`）の採否指針（2026-12-15 追記）
+`config.toml` の導入によりユーザーの恒久的な個人設定は設定ファイルへ集約できるため、すべての新規オプションに機械的に `TERMWAY_*` 環境変数を追加する必要はない。新規・既存オプションにおける環境変数の採否は次の基準に従う：
+
+1. **環境変数を設ける項目（コンテナ・スクリプト・運用切り分けで有用）**:
+   - プロトコルや転送方式の強制（例: `TERMWAY_FORCE_PROTOCOL`, `TERMWAY_KITTY_JPEG`, `TERMWAY_KITTY_SHM`, `TERMWAY_KITTY_PLACEMENT_ID`）
+   - Docker / CI / SSH 越しにファイルレスで注入・一時切替したい項目や低レベル診断スイッチ（例: `TERMWAY_GPU`, `TERMWAY_TRACE`, `TERMWAY_PROFILE`, `TERMWAY_PIPELINE`, `TERMWAY_JPEG_SIMD`）
+   - セキュリティ機能のオプトアウト（例: `TERMWAY_NO_HOST_KEYRING`, `TERMWAY_NO_OSC52`, `TERMWAY_NO_POLKIT`）
+2. **環境変数を設けず `CLI > config.toml > デフォルト` としてよい項目**:
+   - 純粋な見た目・UI・個人の嗜好に関わる設定であり、`config.toml` での永続化と CLI での一時上書きで十分なもの。
+   - ただし `config.toml` で `true` / `false` を切り替えられる bool 設定については、設定ファイルの値をコマンド単位で打ち消せるよう CLI に反対フラグ（例: `--no-<option>`）を用意することを推奨する。
+3. **後方互換性**:
+   - すでに公開済みの `TERMWAY_*` 環境変数は、既存スクリプト・コンテナ定義・運用手順との互換性を維持するため削除しない。
 
 ## 3. 検討した代替案 (Alternatives)
 - **代替案 A: `serde` + `toml` クレートを導入する**

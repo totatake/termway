@@ -40,7 +40,7 @@ OPTIONS:
                               for a nested compositor such as sway)
     --transparent             Pass window alpha to Kitty so the terminal background shows through
                               (Kitty only; disables partial overlays and JPEG)
-    --no-transparent          Disable transparent mode (override TERMWAY_TRANSPARENT / config.toml)
+    --no-transparent          Disable transparent mode (override transparent = true in config.toml)
     --no-polkit               Disable automatic startup of Polkit authentication agent
     --hud                     Enable real-time performance HUD indicator
     --adaptive                Enable adaptive fps / JPEG quality / partial-overlay control

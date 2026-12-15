@@ -508,16 +508,11 @@ fn test_cli_transparent_warns_on_stderr_when_alpha_is_unavailable() {
     let empty_config = tempfile::NamedTempFile::new().expect("create empty config file");
     let config_path = empty_config.path().to_str().unwrap();
     // A missing command makes termway exit right after the protocol choice, before the compositor.
-    let run = |args: &[&str], env_transparent: Option<&str>| {
-        let mut cmd = std::process::Command::new(binary);
-        cmd.env_remove("TERMWAY_KITTY_JPEG")
+    let run_with_cfg = |cfg: &str, args: &[&str]| {
+        let output = std::process::Command::new(binary)
+            .env_remove("TERMWAY_KITTY_JPEG")
             .env_remove("TERMWAY_CONFIG")
-            .env_remove("TERMWAY_TRANSPARENT");
-        if let Some(v) = env_transparent {
-            cmd.env("TERMWAY_TRANSPARENT", v);
-        }
-        let output = cmd
-            .args(["--config", config_path])
+            .args(["--config", cfg])
             .args(args)
             .args(["--", "termway-no-such-command-for-test"])
             .output()
@@ -526,30 +521,34 @@ fn test_cli_transparent_warns_on_stderr_when_alpha_is_unavailable() {
         String::from_utf8_lossy(&output.stderr).into_owned()
     };
 
-    let stderr = run(&["--transparent", "--sixel"], None);
+    let stderr = run_with_cfg(config_path, &["--transparent", "--sixel"]);
     assert!(
         stderr.contains("--transparent requires the Kitty graphics protocol"),
         "stderr: {}",
         stderr
     );
 
-    let stderr = run(&["--transparent", "--kitty", "--jpeg"], None);
+    let stderr = run_with_cfg(config_path, &["--transparent", "--kitty", "--jpeg"]);
     assert!(
         stderr.contains("--jpeg is disabled with --transparent"),
         "stderr: {}",
         stderr
     );
 
-    let stderr = run(&["--transparent", "--kitty"], None);
+    let stderr = run_with_cfg(config_path, &["--transparent", "--kitty"]);
     assert!(!stderr.contains("Warning"), "stderr: {}", stderr);
 
-    // TERMWAY_TRANSPARENT=1 triggers Sixel warning, while --no-transparent overrides it cleanly.
-    let stderr = run(&["--sixel"], Some("1"));
+    // config.toml transparent = true triggers Sixel warning, while --no-transparent overrides it cleanly.
+    let mut transparent_cfg = tempfile::NamedTempFile::new().expect("create transparent config");
+    std::io::Write::write_all(&mut transparent_cfg, b"transparent = true\n").unwrap();
+    let t_cfg_path = transparent_cfg.path().to_str().unwrap();
+
+    let stderr = run_with_cfg(t_cfg_path, &["--sixel"]);
     assert!(
         stderr.contains("--transparent requires the Kitty graphics protocol"),
         "stderr: {}",
         stderr
     );
-    let stderr = run(&["--no-transparent", "--sixel"], Some("1"));
+    let stderr = run_with_cfg(t_cfg_path, &["--no-transparent", "--sixel"]);
     assert!(!stderr.contains("Warning"), "stderr: {}", stderr);
 }
