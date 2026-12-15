@@ -1,5 +1,5 @@
 Name:           termway
-Version:        0.29.1
+Version:        0.30.0
 Release:        1%{?dist}
 Summary:        In-terminal Wayland and X11 GUI bridge powered by Smithay
 
@@ -47,6 +47,9 @@ install -Dm0644 README.ja.md %{buildroot}%{_docdir}/%{name}/README.ja.md
 %{_bindir}/termway
 
 %changelog
+* Tue Dec 15 2026 termway developers <noreply@github.com> - 0.30.0-1
+- Bound writev EAGAIN retries, account write errors, add D-Bus setup timeout, harden UTF-8/CSI/size-response parsers, and unify RAII XTVERSION probes (v0.30.0)
+
 * Sun Dec 13 2026 termway developers <noreply@github.com> - 0.29.1-1
 - Omit Kitty placement id (p=1) on WezTerm via XTVERSION/Secondary DA detection (v0.29.1)
 

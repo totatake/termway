@@ -14,7 +14,7 @@ termway --query
 
 ### 1.1 自動判別・描画プロトコル
 
-`termway` は起動時に `TERMWAY_FORCE_PROTOCOL` / `--kitty` / `--sixel` の指定を確認し、未指定時は環境変数（`TERM` / `TERM_PROGRAM` / 端末固有変数）による高速パスと `a=q` + Primary DA (`\x1b[c`) プローブを組み合わせて描画方式を決定します（詳細は [`src/terminal/query.rs`](../../src/terminal/query.rs)）。
+`termway` は起動時に `TERMWAY_FORCE_PROTOCOL` / `--kitty` / `--sixel` の指定を確認し、未指定時は環境変数（`TERM` / `TERM_PROGRAM` / 端末固有変数）による高速パスと `a=q` + `XTVERSION` (`\x1b[>0q`) + Primary DA (`\x1b[c`) プローブを組み合わせて描画方式を決定します（v0.30.0 以降、`XTVERSION` で Kitty / WezTerm / Ghostty / Noctty が判明した場合は SSH 越しでも自動的に Kitty を信頼し、VS Code / `xterm.js` の Sixel フォールバック保護と両立します。詳細は [`src/terminal/query.rs`](../../src/terminal/query.rs)）。
 
 | 端末エミュレータ | 自動検出プロトコル | 併用可能プロトコル | Kitty `t=s` (ローカル SHM) | Kitty `f=101` (JPEG 拡張) | 同期描画 (`?2026h`/`l`) | 備考・自動判定トリガー |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |

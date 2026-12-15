@@ -193,7 +193,7 @@ PKG_CONFIG_ALLOW_CROSS=1 PKG_CONFIG_PATH=/usr/lib/aarch64-linux-gnu/pkgconfig \
 ### ディストロ配布パッケージ ＆ musl スタティックビルド
 
 - **自己完結 `x86_64-unknown-linux-musl` バイナリ**: Alpine の `pixman-static` + `libxkbcommon-static` を静的リンクした musl バイナリを `./scripts/build_musl_static.sh`（[`packaging/musl/Dockerfile`](packaging/musl/Dockerfile)）で生成できます。
-- **Debian / Ubuntu (`.deb`)**: `./scripts/package_deb.sh target/release/termway v0.29.1 amd64 dist/` で `.deb` パッケージを生成できます（GitHub Releases でも配布）。
+- **Debian / Ubuntu (`.deb`)**: `./scripts/package_deb.sh target/release/termway v0.30.0 amd64 dist/` で `.deb` パッケージを生成できます（GitHub Releases でも配布）。
 - **Fedora / RHEL (`.rpm`) ・ Arch Linux (AUR)**: [`packaging/rpm/termway.spec`](packaging/rpm/termway.spec) および [`packaging/aur/PKGBUILD`](packaging/aur/PKGBUILD) を収録しています（詳細は [`packaging/README.md`](packaging/README.md)）。
 
 ---
@@ -456,7 +456,7 @@ command = "mount -o remount,rw /tmp/.X11-unix"
 本プロジェクトは要求仕様からシステム受入テストまでの厳密なトレーサビリティを確保して開発されており、単体テスト・結合テスト・ベンチマークテスト・E2Eシステムテストが整備されています。
 
 ```bash
-# 全テスト (単体・結合・ベンチマーク・E2E: 計198テスト + 無視指定のエンコーダベンチマーク 1 件) の実行
+# 全テスト (単体・結合・ベンチマーク・E2E: 計207テスト + 無視指定のエンコーダベンチマーク 1 件) の実行
 cargo test --release
 ```
 

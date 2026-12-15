@@ -5,7 +5,7 @@ All notable changes to **termway** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.30.0] - 2026-12-15
 
 ### Fixed
 - **Phase 40 (PTY Output / Shutdown Hardening & D-Bus Setup Timeout)**:
@@ -16,6 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Updated [`KeyboardParser`](src/protocol/keyboard.rs) to consume invalid UTF-8 bytes and interrupted/malformed CSI prefixes immediately instead of stalling short buffers, and ignored parameterized CSI `'c'` responses so stray DA replies cannot trigger `ShiftRight`.
   - Replaced loose substring scanning in `process_terminal_input` with strict byte-level `find_terminal_size_response` syntax/range validation gated to the 5s startup query window (`\x1b[16t`/`\x1b[14t`).
   - Unified raw-mode terminal probing under RAII `ProbeTermGuard` (and `ProbeShmGuard`) in [`src/terminal/query.rs`](src/terminal/query.rs), and integrated `XTVERSION` (`CSI > 0 q`) into `query_graphics_protocol_via_da` with `CACHED_XTVERSION` reuse so SSH sessions from Kitty/WezTerm/Ghostty/Noctty automatically trust Kitty graphics without falling back to Sixel while preserving VS Code/xterm.js Sixel fallback.
+
+### Changed
+- Bumped version to `0.30.0` and verified all 207 active tests (+ 1 ignored benchmark) across 20 Rust test suites.
 
 ## [0.29.1] - 2026-12-13
 
