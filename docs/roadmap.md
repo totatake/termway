@@ -346,9 +346,9 @@ Kitty グラフィックスプロトコルの標準仕様（RFC 1950 zlib 圧縮
 
 ---
 
-## 16. 開発計画と完了状況（v0.26.0〜v0.29.0 完了）
+## 16. 開発計画と完了状況（v0.26.0〜v0.29.1 完了）
 
-`v0.29.0` 時点でフェーズ 1〜39 はすべて完了済みです。以下は開発ロードマップの**ギャップに基づく計画**であり、完了したフェーズには実装済みバージョンを追記しています。
+`v0.29.1` 時点でフェーズ 1〜39（および WezTerm 向け Kitty 配置 ID 自動省略修正 `v0.29.1` / PR #1）はすべて完了済みです。以下は開発ロードマップの**ギャップに基づく計画**であり、完了したフェーズには実装済みバージョンを追記しています。
 
 ### 16.1 ギャップ監査（基準: v0.25.0 実測 / G-1〜G-9 は v0.26.0〜v0.29.0 で全項目解消済み）
 
@@ -439,12 +439,68 @@ flowchart LR
 
 ---
 
-## 17. 今後の展望 (Future Horizons)
+## 17. 次期ロードマップ（v0.30.0〜 計画：堅牢化・I/O 安全性・実運用最適化）
+
+`v0.29.1` 時点のソースコード監査およびコンテナ／VPS／SSH 越しの実運用知見から特定されたギャップに基づき、`v0.30.0` 以降のロードマップ（**フェーズ 40〜43**）を策定します。
+
+### 17.1 監査精査・実運用ギャップ一覧（基準: `v0.29.1` 実コード検証）
+
+| ID | 根拠 | 該当コード | 検証された事象・影響 |
+| :--- | :--- | :--- | :--- |
+| **G-10** | 静的監査 | [`src/backend/vectored.rs`](../src/backend/vectored.rs), [`src/backend/terminal.rs`](../src/backend/terminal.rs) | `writev_all` が `EAGAIN` + `poll` タイムアウト時に無制限リトライするため、PTY 閉塞や端末ハング時に `Drop::join()` が終了できなくなる（`INV-5` 脅威）。また `TerminalBackend` が `writev_all` の `Err` を無視し、非 `STDOUT` fd でも `stdout.lock()` を取得している |
+| **G-11** | 静的監査 | [`src/session/secret_bridge.rs`](../src/session/secret_bridge.rs) | `Connection::call` がタイムアウト無しで応答待ちループするため、ホスト D-Bus 無応答時に起動がハングし得る |
+| **G-12** | 静的監査 | [`src/protocol/keyboard.rs`](../src/protocol/keyboard.rs), [`src/compositor/mod.rs`](../src/compositor/mod.rs) | 不正 UTF-8 先頭バイトで `KeyboardParser::parse` が `None` を返し、`input_buffer <= 32B` のとき後続キー入力が実質停止する。また `>` 始まり等の不完全 CSI も 16B 未満で待機する |
+| **G-13** | 静的監査 | [`src/compositor/mod.rs`](../src/compositor/mod.rs) | `process_terminal_input` が `\x1b[6;` / `\x1b[4;` をバッファ任意位置から `find` で検索して `drain(start..end)` するため、入力混入・誤マッチ時に `apply_terminal_size` が解像度を破壊する恐れがある |
+| **G-14** | 監査 / 実運用 | [`src/terminal/query.rs`](../src/terminal/query.rs) | 各クエリ関数が個別に生 `tcsetattr`/`cfmakeraw`（panic 時未復元リスク）を行っており、また `query_graphics_protocol_via_da` が `XTVERSION` 未参照のため SSH 越し WezTerm 等では既定 Sixel へフォールバックする |
+| **G-15** | 実運用 | [`src/session/mod.rs`](../src/session/mod.rs) | `/tmp/.X11-unix` 未作成の素の Docker/Ubuntu コンテナで `XWayland::spawn` が `ENOENT` で失敗する（`/tmp` が書込可でもディレクトリ自動生成をしないため） |
+| **G-16** | 静的監査 | [`src/session/mod.rs`](../src/session/mod.rs) | `is_snap_command` が `PATH` 上の全同名ファイルを `read_to_string` で丸ごと読み込むため、巨大な ELF バイナリ等に対して無駄な I/O・メモリ消費が発生する |
+| **G-17** | 静的監査 | [`src/trace/writer.rs`](../src/trace/writer.rs) | `--no-default-features`（`zlib-ng` 無効）ビルド時に `.gz` 指定へ無圧縮 JSON をそのまま書き出してしまう |
+| **G-18** | 静的監査 | [`src/config.rs`](../src/config.rs) | `scale` に `TERMWAY_SCALE` 環境変数レイヤが無く ADR-0008 の 4 層規約（CLI > Env > File > Default）と不整合。`TERMWAY_KITTY_PLACEMENT_ID` の `config.toml` 対応も未統一 |
+| **G-19** | 静的監査 | [`src/display/damage.rs`](../src/display/damage.rs), [`src/compositor/state.rs`](../src/compositor/state.rs) | 境界外タイル `current_hash = 0` フォールバックの仕様コメント不足、および `surface_for_x11` における複数 X11 ウィンドウ時のヒューリスティック改善余地 |
+
+### 17.2 フェーズ計画（フェーズ 40〜43）
+
+#### v0.30.0 — 信頼性・I/O 堅牢化・入力パーサ厳格化
+
+プロセス無応答ハングの根絶、入力パーサ・端末応答デコードの安全性確立、および SSH/プローブ統合を行います。
+
+| フェーズ | 項目 | 優先度 | 期待効果 | ステータス |
+| :--- | :--- | :---: | :--- | :--- |
+| **フェーズ 40**（PTY 出力・シャットダウン堅牢化 ＆ D-Bus タイムアウト） | `writev_all` に `EAGAIN` 待機上限（時間/回数ベース）および終了要求フラグ連動キャンセルを導入し、`TerminalBackend::drop` での永久ハングを解消（`INV-5` 強化）。併せて書込エラー時のログ・ドロップ計上と非 `STDOUT` fd 時の不要 `stdout.lock()` 整理、`secret_bridge::Connection::call` への `SO_RCVTIMEO` タイムアウト付与を実施（G-10, G-11） | 最優先 | PTY 閉塞・tmux detach・D-Bus ハング時でも確実にシグナル終了・端末復元可能に | 計画済み |
+| **フェーズ 41**（端末入力／応答パーサ厳格化 ＆ プローブ統合） | `KeyboardParser` で不正 UTF-8 先頭バイト（および非 UTF-8 ゴミバイト）を 1 バイト消費するリカバリを追加。`process_terminal_input` の `\x1b[6;...t` / `\x1b[4;...t` 応答パーサを厳格化（数値パラメータ検証・起動時クエリ応答ウィンドウ限定・正当範囲外値の拒否）（G-12, G-13）。さらに [`src/terminal/query.rs`](../src/terminal/query.rs) のプローブ用 Raw モード復元を RAII ガード化し、`XTVERSION` (`CSI > 0 q`) を用いたプローブ統合により SSH 越し WezTerm/Kitty/Ghostty の Kitty 自動信頼に対応（G-14） | 最優先 | 不正バイトによるキー入力スタックと解像度誤破壊を根絶し、SSH 越し Kitty 自動判定精度を向上 | 計画済み |
+
+#### v0.31.0 — コンテナ/VPS 実運用・設定一貫性・周辺堅牢化
+
+Docker/Container Manager や VPS での実運用摩擦を解消し、設定解決規約・フォールバック出力の一貫性を完成させます。
+
+| フェーズ | 項目 | 優先度 | 期待効果 | ステータス |
+| :--- | :--- | :---: | :--- | :--- |
+| **フェーズ 42**（コンテナ XWayland 自動整備・Snap 判定最適化・`.gz` 正規化・設定統一） | `check_x11_unix_writability` にて `/tmp/.X11-unix` 不在かつ `/tmp` 書込可なら `0o1777` で自動作成（`ensure_x11_unix_dir`）（G-15）。`is_snap_command` を ELF マジック除外＋先頭 4KB 読込へ最適化（G-16）。`trace/writer.rs` の `--no-default-features` 時も `miniz_oxide` の正規 GZIP フレーミング（RFC 1952 ヘッダ＋CRC32＋ISIZE）で `.gz` を生成（G-17）。`config.rs` に `TERMWAY_SCALE` と `kitty_placement_id`（`config.toml`）を追加して [ADR-0008](adr/0008-config-file-precedence.md) に完全整合し、境界外タイルハッシュ仕様コメント明確化・`surface_for_x11` 多ウィンドウ整合チェックを実施（G-18, G-19） | 高 | Synology Docker 等素のコンテナでの XWayland 即時起動、起動時巨大バイナリ読込回避、`--no-default-features` での `.gz` 破損根絶、設定解決 4 層の完全統一 | 計画済み |
+
+#### v0.32.0 以降 — GPU 実用成熟化 ＆ 継続的品質検証
+
+| フェーズ | 項目 | 優先度 | 期待効果 | ステータス |
+| :--- | :--- | :---: | :--- | :--- |
+| **フェーズ 43**（`--gpu` 実機ベンチマーク ＆ 継続的ファジング拡張） | 実 GPU（Intel/AMD/NVIDIA + `/dev/dri/renderD128`）環境で Wayland 3D/dmabuf クライアントを用いた `--gpu` リードバック動作検証・性能計測レポートを `docs/reports/` へ整備。併せて `fuzz/` に `process_terminal_input`（端末応答 + キーボード + Paste 混在ストリーム）ターゲットを追加し CI 連動（スモーク実行） | 中 | GPU 搭載環境向け `--gpu` モードの実機保証と入力境界リグレッションの自動抑止 | 計画済み |
+
+### 17.3 実施順序と依存関係
+
+```mermaid
+flowchart LR
+    P40["P40: writev/D-Bus タイムアウト (G-10, G-11)"] --> P41["P41: 入力/応答パーサ厳格化 & プローブ統合 (G-12..G-14)"]
+    P40 --> P42["P42: コンテナX11 / Snap / .gz / 設定統一 (G-15..G-19)"]
+    P41 --> P43["P43: GPU 実機検証 & ファジング拡張"]
+    P42 --> P43
+```
+
+---
+
+## 18. 今後の展望 (Future Horizons)
 
 | テーマ | 概要 | 期待される価値 |
 | :--- | :--- | :--- |
-| **Direct Scanout / DRM バックエンド探索** | ヘッドレス/仮想端末に加え、DRM/KMS 直接描画バックエンドの実験的検討（[16.5](#165-意図的に後回しとする項目) の方針により P39 完了後に再評価） | 端末を介さないベアメタル/コンソール環境での直接GUI動作 |
-| **ローカル接続時の高速バイパス（Kitty SHM `t=s` ＆ 無圧縮 `f=32` 検証）** | ローカル端末環境（非 SSH）における Kitty POSIX 共有メモリ転送（`t=s`）の優先活用、および無圧縮 `f=32`（`--no-compress`）との性能比較検証。**フェーズ 33** として計画中 | 帯域制限・Base64 負荷・zlib 圧縮時間を排したローカル環境での極小描画レイテンシの実現 |
+| **Direct Scanout / DRM バックエンド探索** | ヘッドレス/仮想端末に加え、DRM/KMS 直接描画バックエンドの実験的検討（[16.5](#165-意図的に後回しとする項目) の方針により独立モードとして将来検討） | 端末を介さないベアメタル/コンソール環境での直接GUI動作 |
+| **Wayland 経由リモートクリップボード／マルチモニター** | 複数 `wl_output` 仮想出力や仮想モニター分割の検討（`--virtual-size` 単一仮想デスクトップからの発展） | 広画面マルチディスプレイ端末環境でのさらなる作業効率化 |
 | **次世代圧縮アルゴリズム（Zstandard / LZ4 等）の検証** | Kitty 規格外（RFC 1950 zlib 以外）の超高速圧縮方式（Zstandard / LZ4 / QOI 等）のフィージビリティ調査。端末エミュレータ側の標準規格拡張やカスタム拡張ハンドシェイクの可能性を検証（[16.5](#165-意図的に後回しとする項目) の方針により標準化観測のみ） | zlib を超える極小圧縮遅延（GB/s 級）の実現可能性の模索 |
 
 
