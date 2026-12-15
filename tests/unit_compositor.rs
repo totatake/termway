@@ -3014,3 +3014,137 @@ fn test_phase37_ime_preedit_hud_and_pointer_capture() {
     assert!(state.expire_ime_commit_flash());
     assert!(state.ime_preedit.is_none());
 }
+
+#[test]
+fn test_unpremultiply_rgba_in_place() {
+    use termway::compositor::renderer::unpremultiply_rgba_in_place;
+
+    let mut px = [
+        0, 0, 0, 0, // fully transparent: untouched
+        10, 20, 30, 255, // opaque: untouched
+        23, 26, 32, 128, // ~50%: doubled
+        200, 0, 0, 100, // invalid premultiplied (c > a): clamped
+    ];
+    unpremultiply_rgba_in_place(&mut px);
+    assert_eq!(&px[0..4], &[0, 0, 0, 0]);
+    assert_eq!(&px[4..8], &[10, 20, 30, 255]);
+    assert_eq!(&px[8..12], &[46, 52, 64, 128]);
+    assert_eq!(&px[12..16], &[255, 0, 0, 100]);
+
+    // Exact rounded division for every (alpha, channel) pair.
+    for a in 1u32..=254 {
+        for c in 0u32..=255 {
+            let mut p = [c as u8, 0, 0, a as u8];
+            unpremultiply_rgba_in_place(&mut p);
+            assert_eq!(p[0] as u32, ((c * 255 + a / 2) / a).min(255), "a={a} c={c}");
+        }
+    }
+
+    // Round trip through premultiplication stays within the 8-bit quantization error.
+    for a in 1u32..=254 {
+        for c in 0u32..=255 {
+            let mut p = [((c * a + 127) / 255) as u8, 0, 0, a as u8];
+            unpremultiply_rgba_in_place(&mut p);
+            let tolerance = 255 / (2 * a) + 1;
+            assert!(
+                (p[0] as i32 - c as i32).unsigned_abs() <= tolerance,
+                "a={a} c={c} got={}",
+                p[0]
+            );
+        }
+    }
+}
+
+#[test]
+fn test_transparent_render_clears_to_alpha_zero() {
+    use smithay::utils::{Point, Size};
+    use termway::compositor::window::ManagedWindow;
+
+    let display = Display::<TermwayState>::new().expect("Failed to create Wayland Display");
+    let dh = display.handle();
+    let mut state = TermwayState::new(&dh, 400, 300, true);
+    state.show_splash = false;
+    state.wm.windows.push(ManagedWindow::new_dummy(
+        1,
+        "Test App".into(),
+        Point::from((50, 50)),
+        Size::from((200, 150)),
+    ));
+    let alpha_at = |pixels: &[u8], x: usize, y: usize| pixels[(y * 400 + x) * 4 + 3];
+
+    // Default: opaque frame everywhere.
+    let mut renderer = TermwayRenderer::new(400, 300).unwrap();
+    let pixels = renderer.render(&state).unwrap();
+    assert!(pixels.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
+
+    // Transparent: empty desktop and the surface-less window body are alpha 0,
+    // while server-side decorations stay opaque.
+    let mut renderer = TermwayRenderer::new(400, 300).unwrap();
+    renderer.set_transparent(true);
+    let pixels = renderer.render(&state).unwrap();
+    assert_eq!(alpha_at(pixels, 5, 5), 0);
+    assert_eq!(alpha_at(pixels, 395, 295), 0);
+    assert_eq!(alpha_at(pixels, 150, 125), 0);
+    let px = pixels.as_chunks::<4>().0;
+    assert!(px.iter().any(|p| p[3] == 255));
+    assert!(px.iter().all(|p| p[3] == 0 || p[3] == 255));
+}
+
+#[test]
+fn test_transparent_surfaceless_window_does_not_punch_through_windows_below() {
+    use smithay::utils::{Point, Size};
+    use termway::compositor::window::ManagedWindow;
+
+    let display = Display::<TermwayState>::new().expect("Failed to create Wayland Display");
+    let dh = display.handle();
+    let mut state = TermwayState::new(&dh, 400, 300, true);
+    state.show_splash = false;
+    // A's title bar spans y 27..50; B (on top, no buffer yet) has its body over part of it.
+    state.wm.windows.push(ManagedWindow::new_dummy(
+        1,
+        "A".into(),
+        Point::from((50, 50)),
+        Size::from((200, 150)),
+    ));
+    state.wm.windows.push(ManagedWindow::new_dummy(
+        2,
+        "B".into(),
+        Point::from((100, 30)),
+        Size::from((100, 100)),
+    ));
+
+    let mut renderer = TermwayRenderer::new(400, 300).unwrap();
+    renderer.set_transparent(true);
+    let pixels = renderer.render(&state).unwrap();
+    // Inside B's body, on A's opaque title bar.
+    assert_eq!(pixels[(40 * 400 + 150) * 4 + 3], 255);
+}
+
+#[test]
+fn test_transparent_render_clears_previous_frame() {
+    use smithay::utils::{Point, Size};
+    use termway::compositor::window::ManagedWindow;
+
+    let display = Display::<TermwayState>::new().expect("Failed to create Wayland Display");
+    let dh = display.handle();
+    let mut state = TermwayState::new(&dh, 400, 300, true);
+    state.show_splash = false;
+    state.wm.windows.push(ManagedWindow::new_dummy(
+        1,
+        "Test App".into(),
+        Point::from((50, 50)),
+        Size::from((200, 150)),
+    ));
+    let alpha_at = |pixels: &[u8], x: usize, y: usize| pixels[(y * 400 + x) * 4 + 3];
+
+    // The in-place conversion relies on every frame starting from a full clear.
+    let mut renderer = TermwayRenderer::new(400, 300).unwrap();
+    renderer.set_transparent(true);
+    let pixels = renderer.render(&state).unwrap();
+    assert_eq!(alpha_at(pixels, 150, 40), 255); // title bar (y 27..50)
+
+    state.wm.windows[0].loc = Point::from((50, 120));
+    let pixels = renderer.render(&state).unwrap();
+    assert_eq!(alpha_at(pixels, 150, 40), 0); // old title bar is gone
+    assert_eq!(alpha_at(pixels, 150, 110), 255); // new title bar (y 97..120)
+}

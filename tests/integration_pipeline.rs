@@ -500,3 +500,41 @@ fn test_cli_config_file_precedence_and_query_dump() {
         stdout
     );
 }
+
+#[test]
+fn test_cli_transparent_warns_on_stderr_when_alpha_is_unavailable() {
+    let binary = env!("CARGO_BIN_EXE_termway");
+    // Isolate from the developer's environment and config.toml (e.g. `jpeg = true`).
+    let empty_config = tempfile::NamedTempFile::new().expect("create empty config file");
+    let config_path = empty_config.path().to_str().unwrap();
+    // A missing command makes termway exit right after the protocol choice, before the compositor.
+    let run = |args: &[&str]| {
+        let output = std::process::Command::new(binary)
+            .env_remove("TERMWAY_KITTY_JPEG")
+            .env_remove("TERMWAY_CONFIG")
+            .args(["--config", config_path])
+            .args(args)
+            .args(["--", "termway-no-such-command-for-test"])
+            .output()
+            .expect("execute termway");
+        assert_eq!(output.status.code(), Some(127));
+        String::from_utf8_lossy(&output.stderr).into_owned()
+    };
+
+    let stderr = run(&["--transparent", "--sixel"]);
+    assert!(
+        stderr.contains("--transparent requires the Kitty graphics protocol"),
+        "stderr: {}",
+        stderr
+    );
+
+    let stderr = run(&["--transparent", "--kitty", "--jpeg"]);
+    assert!(
+        stderr.contains("--jpeg is disabled with --transparent"),
+        "stderr: {}",
+        stderr
+    );
+
+    let stderr = run(&["--transparent", "--kitty"]);
+    assert!(!stderr.contains("Warning"), "stderr: {}", stderr);
+}

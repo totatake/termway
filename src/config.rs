@@ -87,6 +87,7 @@ pub struct CliOverrides {
     pub no_compress: Option<bool>,
     pub pixel_mouse: Option<bool>,
     pub enable_wm: Option<bool>,
+    pub transparent: Option<bool>,
     pub hud: Option<bool>,
     pub adaptive: Option<bool>,
     pub profile: Option<bool>,
@@ -125,6 +126,7 @@ pub struct FileConfig {
     /// `Some(Some(true/false))` or `Some(None)` (`"auto"`).
     pub pixel_mouse: Option<Option<bool>>,
     pub enable_wm: Option<bool>,
+    pub transparent: Option<bool>,
     pub hud: Option<bool>,
     pub adaptive: Option<bool>,
     pub profile: Option<bool>,
@@ -485,6 +487,7 @@ pub fn parse_config_str(content: &str, path: &Path) -> Result<FileConfig> {
             "no_compress" => as_bool(&val, "no_compress").map(|b| cfg.no_compress = Some(b)),
             "pixel_mouse" => as_tri_bool(&val, "pixel_mouse").map(|v| cfg.pixel_mouse = Some(v)),
             "enable_wm" => as_bool(&val, "enable_wm").map(|b| cfg.enable_wm = Some(b)),
+            "transparent" => as_bool(&val, "transparent").map(|b| cfg.transparent = Some(b)),
             "hud" => as_bool(&val, "hud").map(|b| cfg.hud = Some(b)),
             "adaptive" => as_bool(&val, "adaptive").map(|b| cfg.adaptive = Some(b)),
             "profile" => as_bool(&val, "profile").map(|b| cfg.profile = Some(b)),
@@ -907,6 +910,20 @@ where
         source: wm_src,
     });
 
+    // 14b. transparent
+    let (transparent, transparent_src) = if let Some(t) = cli.transparent {
+        (t, ConfigSource::Cli("--transparent"))
+    } else if let Some(t) = file_cfg.transparent {
+        (t, file_src(&loaded_path))
+    } else {
+        (false, ConfigSource::Default)
+    };
+    entries.push(ResolvedEntry {
+        key: "transparent",
+        value: transparent.to_string(),
+        source: transparent_src,
+    });
+
     // 15. hud
     let (hud, hud_src) = if let Some(h) = cli.hud {
         (h, ConfigSource::Cli("--hud"))
@@ -1151,6 +1168,7 @@ where
         fps,
         scale,
         enable_wm,
+        transparent,
         use_sixel: protocol == ProtocolChoice::Sixel,
         use_jpeg,
         jpeg_quality,

@@ -62,6 +62,8 @@ pub struct EngineConfig {
     pub fps: u32,
     pub scale: f64,
     pub enable_wm: bool,
+    /// Keep window alpha up to the terminal (Kitty only; disables partial overlays and JPEG).
+    pub transparent: bool,
     pub use_sixel: bool,
     pub use_jpeg: Option<bool>,
     pub jpeg_quality: Option<u8>,
@@ -150,6 +152,7 @@ impl Default for EngineConfig {
             fps,
             scale: 1.0,
             enable_wm: true,
+            transparent: false,
             use_sixel: false,
             use_jpeg: None,
             jpeg_quality: None,
@@ -374,10 +377,21 @@ impl TermwayCompositor {
             ));
         }
 
+        // Sixel has no alpha channel, so transparency only applies to Kitty (main.rs warns).
+        let transparent = config.transparent && !config.use_sixel;
+
         // 3. Initialize Pixman Offscreen Renderer
-        let renderer = TermwayRenderer::new(width, height)?;
+        let mut renderer = TermwayRenderer::new(width, height)?;
+        renderer.set_transparent(transparent);
 
         // 4. Initialize Terminal Output Backend
+        // JPEG (f=101) has no alpha channel: in transparent mode a JPEG request is dropped before
+        // the transfer-mode chain, so SHM / --no-compress / zlib keep their usual precedence.
+        let jpeg_request = if transparent {
+            Some(false)
+        } else {
+            config.use_jpeg
+        };
         let (use_jpeg, jpeg_quality, use_shm, no_compress) = if config.use_sixel {
             (false, 75, false, false)
         } else {
@@ -387,7 +401,7 @@ impl TermwayCompositor {
                     .and_then(|v| v.trim().parse::<u8>().ok())
                     .unwrap_or(75)
             });
-            if config.use_jpeg == Some(true) {
+            if jpeg_request == Some(true) {
                 (true, q, false, false)
             } else if config.use_shm == Some(true) {
                 (false, q, true, false)
@@ -397,15 +411,14 @@ impl TermwayCompositor {
             {
                 (false, q, true, false)
             } else {
-                let j = config
-                    .use_jpeg
-                    .unwrap_or_else(crate::terminal::query_kitty_jpeg_support);
+                let j = jpeg_request.unwrap_or_else(crate::terminal::query_kitty_jpeg_support);
                 (j, q, false, false)
             }
         };
         let mut backend = TerminalBackend::new(term_size, config.use_sixel, use_jpeg, jpeg_quality);
         backend.set_kitty_shm(use_shm);
         backend.set_kitty_no_compress(no_compress);
+        backend.set_kitty_transparent(transparent);
         if !config.use_sixel {
             let placement_id = crate::terminal::query::query_kitty_placement_id();
             backend.set_kitty_placement_id(placement_id);

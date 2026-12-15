@@ -201,6 +201,53 @@ no_osc52 = true
 }
 
 #[test]
+fn test_transparent_precedence_cli_file_default() {
+    let file_path = PathBuf::from("/tmp/termway-transparent.toml");
+    let no_env = |_: &str| None;
+    let source_of = |r: &termway::config::ResolvedConfig| {
+        r.entries
+            .iter()
+            .find(|e| e.key == "transparent")
+            .map(|e| e.source.clone())
+            .expect("transparent entry should exist")
+    };
+
+    // Default: off
+    let r = resolve_config_with(&CliOverrides::default(), no_env, None).unwrap();
+    assert!(!r.config.transparent);
+    assert_eq!(source_of(&r), ConfigSource::Default);
+
+    // File > Default
+    let r = resolve_config_with(
+        &CliOverrides::default(),
+        no_env,
+        Some((file_path.clone(), "transparent = true\n")),
+    )
+    .unwrap();
+    assert!(r.config.transparent);
+    assert_eq!(source_of(&r), ConfigSource::File(file_path.clone()));
+
+    // CLI > File
+    let cli = CliOverrides {
+        transparent: Some(true),
+        ..Default::default()
+    };
+    let r = resolve_config_with(
+        &cli,
+        no_env,
+        Some((file_path.clone(), "transparent = false\n")),
+    )
+    .unwrap();
+    assert!(r.config.transparent);
+    assert_eq!(source_of(&r), ConfigSource::Cli("--transparent"));
+
+    let err = parse_config_str("transparent = 1", &file_path)
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("transparent"));
+}
+
+#[test]
 fn test_default_config_path_selection() {
     let mut env1 = HashMap::new();
     env1.insert("XDG_CONFIG_HOME", "/tmp/custom_xdg");

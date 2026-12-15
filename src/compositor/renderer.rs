@@ -27,12 +27,47 @@ use super::state::TermwayState;
 use super::window::WindowSurface;
 use crate::error::TermwayError;
 
+const OPAQUE_BACKGROUND: Color32F = Color32F::new(0.08, 0.08, 0.10, 1.0);
+
+/// `UNPREMULTIPLY[a][c]` = round(c * 255 / a), clamped to 255. Built at compile time (64 KiB)
+/// so the per-frame conversion does table lookups instead of three divisions per pixel.
+static UNPREMULTIPLY: [[u8; 256]; 256] = {
+    let mut table = [[0u8; 256]; 256];
+    let mut a = 1;
+    while a < 256 {
+        let mut c = 0;
+        while c < 256 {
+            let v = (c * 255 + a / 2) / a;
+            table[a][c] = if v > 255 { 255 } else { v as u8 };
+            c += 1;
+        }
+        a += 1;
+    }
+    table
+};
+
+/// Converts premultiplied RGBA pixels (Pixman's native layout) to straight RGBA in place,
+/// as Kitty `f=32` expects. Fully transparent and fully opaque pixels are left untouched.
+pub fn unpremultiply_rgba_in_place(pixels: &mut [u8]) {
+    for px in pixels.as_chunks_mut::<4>().0 {
+        let a = px[3];
+        if a == 0 || a == 255 {
+            continue;
+        }
+        let row = &UNPREMULTIPLY[a as usize];
+        for c in &mut px[..3] {
+            *c = row[*c as usize];
+        }
+    }
+}
+
 pub struct TermwayRenderer {
     renderer: PixmanRenderer,
     buffer: pixman::Image<'static, 'static>,
     decoration_renderer: DecorationRenderer,
     width: u32,
     height: u32,
+    transparent: bool,
 }
 
 impl TermwayRenderer {
@@ -49,7 +84,13 @@ impl TermwayRenderer {
             decoration_renderer,
             width,
             height,
+            transparent: false,
         })
+    }
+
+    /// Clears to alpha 0 and emits straight (non-premultiplied) alpha instead of an opaque frame.
+    pub fn set_transparent(&mut self, transparent: bool) {
+        self.transparent = transparent;
     }
 
     pub fn resize(&mut self, width: u32, height: u32) -> crate::error::Result<()> {
@@ -305,11 +346,16 @@ impl TermwayRenderer {
         // 2. Render passes:
         // Consolidate background clear, surface rendering, popups, and fallbacks into minimal passes.
         // Re-binding is only done when SSD decorations require direct raw buffer access.
+        let background = if self.transparent {
+            Color32F::TRANSPARENT
+        } else {
+            OPAQUE_BACKGROUND
+        };
         let mut target = self.renderer.bind(&mut self.buffer)?;
         let mut frame = self
             .renderer
             .render(&mut target, phys_size, Transform::Normal)?;
-        frame.clear(Color32F::new(0.08, 0.08, 0.10, 1.0), &[screen_damage])?;
+        frame.clear(background, &[screen_damage])?;
 
         // 3. Draw managed windows in strict bottom-to-top Z-order
         for layer in &managed_layers {
@@ -318,11 +364,13 @@ impl TermwayRenderer {
             if let Some((ref elems, ref win_clips)) = layer.surface_layer {
                 draw_render_elements(&mut frame, scale, elems, win_clips)
                     .map_err(|e| TermwayError::Renderer(format!("{:?}", e)))?;
-            } else if window.x11_shape.is_none() {
+            } else if window.x11_shape.is_none() && !self.transparent {
+                // Opaque placeholder until the first buffer. In transparent mode a clear would
+                // punch an alpha-0 hole through the windows below, so the body is left as is.
                 let win_clip: Rectangle<i32, Physical> =
                     Rectangle::new(to_phys(window.loc), to_phys_size(window.size));
                 if let Some(clipped) = win_clip.intersection(screen_damage) {
-                    frame.clear(Color32F::new(0.08, 0.08, 0.10, 1.0), &[clipped])?;
+                    frame.clear(background, &[clipped])?;
                 }
             }
 
@@ -397,6 +445,13 @@ impl TermwayRenderer {
         // 3. Extract RGBA pixel slice
         let stride = self.buffer.stride();
         let data_ptr = unsafe { self.buffer.data() };
+        if self.transparent {
+            // In place is safe: every frame clears the whole screen, so no pixel is converted twice.
+            let pixels = unsafe {
+                std::slice::from_raw_parts_mut(data_ptr as *mut u8, (self.height as usize) * stride)
+            };
+            unpremultiply_rgba_in_place(pixels);
+        }
         let slice = unsafe {
             std::slice::from_raw_parts(data_ptr as *const u8, (self.height as usize) * stride)
         };

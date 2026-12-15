@@ -18,7 +18,7 @@
 | :--- | :--- |
 | [guides/usage.md](guides/usage.md) | 利用ガイド（端末互換性・CLI オプション・`TERMWAY_*` 環境変数・ショートカット・Perfetto 手順・WSL2 FAQ） |
 | [guides/terminal-matrix.md](guides/terminal-matrix.md) | 端末互換性マトリクス（Kitty / Ghostty / WezTerm / Foot / Windows Terminal / VS Code / iTerm2 × プロトコル・マウス・OSC 対応表と推奨設定） |
-| [adr/README.md](adr/README.md) | Architecture Decision Records（`ADR-0001`〜`ADR-0008`） |
+| [adr/README.md](adr/README.md) | Architecture Decision Records（`ADR-0001`〜`ADR-0009`） |
 | [design/README.md](design/README.md) | 大型サブシステム設計パック（[pipeline/](design/pipeline/README.md) / [trace/](design/trace/README.md)） |
 | [reports/README.md](reports/README.md) | テスト実行ログ・ベンチマーク評価レポート（[test-results.md](reports/test-results.md) 等） |
 | `assets/` | README 等で参照するデモ GIF（`assets/demo.gif`）等のメディア資産 |
