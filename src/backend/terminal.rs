@@ -481,10 +481,13 @@ impl TerminalBackend {
                                 .set_no_compress(serial_no_compress.load(Ordering::Relaxed));
                             kitty_stream
                                 .set_placement_id(serial_placement_id.load(Ordering::Relaxed));
-                            // Translucent overlays would blend with the stale base image.
-                            if serial_transparent.load(Ordering::Relaxed) {
+                            // Translucent overlays would blend with the stale base image:
+                            // tiles replace them where the frame can be tiled.
+                            let transparent = serial_transparent.load(Ordering::Relaxed);
+                            if transparent {
                                 kitty_stream.set_enable_partial(false);
                             }
+                            kitty_stream.set_tiled(transparent);
                             kitty_stream.set_jpeg_subsampling(
                                 crate::protocol::JpegSubsampling::from_u8(
                                     serial_jpeg_sub.load(Ordering::Relaxed),
@@ -564,7 +567,8 @@ impl TerminalBackend {
 
                         let mut clear_seq = String::new();
                         if job.needs_clear {
-                            if use_sixel {
+                            // Transparent mode never places the overlay `i=2`.
+                            if use_sixel || serial_transparent.load(Ordering::Relaxed) {
                                 clear_seq.push_str("\x1b[2J\x1b[H");
                             } else {
                                 clear_seq.push_str("\x1b[2J\x1b[H\x1b_Ga=d,d=i,i=2,q=2\x1b\\");
@@ -892,10 +896,13 @@ impl TerminalBackend {
                         kitty_stream.set_use_shm(encode_shm.load(Ordering::Relaxed));
                         kitty_stream.set_no_compress(encode_no_compress.load(Ordering::Relaxed));
                         kitty_stream.set_placement_id(encode_placement_id.load(Ordering::Relaxed));
-                        // Translucent overlays would blend with the stale base image.
-                        if encode_transparent.load(Ordering::Relaxed) {
+                        // Translucent overlays would blend with the stale base image:
+                        // tiles replace them where the frame can be tiled.
+                        let transparent = encode_transparent.load(Ordering::Relaxed);
+                        if transparent {
                             kitty_stream.set_enable_partial(false);
                         }
+                        kitty_stream.set_tiled(transparent);
                         kitty_stream.set_jpeg_subsampling(
                             crate::protocol::JpegSubsampling::from_u8(
                                 encode_jpeg_sub.load(Ordering::Relaxed),
@@ -976,7 +983,8 @@ impl TerminalBackend {
 
                     let mut clear_seq = String::new();
                     if job.needs_clear {
-                        if use_sixel {
+                        // Transparent mode never places the overlay `i=2`.
+                        if use_sixel || encode_transparent.load(Ordering::Relaxed) {
                             clear_seq.push_str("\x1b[2J\x1b[H");
                         } else {
                             clear_seq.push_str("\x1b[2J\x1b[H\x1b_Ga=d,d=i,i=2,q=2\x1b\\");
