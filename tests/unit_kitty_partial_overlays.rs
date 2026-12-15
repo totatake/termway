@@ -16,7 +16,7 @@ use base64::Engine;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 use termway::display::{DamageRect, DamageTracker};
-use termway::protocol::kitty::IMAGE_ID_TILE_BASE;
+use termway::protocol::kitty::{IMAGE_ID_CANVAS, IMAGE_ID_TILE_BASE};
 use termway::protocol::KittyStreamEncoder;
 
 // Real geometry of the user's terminal: 257x58 cells of 10x23 px.
@@ -2394,6 +2394,35 @@ fn test_kitty_tiled_tile_may_turn_fully_transparent() {
         let sent = rig.aligned(&px, SMALL, Some(&damage), false, "visible again");
         assert_eq!((sent.images, sent.dummies), (vec![20], vec![]));
     }
+}
+
+/// The base image sent with the public full-frame call is tracked like the one `encode_frame_into`
+/// sends: the tiles that follow neutralize it, and it neutralizes the tiles it covers.
+#[test]
+fn test_kitty_tiled_tracks_base_image_of_fullscreen_call() {
+    let mut enc = tiled_encoder(false);
+    let px = noise(160, 40, 1);
+    let mut out = Vec::new();
+    let sent = |out: &[u8], ctx| images_and_dummies(&commands(out), true, ctx);
+
+    enc.encode_fullscreen_frame_into(&px, 160, 40, 40, 10, IMAGE_ID_CANVAS, &mut out);
+    assert_eq!(sent(&out, "base"), (vec![1], vec![]));
+    enc.encode_frame_into(&px, 160, 40, 40, 10, 4, 4, None, false, &mut out);
+    assert_eq!(sent(&out, "tiles over the base"), (tile_ids(0..9), vec![1]));
+
+    enc.encode_fullscreen_frame_into(&px, 160, 40, 40, 10, IMAGE_ID_CANVAS, &mut out);
+    assert_eq!(sent(&out, "base over the tiles"), (vec![1], tile_ids(0..9)));
+    enc.encode_fullscreen_frame_into(&px, 160, 40, 40, 10, IMAGE_ID_CANVAS, &mut out);
+    assert_eq!(sent(&out, "base again"), (vec![1], vec![]));
+
+    // Another image id is not the base: it leaves the base and the tiles alone.
+    enc.encode_frame_into(&px, 160, 40, 40, 10, 4, 4, None, false, &mut out);
+    assert_eq!(sent(&out, "tiles again"), (tile_ids(0..9), vec![1]));
+    enc.encode_fullscreen_frame_into(&px, 160, 40, 40, 10, 5, &mut out);
+    assert_eq!(sent(&out, "another image"), (vec![5], vec![]));
+    let damage = [rect(70, 20, 10, 5)];
+    enc.encode_frame_into(&px, 160, 40, 40, 10, 4, 4, Some(&damage), false, &mut out);
+    assert_eq!(sent(&out, "tiles, damage"), (vec![20], vec![]));
 }
 
 /// Tiles never lie over another image: re-placed frame after frame without the placement id, each

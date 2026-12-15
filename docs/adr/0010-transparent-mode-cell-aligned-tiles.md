@@ -156,6 +156,7 @@ ADR-0009 の透過モードでは、半透明のオーバーレイが古いベ�
 * `test_kitty_tiled_resize_resends_and_neutralizes_tiles_out_of_the_grid`: グリッドの縮小・拡大、セルサイズだけの変化、同じピクセルサイズで別のセル分割への変化を、`needs_clear` の有無の両方で検証する。
 * `test_kitty_tiled_shm_and_jpeg_frames_stay_full_frames`、`test_kitty_tiled_unaligned_frames_stay_full_frames`、`test_kitty_tiled_more_than_1024_tiles_stay_full_frames`: §2.3 の条件を満たさないフレームが `i=1` の全画面フレームのままであること、1024 タイルちょうどはタイルで送られることを検証する。
 * `test_kitty_tiled_switches_to_unaligned_frames_and_back`、`test_kitty_full_frame_to_tiles_with_needs_clear`、`test_kitty_tiled_replaces_base_image_and_overlays`: 全画面フレームとタイルの切替で、相手のモードが残した画像（タイル、`i=1`、オーバーレイ `i=2`）が新しい画像の後に 1 度だけダミーで無効化されることを検証する。
+* `test_kitty_tiled_tracks_base_image_of_fullscreen_call`: 公開メソッド `encode_fullscreen_frame_into` で送ったベース画像（`i=1`）も `encode_frame_into` のものと同じく追跡され、続くタイルがそれを無効化し、逆にベース画像の再送がタイルを無効化すること、他の画像 ID はベース画像として扱われないことを検証する。
 * `test_kitty_tiled_without_placement_id`、`test_wezterm_tiles_without_placement_id_keep_one_image_per_cell`: `p=` を省略した出力に `p=` が現れないこと、WezTerm セルモデル（`WezCells`）で各セルの画像が常に 1 個であることを検証する。
 * `test_kitty_tiled_tile_may_turn_fully_transparent`: 全ピクセルがアルファ 0 になったタイルと、その後に再び表示されるタイルを検証する。
 * `test_kitty_tiled_bandwidth_stays_close_to_opaque_overlays`: 16x4 タイルのバイト数が、文字入力とポインタ移動で不透明オーバーレイの 1.5 倍以内、スクロールで +15% 以内、カーソル点滅 + 時計で 2.5 倍以内かつ +1.5 kB/frame 以内であることを検証する。

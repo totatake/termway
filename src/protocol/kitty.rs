@@ -1084,13 +1084,6 @@ impl KittyStreamEncoder {
             stale_overlays,
             output,
         );
-        self.canvas_placed = true;
-        // A frame that left tiled mode: the tiles would stay over the new base.
-        for n in 0..self.tiles_placed {
-            self.write_transparent_overlay(IMAGE_ID_TILE_BASE + n as u32, output);
-        }
-        self.tiles_placed = 0;
-        self.tile_geometry = None;
         false
     }
 
@@ -1366,6 +1359,7 @@ impl KittyStreamEncoder {
                         self.write_transparent_overlay(IMAGE_ID_SUBIMAGE + k as u32, output);
                     }
                 }
+                self.base_image_sent(image_id, output);
                 return;
             }
         }
@@ -1475,6 +1469,21 @@ impl KittyStreamEncoder {
                 self.write_transparent_overlay(IMAGE_ID_SUBIMAGE + k as u32, output);
             }
         }
+        self.base_image_sent(image_id, output);
+    }
+
+    /// Records a full frame sent as the base image, whichever call sent it, and neutralizes the
+    /// tiles a frame that left tiled mode would leave over it.
+    fn base_image_sent(&mut self, image_id: u32, output: &mut Vec<u8>) {
+        if image_id != IMAGE_ID_CANVAS {
+            return;
+        }
+        self.canvas_placed = true;
+        for n in 0..self.tiles_placed {
+            self.write_transparent_overlay(IMAGE_ID_TILE_BASE + n as u32, output);
+        }
+        self.tiles_placed = 0;
+        self.tile_geometry = None;
     }
 }
 
