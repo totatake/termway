@@ -508,10 +508,15 @@ fn test_cli_transparent_warns_on_stderr_when_alpha_is_unavailable() {
     let empty_config = tempfile::NamedTempFile::new().expect("create empty config file");
     let config_path = empty_config.path().to_str().unwrap();
     // A missing command makes termway exit right after the protocol choice, before the compositor.
-    let run = |args: &[&str]| {
-        let output = std::process::Command::new(binary)
-            .env_remove("TERMWAY_KITTY_JPEG")
+    let run = |args: &[&str], env_transparent: Option<&str>| {
+        let mut cmd = std::process::Command::new(binary);
+        cmd.env_remove("TERMWAY_KITTY_JPEG")
             .env_remove("TERMWAY_CONFIG")
+            .env_remove("TERMWAY_TRANSPARENT");
+        if let Some(v) = env_transparent {
+            cmd.env("TERMWAY_TRANSPARENT", v);
+        }
+        let output = cmd
             .args(["--config", config_path])
             .args(args)
             .args(["--", "termway-no-such-command-for-test"])
@@ -521,20 +526,30 @@ fn test_cli_transparent_warns_on_stderr_when_alpha_is_unavailable() {
         String::from_utf8_lossy(&output.stderr).into_owned()
     };
 
-    let stderr = run(&["--transparent", "--sixel"]);
+    let stderr = run(&["--transparent", "--sixel"], None);
     assert!(
         stderr.contains("--transparent requires the Kitty graphics protocol"),
         "stderr: {}",
         stderr
     );
 
-    let stderr = run(&["--transparent", "--kitty", "--jpeg"]);
+    let stderr = run(&["--transparent", "--kitty", "--jpeg"], None);
     assert!(
         stderr.contains("--jpeg is disabled with --transparent"),
         "stderr: {}",
         stderr
     );
 
-    let stderr = run(&["--transparent", "--kitty"]);
+    let stderr = run(&["--transparent", "--kitty"], None);
+    assert!(!stderr.contains("Warning"), "stderr: {}", stderr);
+
+    // TERMWAY_TRANSPARENT=1 triggers Sixel warning, while --no-transparent overrides it cleanly.
+    let stderr = run(&["--sixel"], Some("1"));
+    assert!(
+        stderr.contains("--transparent requires the Kitty graphics protocol"),
+        "stderr: {}",
+        stderr
+    );
+    let stderr = run(&["--no-transparent", "--sixel"], Some("1"));
     assert!(!stderr.contains("Warning"), "stderr: {}", stderr);
 }

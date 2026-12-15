@@ -227,19 +227,56 @@ fn test_transparent_precedence_cli_file_default() {
     assert!(r.config.transparent);
     assert_eq!(source_of(&r), ConfigSource::File(file_path.clone()));
 
-    // CLI > File
+    // Env > File (TERMWAY_TRANSPARENT=0 overrides config.toml true, and =1 overrides false)
+    let mut env_off = HashMap::new();
+    env_off.insert("TERMWAY_TRANSPARENT", "0");
+    let r = resolve_config_with(
+        &CliOverrides::default(),
+        |k| env_off.get(k).map(|s| (*s).to_string()),
+        Some((file_path.clone(), "transparent = true\n")),
+    )
+    .unwrap();
+    assert!(!r.config.transparent);
+    assert_eq!(source_of(&r), ConfigSource::Env("TERMWAY_TRANSPARENT"));
+
+    let mut env_on = HashMap::new();
+    env_on.insert("TERMWAY_TRANSPARENT", "1");
+    let r = resolve_config_with(
+        &CliOverrides::default(),
+        |k| env_on.get(k).map(|s| (*s).to_string()),
+        Some((file_path.clone(), "transparent = false\n")),
+    )
+    .unwrap();
+    assert!(r.config.transparent);
+    assert_eq!(source_of(&r), ConfigSource::Env("TERMWAY_TRANSPARENT"));
+
+    // CLI --transparent > Env (and File)
     let cli = CliOverrides {
         transparent: Some(true),
         ..Default::default()
     };
     let r = resolve_config_with(
         &cli,
-        no_env,
+        |k| env_off.get(k).map(|s| (*s).to_string()),
         Some((file_path.clone(), "transparent = false\n")),
     )
     .unwrap();
     assert!(r.config.transparent);
     assert_eq!(source_of(&r), ConfigSource::Cli("--transparent"));
+
+    // CLI --no-transparent > Env + File
+    let cli_off = CliOverrides {
+        transparent: Some(false),
+        ..Default::default()
+    };
+    let r = resolve_config_with(
+        &cli_off,
+        |k| env_on.get(k).map(|s| (*s).to_string()),
+        Some((file_path.clone(), "transparent = true\n")),
+    )
+    .unwrap();
+    assert!(!r.config.transparent);
+    assert_eq!(source_of(&r), ConfigSource::Cli("--no-transparent"));
 
     let err = parse_config_str("transparent = 1", &file_path)
         .unwrap_err()

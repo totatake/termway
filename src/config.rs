@@ -911,8 +911,18 @@ where
     });
 
     // 14b. transparent
+    let env_transparent = env_get("TERMWAY_TRANSPARENT").map(|v| parse_env_bool_flag(&v));
     let (transparent, transparent_src) = if let Some(t) = cli.transparent {
-        (t, ConfigSource::Cli("--transparent"))
+        (
+            t,
+            ConfigSource::Cli(if t {
+                "--transparent"
+            } else {
+                "--no-transparent"
+            }),
+        )
+    } else if let Some(t) = env_transparent {
+        (t, ConfigSource::Env("TERMWAY_TRANSPARENT"))
     } else if let Some(t) = file_cfg.transparent {
         (t, file_src(&loaded_path))
     } else {

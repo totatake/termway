@@ -21,7 +21,7 @@ termway はデスクトップ背景を不透明な灰色（`0.08, 0.08, 0.10, 1.
 ## 2. 決定事項 (Decision)
 
 ### 2.1 オプトインの有効化
-* CLI フラグ `--transparent` と `config.toml` のキー `transparent`（bool）で有効化する。優先順位は CLI > ファイル > デフォルト（`false`）で、環境変数は設けない。解決結果は `--query` に `transparent` として参照元付きで表示される（ADR-0008）。
+* CLI フラグ `--transparent` / `--no-transparent`、環境変数 `TERMWAY_TRANSPARENT`、および `config.toml` のキー `transparent`（bool）で制御する。優先順位は CLI > 環境変数 > ファイル > デフォルト（`false`）であり、解決結果は `--query` に `transparent` として参照元付きで表示される（[ADR-0008](0008-config-file-precedence.md)）。
 * 未指定時の描画・エンコード経路は従来と同一とする。
 
 ### 2.2 アルファ 0 による背景クリア
@@ -71,7 +71,7 @@ termway はデスクトップ背景を不透明な灰色（`0.08, 0.08, 0.10, 1.
 
 * `tests/unit_compositor.rs::test_unpremultiply_rgba_in_place`: アルファ 0 / 255 のピクセルが変化しないこと、半透明ピクセルの変換値、不正な乗算済み値（$c > a$）の 255 への飽和、全アルファ（1〜254）× 全色値でのテーブル値と丸め付き除算の完全一致、往復誤差が量子化誤差以内であることを検証する。
 * `tests/unit_compositor.rs::test_transparent_render_clears_to_alpha_zero`: 既定では全ピクセルが不透明、透過モードではデスクトップとサーフェスのないウィンドウ本体がアルファ 0、SSD 装飾が不透明で、アルファが 0 か 255 以外にならないことを検証する。
-* `tests/unit_config.rs::test_transparent_precedence_cli_file_default`: デフォルト `false`、ファイル > デフォルト、CLI > ファイルの優先順位と参照元、型不一致（`transparent = 1`）のエラーを検証する。
+* `tests/unit_config.rs::test_transparent_precedence_cli_file_default`: デフォルト `false`、ファイル > デフォルト、環境変数 (`TERMWAY_TRANSPARENT`) > ファイル、CLI (`--transparent` / `--no-transparent`) > 環境変数 > ファイルの優先順位と参照元、型不一致（`transparent = 1`）のエラーを検証する。
 * `tests/unit_compositor.rs::test_transparent_surfaceless_window_does_not_punch_through_windows_below`: 最初のバッファが届く前のウィンドウが、下にあるウィンドウの不透明なピクセルをアルファ 0 にしないことを検証する。
 * `tests/unit_compositor.rs::test_transparent_render_clears_previous_frame`: 同じレンダラでウィンドウを移動して 2 回描画し、前フレームの装飾がアルファ 0 に戻ること（インプレース変換の前提である毎フレームの全画面クリア）を検証する。
 * `tests/unit_pipeline.rs::test_kitty_transparent_disables_partial_overlays`: `TerminalBackend::set_kitty_transparent(true)` では小さな更新でも `i=1` の全画面画像だけが送られ、フラグなしの対照では部分オーバーレイ（`i=2`）が使われることを検証する。
