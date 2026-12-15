@@ -218,3 +218,120 @@ fn test_message_decode_and_string_array_bounds_safety() {
     bad_array_msg.body = 100u32.to_le_bytes().to_vec();
     assert!(bad_array_msg.body_string_array().is_err());
 }
+
+#[test]
+fn test_connection_connect_times_out_on_silent_peer() {
+    use std::os::unix::net::UnixListener;
+
+    let dir = tempfile::tempdir().unwrap();
+    let sock_path = dir.path().join("silent-bus.sock");
+    let listener = UnixListener::bind(&sock_path).unwrap();
+
+    let server = std::thread::spawn(move || {
+        let (_stream, _) = listener.accept().unwrap();
+        // Hold the socket open without replying so connect must time out.
+        std::thread::sleep(Duration::from_millis(500));
+    });
+
+    let addr = format!("unix:path={}", sock_path.display());
+    let start = std::time::Instant::now();
+    let res = Connection::connect_with_timeout(&addr, Some(Duration::from_millis(150)));
+    let elapsed = start.elapsed();
+
+    let _ = server.join();
+    let err = match res {
+        Ok(_) => panic!("silent bus peer should time out"),
+        Err(e) => e,
+    };
+    assert!(
+        matches!(
+            err.kind(),
+            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+        ),
+        "Unexpected error kind: {:?}",
+        err
+    );
+    assert!(
+        elapsed < Duration::from_secs(2),
+        "connect timed out too slowly: {:?}",
+        elapsed
+    );
+}
+
+#[test]
+fn test_connection_call_times_out_on_unanswered_method() {
+    use std::io::{Read, Write};
+    use std::os::unix::net::UnixListener;
+
+    let dir = tempfile::tempdir().unwrap();
+    let sock_path = dir.path().join("unanswered-bus.sock");
+    let listener = UnixListener::bind(&sock_path).unwrap();
+
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        // Read until "\r\n" for AUTH EXTERNAL
+        let mut line = Vec::new();
+        let mut byte = [0u8; 1];
+        while !line.ends_with(b"\r\n") {
+            if stream.read_exact(&mut byte).is_err() {
+                return;
+            }
+            line.push(byte[0]);
+        }
+        let _ = stream.write_all(b"OK deadbeef\r\n");
+
+        // Read "BEGIN\r\n"
+        line.clear();
+        while !line.ends_with(b"\r\n") {
+            if stream.read_exact(&mut byte).is_err() {
+                return;
+            }
+            line.push(byte[0]);
+        }
+
+        // Answer Hello (first message), then ignore the next method call.
+        if let Ok(hello) = Message::read_from(&mut stream) {
+            let mut reply = Message {
+                msg_type: METHOD_RETURN,
+                reply_serial: Some(hello.serial),
+                serial: 1,
+                ..Default::default()
+            }
+            .with_args(&[Arg::Str(":1.1")]);
+            reply.destination = Some(":1.1".into());
+            let _ = stream.write_all(&reply.encode());
+        }
+        std::thread::sleep(Duration::from_millis(600));
+    });
+
+    let addr = format!("unix:path={}", sock_path.display());
+    let mut conn = Connection::connect_with_timeout(&addr, Some(Duration::from_millis(200)))
+        .expect("handshake + Hello should succeed");
+    assert_eq!(conn.unique_name(), ":1.1");
+
+    let start = std::time::Instant::now();
+    let err = conn
+        .call(Message::method_call(
+            "org.example.Slow",
+            "/",
+            "org.example.Slow",
+            "Hang",
+        ))
+        .expect_err("unanswered call should time out");
+    let elapsed = start.elapsed();
+
+    let _ = server.join();
+    assert!(
+        matches!(
+            err.kind(),
+            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+        ),
+        "Unexpected error kind: {:?}",
+        err
+    );
+    assert!(
+        elapsed < Duration::from_secs(2),
+        "call timed out too slowly: {:?}",
+        elapsed
+    );
+}

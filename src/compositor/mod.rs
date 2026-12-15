@@ -708,6 +708,7 @@ impl TermwayCompositor {
             .unwrap_or_else(std::time::Instant::now);
         while self.state.running {
             if self::env::EXIT_REQUESTED.swap(false, std::sync::atomic::Ordering::Relaxed) {
+                self.backend.cancel_writes();
                 log_line("[termway] Exit requested via signal, terminating main loop.");
                 break;
             }
@@ -1125,6 +1126,7 @@ impl TermwayCompositor {
             }
 
             if self::env::EXIT_REQUESTED.swap(false, std::sync::atomic::Ordering::Relaxed) {
+                self.backend.cancel_writes();
                 log_line("[termway] Exit requested via signal, terminating main loop.");
                 break;
             }

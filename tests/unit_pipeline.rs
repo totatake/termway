@@ -204,3 +204,54 @@ fn test_serial_pipeline_fallback() {
 
     std::env::remove_var("TERMWAY_PIPELINE");
 }
+
+#[test]
+fn test_pip_write_error_accounting_and_stalled_drop_bounded() {
+    let mut fds = [0 as libc::c_int; 2];
+    unsafe {
+        assert_eq!(libc::pipe(fds.as_mut_ptr()), 0);
+        let flags = libc::fcntl(fds[1], libc::F_GETFL);
+        assert!(flags >= 0);
+        assert_eq!(
+            libc::fcntl(fds[1], libc::F_SETFL, flags | libc::O_NONBLOCK),
+            0
+        );
+        // Pre-fill the pipe buffer so any write hits EAGAIN without a reader.
+        let fill = [0u8; 4096];
+        while libc::write(fds[1], fill.as_ptr() as *const libc::c_void, fill.len()) > 0 {}
+    }
+    let read_fd = fds[0];
+    let write_fd = fds[1];
+
+    let mut backend =
+        TerminalBackend::with_output_fd(dummy_term_size(), false, false, 75, write_fd);
+    backend.set_write_timeout_ms(120);
+    let metrics = Arc::clone(backend.metrics());
+
+    let dummy_pixels = vec![128u8; 100 * 100 * 4];
+    let _ = backend.render_pixels_with_damage_and_id(&dummy_pixels, 100, 100, None, None, 1);
+
+    let drop_start = Instant::now();
+    drop(backend);
+    let drop_elapsed = drop_start.elapsed();
+
+    unsafe {
+        libc::close(read_fd);
+        libc::close(write_fd);
+    }
+
+    assert!(
+        drop_elapsed < std::time::Duration::from_secs(2),
+        "Stalled pipeline drop hung too long: {:?}",
+        drop_elapsed
+    );
+    assert!(
+        metrics.write_errors.load(Ordering::Relaxed) >= 1,
+        "Timed-out pipe write should increment write_errors"
+    );
+    assert_eq!(
+        metrics.frames_written.load(Ordering::Relaxed),
+        0,
+        "Failed frame write must not increment frames_written"
+    );
+}

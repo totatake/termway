@@ -14,6 +14,9 @@ use std::collections::HashMap;
 use std::io::{self, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+const DEFAULT_SETUP_TIMEOUT: Duration = Duration::from_secs(3);
 
 pub const SECRET_SERVICE_NAME: &str = "org.freedesktop.secrets";
 
@@ -509,20 +512,35 @@ pub struct Connection {
     stream: UnixStream,
     unique_name: String,
     next_serial: u32,
+    call_timeout: Option<Duration>,
 }
 
 impl Connection {
     pub fn connect(address: &str) -> io::Result<Self> {
+        Self::connect_with_timeout(address, Some(DEFAULT_SETUP_TIMEOUT))
+    }
+
+    pub fn connect_with_timeout(address: &str, timeout: Option<Duration>) -> io::Result<Self> {
         let mut stream = connect_address(address)?;
+        stream.set_read_timeout(timeout)?;
+        stream.set_write_timeout(timeout)?;
         Self::authenticate(&mut stream)?;
         let mut conn = Self {
             stream,
             unique_name: String::new(),
             next_serial: 1,
+            call_timeout: timeout,
         };
         let reply = conn.call(Message::method_call(BUS_NAME, BUS_PATH, BUS_NAME, "Hello"))?;
         conn.unique_name = reply.body_string()?;
         Ok(conn)
+    }
+
+    pub fn set_timeout(&mut self, timeout: Option<Duration>) -> io::Result<()> {
+        self.call_timeout = timeout;
+        self.stream.set_read_timeout(timeout)?;
+        self.stream.set_write_timeout(timeout)?;
+        Ok(())
     }
 
     fn authenticate(stream: &mut UnixStream) -> io::Result<()> {
@@ -569,8 +587,17 @@ impl Connection {
 
     /// Send a method call and wait for its reply, discarding unrelated messages meanwhile
     pub fn call(&mut self, msg: Message) -> io::Result<Message> {
+        let deadline = self.call_timeout.map(|d| Instant::now() + d);
         let serial = self.send(msg)?;
         loop {
+            if let Some(limit) = deadline {
+                if Instant::now() >= limit {
+                    return Err(io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        "D-Bus method call timed out",
+                    ));
+                }
+            }
             let reply = self.read()?;
             if reply.reply_serial != Some(serial) {
                 continue;
@@ -623,6 +650,9 @@ impl Connection {
     }
 
     fn into_relay(self) -> io::Result<(UnixStream, Arc<RelaySender>)> {
+        // Clear setup timeouts so the long-lived idle relay threads never spuriously time out.
+        self.stream.set_read_timeout(None)?;
+        self.stream.set_write_timeout(None)?;
         let writer = self.stream.try_clone()?;
         Ok((
             self.stream,

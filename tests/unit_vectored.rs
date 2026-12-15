@@ -1,5 +1,7 @@
 use std::io::IoSlice;
-use termway::backend::vectored::writev_all;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use termway::backend::vectored::{writev_all, writev_all_cancellable};
 
 #[test]
 fn test_writev_basic_and_exact_content() {
@@ -170,4 +172,85 @@ fn test_writev_nonblocking_eagain_recovery() {
     let received = reader_handle.join().unwrap();
     assert_eq!(received.len(), payload_size);
     assert_eq!(&received[..], &payload[..]);
+}
+
+#[test]
+fn test_writev_nonblocking_timeout_on_stalled_pipe() {
+    let mut fds = [0i32; 2];
+    assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+    let read_fd = fds[0];
+    let write_fd = fds[1];
+
+    unsafe {
+        let flags = libc::fcntl(write_fd, libc::F_GETFL);
+        assert!(flags >= 0);
+        assert_eq!(
+            libc::fcntl(write_fd, libc::F_SETFL, flags | libc::O_NONBLOCK),
+            0
+        );
+    }
+
+    // 256KB exceeds standard Linux pipe buffer (~64KB), forcing EAGAIN without a reader.
+    let payload = vec![0x55u8; 256 * 1024];
+    let mut slices = [IoSlice::new(&payload)];
+    let start = std::time::Instant::now();
+    let res = writev_all_cancellable(write_fd, &mut slices, 150, None);
+    let elapsed = start.elapsed();
+
+    unsafe {
+        libc::close(read_fd);
+        libc::close(write_fd);
+    }
+
+    let err = res.expect_err("stalled pipe should time out instead of hanging forever");
+    assert_eq!(err.kind(), std::io::ErrorKind::TimedOut);
+    assert!(
+        elapsed < std::time::Duration::from_secs(2),
+        "Timed out too slowly: {:?}",
+        elapsed
+    );
+}
+
+#[test]
+fn test_writev_nonblocking_cancel_flag() {
+    let mut fds = [0i32; 2];
+    assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+    let read_fd = fds[0];
+    let write_fd = fds[1];
+
+    unsafe {
+        let flags = libc::fcntl(write_fd, libc::F_GETFL);
+        assert!(flags >= 0);
+        assert_eq!(
+            libc::fcntl(write_fd, libc::F_SETFL, flags | libc::O_NONBLOCK),
+            0
+        );
+    }
+
+    let cancel = Arc::new(AtomicBool::new(false));
+    let cancel_thread = Arc::clone(&cancel);
+    let trigger = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        cancel_thread.store(true, Ordering::Relaxed);
+    });
+
+    let payload = vec![0x77u8; 256 * 1024];
+    let mut slices = [IoSlice::new(&payload)];
+    let start = std::time::Instant::now();
+    let res = writev_all_cancellable(write_fd, &mut slices, 5000, Some(&cancel));
+    let elapsed = start.elapsed();
+    trigger.join().unwrap();
+
+    unsafe {
+        libc::close(read_fd);
+        libc::close(write_fd);
+    }
+
+    let err = res.expect_err("cancelled writev should return Interrupted");
+    assert_eq!(err.kind(), std::io::ErrorKind::Interrupted);
+    assert!(
+        elapsed < std::time::Duration::from_secs(2),
+        "Cancellation took too long: {:?}",
+        elapsed
+    );
 }

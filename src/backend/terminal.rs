@@ -1,4 +1,4 @@
-use crate::backend::vectored::writev_all;
+use crate::backend::vectored::{writev_all_cancellable, WritevStats, DEFAULT_WRITEV_TIMEOUT_MS};
 use crate::display::DamageRect;
 use crate::protocol::{KittyStreamEncoder, SixelStreamEncoder};
 use crate::terminal::TerminalSize;
@@ -72,6 +72,7 @@ pub struct BackendMetrics {
 
     // Double-buffering pipeline metrics (M3)
     pub frames_written: AtomicU64,
+    pub write_errors: AtomicU64,
     pub total_encode_stall_us: AtomicU64,
     pub max_encode_stall_us: AtomicU64,
     pub total_write_idle_us: AtomicU64,
@@ -94,6 +95,7 @@ impl Default for BackendMetrics {
             total_bytes_written: AtomicU64::new(0),
 
             frames_written: AtomicU64::new(0),
+            write_errors: AtomicU64::new(0),
             total_encode_stall_us: AtomicU64::new(0),
             max_encode_stall_us: AtomicU64::new(0),
             total_write_idle_us: AtomicU64::new(0),
@@ -251,6 +253,53 @@ pub struct TerminalBackend {
     kitty_placement_id: Arc<AtomicBool>,
     jpeg_subsampling: Arc<AtomicU8>,
     sixel_palette: Arc<AtomicU8>,
+    write_cancel: Arc<AtomicBool>,
+    write_timeout_ms: Arc<AtomicU64>,
+}
+
+fn write_frame_vectored(
+    output_fd: RawFd,
+    stdout: &io::Stdout,
+    slices: &mut [IoSlice<'_>],
+    timeout_ms: u64,
+    cancel: &AtomicBool,
+) -> io::Result<WritevStats> {
+    if output_fd == libc::STDOUT_FILENO {
+        let mut out_guard = stdout.lock();
+        let _ = out_guard.flush();
+        writev_all_cancellable(output_fd, slices, timeout_ms, Some(cancel))
+    } else {
+        writev_all_cancellable(output_fd, slices, timeout_ms, Some(cancel))
+    }
+}
+
+fn record_write_outcome(
+    metrics: &BackendMetrics,
+    result: io::Result<WritevStats>,
+    write_us: u64,
+) -> WritevStats {
+    match result {
+        Ok(stats) => {
+            metrics.frames_written.fetch_add(1, Ordering::Relaxed);
+            metrics
+                .total_write_us
+                .fetch_add(write_us, Ordering::Relaxed);
+            metrics.max_write_us.fetch_max(write_us, Ordering::Relaxed);
+            metrics.record_write_us(write_us);
+            stats
+        }
+        Err(err) => {
+            let prev = metrics.write_errors.fetch_add(1, Ordering::Relaxed);
+            if prev == 0 || prev.is_multiple_of(60) {
+                crate::compositor::env::log_line(format!(
+                    "[termway] Warning: terminal write error (#{}): {}",
+                    prev + 1,
+                    err
+                ));
+            }
+            WritevStats::default()
+        }
+    }
 }
 
 impl TerminalBackend {
@@ -322,6 +371,8 @@ impl TerminalBackend {
                 .unwrap_or_default()
                 .to_u8(),
         ));
+        let write_cancel = Arc::new(AtomicBool::new(false));
+        let write_timeout_ms = Arc::new(AtomicU64::new(DEFAULT_WRITEV_TIMEOUT_MS));
 
         let mode_desc = if use_sixel {
             "Sixel"
@@ -349,6 +400,8 @@ impl TerminalBackend {
             let serial_placement_id = Arc::clone(&kitty_placement_id);
             let serial_jpeg_sub = Arc::clone(&jpeg_subsampling);
             let serial_sixel_pal = Arc::clone(&sixel_palette);
+            let serial_cancel = Arc::clone(&write_cancel);
+            let serial_timeout_ms = Arc::clone(&write_timeout_ms);
 
             let worker_handle = std::thread::Builder::new()
                 .name("termway-async-render".into())
@@ -599,28 +652,23 @@ impl TerminalBackend {
                         } else {
                             0
                         };
-                        let mut syscall_stats = crate::backend::vectored::WritevStats::default();
-                        {
-                            let mut out_guard = stdout.lock();
-                            let _ = out_guard.flush();
+                        let write_res = {
                             let mut slices = [
                                 IoSlice::new(&prefix_buf),
                                 IoSlice::new(payload_bytes),
                                 IoSlice::new(&suffix_buf),
                             ];
-                            if let Ok(stats) = writev_all(output_fd, &mut slices) {
-                                syscall_stats = stats;
-                            }
-                        }
+                            write_frame_vectored(
+                                output_fd,
+                                &stdout,
+                                &mut slices,
+                                serial_timeout_ms.load(Ordering::Relaxed),
+                                &serial_cancel,
+                            )
+                        };
                         let write_us = write_start.elapsed().as_micros() as u64;
-                        metrics_clone.frames_written.fetch_add(1, Ordering::Relaxed);
-                        metrics_clone
-                            .total_write_us
-                            .fetch_add(write_us, Ordering::Relaxed);
-                        metrics_clone
-                            .max_write_us
-                            .fetch_max(write_us, Ordering::Relaxed);
-                        metrics_clone.record_write_us(write_us);
+                        let syscall_stats =
+                            record_write_outcome(&metrics_clone, write_res, write_us);
 
                         if crate::trace::enabled() {
                             crate::trace::slice(
@@ -694,6 +742,8 @@ impl TerminalBackend {
                 kitty_placement_id,
                 jpeg_subsampling,
                 sixel_palette,
+                write_cancel,
+                write_timeout_ms,
             };
         }
 
@@ -723,6 +773,8 @@ impl TerminalBackend {
         let encode_placement_id = Arc::clone(&kitty_placement_id);
         let encode_jpeg_sub = Arc::clone(&jpeg_subsampling);
         let encode_sixel_pal = Arc::clone(&sixel_palette);
+        let write_cancel_worker = Arc::clone(&write_cancel);
+        let write_timeout_worker = Arc::clone(&write_timeout_ms);
 
         let encode_handle = std::thread::Builder::new()
             .name("termway-async-render".into())
@@ -1133,26 +1185,19 @@ impl TerminalBackend {
                         0
                     };
                     let total_bytes = slot.total_bytes();
-                    let mut syscall_stats = crate::backend::vectored::WritevStats::default();
-
-                    {
-                        let mut out_guard = stdout.lock();
-                        let _ = out_guard.flush();
+                    let write_res = {
                         let mut slices = slot.io_slices();
-                        if let Ok(stats) = writev_all(output_fd, &mut slices) {
-                            syscall_stats = stats;
-                        }
-                    }
+                        write_frame_vectored(
+                            output_fd,
+                            &stdout,
+                            &mut slices,
+                            write_timeout_worker.load(Ordering::Relaxed),
+                            &write_cancel_worker,
+                        )
+                    };
 
                     let write_us = write_start.elapsed().as_micros() as u64;
-                    metrics_write.frames_written.fetch_add(1, Ordering::Relaxed);
-                    metrics_write
-                        .total_write_us
-                        .fetch_add(write_us, Ordering::Relaxed);
-                    metrics_write
-                        .max_write_us
-                        .fetch_max(write_us, Ordering::Relaxed);
-                    metrics_write.record_write_us(write_us);
+                    let syscall_stats = record_write_outcome(&metrics_write, write_res, write_us);
 
                     if crate::trace::enabled() {
                         let iovcnt = 3u32;
@@ -1210,7 +1255,18 @@ impl TerminalBackend {
             kitty_placement_id,
             jpeg_subsampling,
             sixel_palette,
+            write_cancel,
+            write_timeout_ms,
         }
+    }
+
+    pub fn cancel_writes(&self) {
+        self.write_cancel.store(true, Ordering::Relaxed);
+    }
+
+    #[doc(hidden)]
+    pub fn set_write_timeout_ms(&self, ms: u64) {
+        self.write_timeout_ms.store(ms.max(1), Ordering::Relaxed);
     }
 
     pub fn set_kitty_shm(&self, enabled: bool) {
@@ -1415,6 +1471,9 @@ impl TerminalBackend {
 
 impl Drop for TerminalBackend {
     fn drop(&mut self) {
+        if crate::compositor::env::EXIT_REQUESTED.load(Ordering::Relaxed) {
+            self.write_cancel.store(true, Ordering::Relaxed);
+        }
         // 1. Signal Encode thread to shutdown
         {
             let (lock, cvar) = &*self.async_state;
