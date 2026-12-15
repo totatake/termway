@@ -853,30 +853,22 @@ impl KittyStreamEncoder {
         let tiles_x = geometry.tiles_x();
         let count = geometry.count();
 
-        let mut dirty = [0u64; TILE_WORDS];
+        // `None` sends every tile; otherwise the tiles marked in `dirty`.
         let rects = damage.filter(|_| self.tile_geometry == Some(geometry));
-        match rects {
-            Some(rects) => {
-                for r in rects {
-                    if r.width == 0 || r.height == 0 || r.x >= width || r.y >= height {
-                        continue;
-                    }
-                    let x1 = r.x.saturating_add(r.width).min(width) - 1;
-                    let y1 = r.y.saturating_add(r.height).min(height) - 1;
-                    let tx0 = (r.x / cw) as usize / tile_cols as usize;
-                    let tx1 = (x1 / cw) as usize / tile_cols as usize;
-                    let ty0 = (r.y / ch) as usize / tile_rows as usize;
-                    let ty1 = (y1 / ch) as usize / tile_rows as usize;
-                    for ty in ty0..=ty1 {
-                        for tx in tx0..=tx1 {
-                            let n = ty * tiles_x + tx;
-                            dirty[n / 64] |= 1 << (n % 64);
-                        }
-                    }
-                }
+        let mut dirty = [0u64; TILE_WORDS];
+        for r in rects.unwrap_or_default() {
+            if r.width == 0 || r.height == 0 || r.x >= width || r.y >= height {
+                continue;
             }
-            None => {
-                for n in 0..count {
+            let x1 = r.x.saturating_add(r.width).min(width) - 1;
+            let y1 = r.y.saturating_add(r.height).min(height) - 1;
+            let tx0 = (r.x / cw) as usize / tile_cols as usize;
+            let tx1 = (x1 / cw) as usize / tile_cols as usize;
+            let ty0 = (r.y / ch) as usize / tile_rows as usize;
+            let ty1 = (y1 / ch) as usize / tile_rows as usize;
+            for ty in ty0..=ty1 {
+                for tx in tx0..=tx1 {
+                    let n = ty * tiles_x + tx;
                     dirty[n / 64] |= 1 << (n % 64);
                 }
             }
@@ -885,7 +877,7 @@ impl KittyStreamEncoder {
         output.clear();
         let mut sent = 0;
         for n in 0..count {
-            if dirty[n / 64] & (1 << (n % 64)) == 0 {
+            if rects.is_some() && dirty[n / 64] & (1 << (n % 64)) == 0 {
                 continue;
             }
             let c0 = (n % tiles_x) as u16 * tile_cols;
