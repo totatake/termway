@@ -1,5 +1,5 @@
 Name:           termway
-Version:        0.30.0
+Version:        0.31.0
 Release:        1%{?dist}
 Summary:        In-terminal Wayland and X11 GUI bridge powered by Smithay
 
@@ -47,6 +47,9 @@ install -Dm0644 README.ja.md %{buildroot}%{_docdir}/%{name}/README.ja.md
 %{_bindir}/termway
 
 %changelog
+* Wed Dec 16 2026 termway developers <noreply@github.com> - 0.31.0-1
+- Add --transparent Kitty background alpha with 16x4 cell-aligned tiled updates, auto-create /tmp/.X11-unix (01777), skip ELF binaries in is_snap_command, emit RFC 1952 GZIP traces without zlib-ng, add kitty_placement_id config, fix Perfetto 1-based tid, and tighten surface_for_x11 fallback (v0.31.0)
+
 * Tue Dec 15 2026 termway developers <noreply@github.com> - 0.30.0-1
 - Bound writev EAGAIN retries, account write errors, add D-Bus setup timeout, harden UTF-8/CSI/size-response parsers, and unify RAII XTVERSION probes (v0.30.0)
 

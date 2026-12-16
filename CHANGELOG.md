@@ -5,7 +5,7 @@ All notable changes to **termway** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.31.0] - 2026-12-16
 
 ### Added
 - **Transparent Window Backgrounds (`--transparent` / `--no-transparent`)**: Opt-in mode that clears the desktop to alpha 0 and converts Pixman's premultiplied buffer to straight RGBA in place (no hot-path allocation), so window alpha (e.g. GTK themes with `background-color: rgba(...)`) reaches Kitty and the terminal's own background shows through; server-side decorations, indicators, and the splash stay opaque. Kitty only: partial overlays and JPEG (`f=101`) are disabled. Over the PTY (zlib `o=z` or `--no-compress`) a frame aligned to the cell grid is sent as a fixed grid of 16x4-cell tiles with image ids `16+n`, each one replacing itself, so a change resends only the tiles it touches and no image ever lies over another ([ADR-0010](docs/adr/0010-transparent-mode-cell-aligned-tiles.md)); SHM transfers and frames not aligned to the cell grid resend the full `f=32` frame. Ignored with a warning on stderr under Sixel. Configurable via `--transparent` / `--no-transparent` and `transparent` in `config.toml` (precedence CLI > file > default `false`, reported by `--query`); output without the flag is unchanged ([ADR-0009](docs/adr/0009-transparent-mode-straight-alpha.md)); covered by [`tests/unit_compositor.rs`](tests/unit_compositor.rs), [`tests/unit_config.rs`](tests/unit_config.rs), [`tests/unit_kitty_partial_overlays.rs`](tests/unit_kitty_partial_overlays.rs), and [`tests/unit_pipeline.rs`](tests/unit_pipeline.rs).
@@ -18,6 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **G-16**: [`is_snap_command`](src/session/mod.rs) now checks regular files only, skips `\x7fELF` binaries immediately, and bounds wrapper inspection to the first 4 KiB instead of reading entire binaries with `read_to_string`.
   - **G-17**: Added [`compress_gzip_rfc1952`](src/trace/writer.rs) (`miniz_oxide` raw DEFLATE + 10-byte RFC 1952 header + IEEE CRC-32 + ISIZE trailer) so `.gz` trace files written under `--no-default-features` are valid GZIP streams.
   - **G-19**: Documented the out-of-bounds `current_hash = 0` sentinel fallback in [`src/display/damage.rs`](src/display/damage.rs) and tightened [`TermwayState::surface_for_x11`](src/compositor/state.rs) so multi-window X11 sessions do not heuristically cross-bind unassociated Wayland surfaces.
+
+### Changed
+- Bumped version to `0.31.0` and verified all 238 active tests (+ 1 ignored benchmark) across 20 Rust test suites.
 
 ## [0.30.0] - 2026-12-15
 
