@@ -83,6 +83,43 @@ fn test_snap_command_detection() {
 }
 
 #[test]
+fn test_is_snap_command_skips_elf_and_reads_script_prefix() {
+    use termway::session::is_snap_command;
+
+    let tmp_root = tempfile::tempdir().unwrap();
+
+    // 1. Fake ELF binary with "snap run" past 4 KiB -> must be rejected via ELF header fast-path
+    let elf_path = tmp_root.path().join("fake_elf_bin");
+    let mut elf_bytes = Vec::from(&b"\x7fELF"[..]);
+    elf_bytes.resize(8192, 0u8);
+    elf_bytes.extend_from_slice(b"snap run foo");
+    std::fs::write(&elf_path, &elf_bytes).unwrap();
+    assert!(!is_snap_command(elf_path.to_str().unwrap()));
+
+    // 2. Shell wrapper referencing /usr/bin/snap run -> detected
+    let wrapper_path = tmp_root.path().join("snap_wrapper");
+    std::fs::write(
+        &wrapper_path,
+        "#!/bin/sh\nexec /usr/bin/snap run demo \"$@\"\n",
+    )
+    .unwrap();
+    assert!(is_snap_command(wrapper_path.to_str().unwrap()));
+
+    // 3. Large script with "snap run" beyond 4 KiB -> bounded read ignores tail
+    let big_script = tmp_root.path().join("big_non_snap_script");
+    let mut script_bytes = Vec::from(&b"#!/bin/sh\n"[..]);
+    script_bytes.resize(5000, b'#');
+    script_bytes.extend_from_slice(b"\n# snap run ignored_past_4k\n");
+    std::fs::write(&big_script, &script_bytes).unwrap();
+    assert!(!is_snap_command(big_script.to_str().unwrap()));
+
+    // 4. Normal script -> false
+    let regular_script = tmp_root.path().join("regular_script");
+    std::fs::write(&regular_script, "#!/bin/sh\necho hello\n").unwrap();
+    assert!(!is_snap_command(regular_script.to_str().unwrap()));
+}
+
+#[test]
 fn test_find_executable() {
     use termway::session::find_executable;
     // Standard system binary in PATH
