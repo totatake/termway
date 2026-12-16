@@ -738,33 +738,74 @@ impl Default for SessionManager {
     }
 }
 
-/// Verifies that /tmp/.X11-unix (or /tmp if the directory does not exist) is writable.
-/// This prevents X11/XWayland servers and clients from failing or escaping to host displays.
-pub fn check_x11_unix_writability() -> Result<()> {
-    let x11_dir = std::path::Path::new("/tmp/.X11-unix");
-    if x11_dir.exists() {
+/// Ensures `<parent_tmp>/.X11-unix` exists (creating it with `0o1777` if missing and
+/// `parent_tmp` is writable) and verifies it is writable.
+/// This prevents X11/XWayland servers and clients from failing in bare containers or
+/// falling back to host displays.
+pub fn ensure_x11_unix_dir_at(parent_tmp: &std::path::Path) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let x11_dir = parent_tmp.join(".X11-unix");
+    if !x11_dir.exists() {
         if let Err(e) = tempfile::Builder::new()
             .prefix(".termway_test_")
-            .tempfile_in(x11_dir)
+            .tempfile_in(parent_tmp)
         {
             return Err(TermwayError::X11SocketDirNotWritable(format!(
-                "Cannot write to /tmp/.X11-unix ({}). X11/XWayland will not work.\n\
-                 On WSL2, remount it as writable via: sudo mount -o remount,rw /tmp/.X11-unix",
-                e
-            )));
-        }
-    } else {
-        let tmp_dir = std::path::Path::new("/tmp");
-        if let Err(e) = tempfile::Builder::new()
-            .prefix(".termway_test_")
-            .tempfile_in(tmp_dir)
-        {
-            return Err(TermwayError::X11SocketDirNotWritable(format!(
-                "Cannot write to /tmp ({}). X11/XWayland will not work: {}",
+                "Cannot write to {} ({}). X11/XWayland will not work: {}",
+                parent_tmp.display(),
                 e.kind(),
                 e
             )));
         }
+
+        let created_by_us = match std::fs::create_dir(&x11_dir) {
+            Ok(()) => true,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => false,
+            Err(e) => {
+                return Err(TermwayError::X11SocketDirNotWritable(format!(
+                    "Cannot create {} ({}). X11/XWayland will not work.",
+                    x11_dir.display(),
+                    e
+                )));
+            }
+        };
+
+        if created_by_us {
+            if let Err(e) =
+                std::fs::set_permissions(&x11_dir, std::fs::Permissions::from_mode(0o1777))
+            {
+                return Err(TermwayError::X11SocketDirNotWritable(format!(
+                    "Cannot set 0o1777 permissions on {} ({}). X11/XWayland will not work.",
+                    x11_dir.display(),
+                    e
+                )));
+            }
+        }
     }
+
+    if let Err(e) = tempfile::Builder::new()
+        .prefix(".termway_test_")
+        .tempfile_in(&x11_dir)
+    {
+        let hint = if parent_tmp == std::path::Path::new("/tmp") {
+            "\nOn WSL2, remount it as writable via: sudo mount -o remount,rw /tmp/.X11-unix"
+        } else {
+            ""
+        };
+        return Err(TermwayError::X11SocketDirNotWritable(format!(
+            "Cannot write to {} ({}). X11/XWayland will not work.{}",
+            x11_dir.display(),
+            e,
+            hint
+        )));
+    }
+
     Ok(())
+}
+
+/// Verifies that /tmp/.X11-unix exists (auto-creating it with 0o1777 if missing) and is writable.
+/// This prevents X11/XWayland servers and clients from failing or escaping to host displays.
+pub fn check_x11_unix_writability() -> Result<()> {
+    ensure_x11_unix_dir_at(std::path::Path::new("/tmp"))
 }
