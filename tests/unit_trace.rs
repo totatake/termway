@@ -102,10 +102,44 @@ fn test_chrome_trace_json_output_and_file_dump() {
     let (events, ovf) = ring::drain_all();
     assert!(events.len() >= 4);
 
+    assert_eq!(ThreadRole::Main.tid(), 1);
+    assert_eq!(ThreadRole::AsyncRender.tid(), 2);
+    assert_eq!(ThreadRole::AsyncWrite.tid(), 3);
+
     let json = build_json_string(&events, ovf);
     assert!(json.starts_with("[\n"));
     assert!(json.ends_with("]\n"));
     assert!(json.contains("\"process_name\""));
+    assert!(
+        json.contains(r#""name":"thread_name","ph":"M","pid":1,"tid":1,"args":{"name":"Main"}"#)
+    );
+    assert!(json.contains(
+        r#""name":"thread_name","ph":"M","pid":1,"tid":2,"args":{"name":"AsyncRender"}"#
+    ));
+    assert!(json
+        .contains(r#""name":"thread_name","ph":"M","pid":1,"tid":3,"args":{"name":"AsyncWrite"}"#));
+    assert!(json
+        .contains("\"name\":\"Render\",\"cat\":\"compositor\",\"ph\":\"X\",\"pid\":1,\"tid\":1"));
+    assert!(json.contains(
+        "\"name\":\"BackendEncode\",\"cat\":\"backend\",\"ph\":\"X\",\"pid\":1,\"tid\":2"
+    ));
+    assert!(json.contains(
+        "\"name\":\"BackendWrite\",\"cat\":\"backend\",\"ph\":\"X\",\"pid\":1,\"tid\":3"
+    ));
+    assert!(json.contains(r#""name":"thread_name","ph":"M","pid":1,"tid":1,"args":{"name":"Main"}"#));
+    assert!(json.contains(
+        r#""name":"thread_name","ph":"M","pid":1,"tid":2,"args":{"name":"AsyncRender"}"#
+    ));
+    assert!(
+        json.contains(r#""name":"thread_name","ph":"M","pid":1,"tid":3,"args":{"name":"AsyncWrite"}"#)
+    );
+    assert!(json.contains("\"name\":\"Render\",\"cat\":\"compositor\",\"ph\":\"X\",\"pid\":1,\"tid\":1"));
+    assert!(
+        json.contains("\"name\":\"BackendEncode\",\"cat\":\"backend\",\"ph\":\"X\",\"pid\":1,\"tid\":2")
+    );
+    assert!(
+        json.contains("\"name\":\"BackendWrite\",\"cat\":\"backend\",\"ph\":\"X\",\"pid\":1,\"tid\":3")
+    );
     assert!(json.contains("\"Render\""));
     assert!(json.contains("\"BackendEncode\""));
     assert!(json.contains("\"EncodeStall\""));

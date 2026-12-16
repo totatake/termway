@@ -1319,6 +1319,9 @@ impl TermwayCompositor {
                             w,
                             h as u16,
                         );
+                        let damaged_px = damage.iter().fold(0u32, |acc, r| {
+                            acc.saturating_add(r.width.saturating_mul(r.height))
+                        });
                         crate::trace::slice(
                             crate::trace::ThreadRole::Main,
                             crate::trace::EventId::DamageScan,
@@ -1326,7 +1329,7 @@ impl TermwayCompositor {
                             d_us as u32,
                             fid,
                             damage.len() as u32,
-                            0,
+                            damaged_px,
                             self.backend.needs_clear as u16,
                         );
                     }

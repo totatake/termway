@@ -63,7 +63,8 @@ impl ThreadRole {
     }
 
     pub const fn tid(self) -> u32 {
-        self as u32
+        // Use 1-based tids (Main = 1 == pid) so Perfetto does not remap tid=0 onto AsyncRender.
+        (self as u32) + 1
     }
 }
 

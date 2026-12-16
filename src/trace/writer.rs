@@ -85,26 +85,26 @@ pub fn build_json_string(events: &[TraceEvent], total_overflow: u64) -> String {
     // Process & thread metadata
     let _ = writeln!(
         out,
-        r#"  {{"name":"process_name","ph":"M","pid":1,"tid":0,"args":{{"name":"termway"}}}},"#
+        r#"  {{"name":"process_name","ph":"M","pid":1,"tid":1,"args":{{"name":"termway"}}}},"#
     );
     let _ = writeln!(
         out,
-        r#"  {{"name":"thread_name","ph":"M","pid":1,"tid":0,"args":{{"name":"Main"}}}},"#
+        r#"  {{"name":"thread_name","ph":"M","pid":1,"tid":1,"args":{{"name":"Main"}}}},"#
     );
     let _ = writeln!(
         out,
-        r#"  {{"name":"thread_name","ph":"M","pid":1,"tid":1,"args":{{"name":"AsyncRender"}}}},"#
+        r#"  {{"name":"thread_name","ph":"M","pid":1,"tid":2,"args":{{"name":"AsyncRender"}}}},"#
     );
     let _ = writeln!(
         out,
-        r#"  {{"name":"thread_name","ph":"M","pid":1,"tid":2,"args":{{"name":"AsyncWrite"}}}},"#
+        r#"  {{"name":"thread_name","ph":"M","pid":1,"tid":3,"args":{{"name":"AsyncWrite"}}}},"#
     );
 
     // Initial overflow counter if any
     if total_overflow > 0 {
         let _ = writeln!(
             out,
-            r#"  {{"name":"ring_overflow","cat":"counter","ph":"C","pid":1,"tid":0,"ts":0,"args":{{"value":{}}}}},"#,
+            r#"  {{"name":"ring_overflow","cat":"counter","ph":"C","pid":1,"tid":1,"ts":0,"args":{{"value":{}}}}},"#,
             total_overflow
         );
     }
