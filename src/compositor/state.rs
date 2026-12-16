@@ -891,7 +891,8 @@ impl TermwayState {
     }
 
     /// Retrieve the corresponding WlSurface for an X11Surface.
-    /// Matches by wl_surface(), wl_surface_serial(), or wl_surface_id().
+    /// Matches by `wl_surface()`, `wl_surface_serial()`, or legacy `wl_surface_id()`.
+    /// Falls back to `unassociated_surfaces` only when unambiguous across `x11_windows`.
     pub fn surface_for_x11(&self, xwindow: &smithay::xwayland::X11Surface) -> Option<WlSurface> {
         use smithay::reexports::wayland_server::Resource;
 
@@ -914,27 +915,51 @@ impl TermwayState {
             }
         }
 
-        let claimed_wids: Vec<u32> = self
-            .x11_windows
-            .iter()
-            .filter_map(|w| {
-                #[allow(deprecated)]
-                w.wl_surface_id()
-            })
-            .collect();
+        let mut claimed_ids: Vec<u32> = Vec::new();
+        let mut unassociated_x11_count = 0usize;
+        for w in &self.x11_windows {
+            if let Some(s) = w.wl_surface() {
+                claimed_ids.push(s.id().protocol_id());
+                continue;
+            }
+            if let Some(serial) = w.wl_surface_serial() {
+                if let Some(s) = self.xwayland_shell_state.surface_for_serial(serial) {
+                    claimed_ids.push(s.id().protocol_id());
+                    continue;
+                }
+            }
+            #[allow(deprecated)]
+            if let Some(wid) = w.wl_surface_id() {
+                claimed_ids.push(wid);
+                if self
+                    .unassociated_surfaces
+                    .iter()
+                    .any(|s| s.id().protocol_id() == wid)
+                {
+                    continue;
+                }
+            }
+            unassociated_x11_count += 1;
+        }
 
         let unclaimed: Vec<&WlSurface> = self
             .unassociated_surfaces
             .iter()
-            .filter(|s| !claimed_wids.contains(&s.id().protocol_id()))
+            .filter(|s| !claimed_ids.contains(&s.id().protocol_id()))
             .collect();
 
-        if let Some(&s) = unclaimed.last() {
-            return Some(s.clone());
+        // Only associate heuristically when there is a single unambiguous pair
+        // (or when only one X11 window exists overall on legacy Xwayland).
+        if unclaimed.len() == 1 && unassociated_x11_count <= 1 {
+            return Some(unclaimed[0].clone());
         }
 
         if self.x11_windows.len() == 1 {
-            return self.unassociated_surfaces.last().cloned();
+            return unclaimed
+                .last()
+                .copied()
+                .or_else(|| self.unassociated_surfaces.last())
+                .cloned();
         }
 
         None

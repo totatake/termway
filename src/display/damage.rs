@@ -293,6 +293,10 @@ impl DamageTracker {
                         rect_h as usize,
                     )
                 } else {
+                    // Bounds/empty-tile guard: if a caller supplies a truncated buffer shorter than
+                    // width * height * 4 (e.g. during a transient resize mismatch), avoid panicking
+                    // and fall back to the sentinel `0` (matching reset `prev_tile_hashes`), so the
+                    // tile is marked dirty again once a full-sized buffer is provided.
                     0
                 };
 
