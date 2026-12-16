@@ -315,3 +315,88 @@ virtual_size = "1920x1080"
         .to_string();
     assert!(err.contains("virtual_size"));
 }
+
+#[test]
+fn test_kitty_placement_id_config_and_env_precedence() {
+    let file_path = PathBuf::from("/tmp/termway-pid.toml");
+    let no_env = |_: &str| None;
+    let entry_of = |r: &termway::config::ResolvedConfig| {
+        r.entries
+            .iter()
+            .find(|e| e.key == "kitty_placement_id")
+            .cloned()
+            .expect("kitty_placement_id entry should exist")
+    };
+
+    // 1. Default -> None ("auto")
+    let r = resolve_config_with(&CliOverrides::default(), no_env, None).unwrap();
+    assert_eq!(r.config.kitty_placement_id, None);
+    let e = entry_of(&r);
+    assert_eq!(e.value, "auto");
+    assert_eq!(e.source, ConfigSource::Default);
+
+    // 2. File overrides Default (false / true / "auto")
+    let r_false = resolve_config_with(
+        &CliOverrides::default(),
+        no_env,
+        Some((
+            file_path.clone(),
+            "[protocol]\nkitty_placement_id = false\n",
+        )),
+    )
+    .unwrap();
+    assert_eq!(r_false.config.kitty_placement_id, Some(false));
+    assert_eq!(
+        entry_of(&r_false).source,
+        ConfigSource::File(file_path.clone())
+    );
+
+    let r_auto = resolve_config_with(
+        &CliOverrides::default(),
+        no_env,
+        Some((
+            file_path.clone(),
+            "[protocol]\nkitty_placement_id = \"auto\"\n",
+        )),
+    )
+    .unwrap();
+    assert_eq!(r_auto.config.kitty_placement_id, None);
+    assert_eq!(
+        entry_of(&r_auto).source,
+        ConfigSource::File(file_path.clone())
+    );
+
+    // 3. Env TERMWAY_KITTY_PLACEMENT_ID overrides config.toml
+    let mut env_force_on = HashMap::new();
+    env_force_on.insert("TERMWAY_KITTY_PLACEMENT_ID", "1");
+    let r_env_on = resolve_config_with(
+        &CliOverrides::default(),
+        |k| env_force_on.get(k).map(|s| (*s).to_string()),
+        Some((
+            file_path.clone(),
+            "[protocol]\nkitty_placement_id = false\n",
+        )),
+    )
+    .unwrap();
+    assert_eq!(r_env_on.config.kitty_placement_id, Some(true));
+    assert_eq!(
+        entry_of(&r_env_on).source,
+        ConfigSource::Env("TERMWAY_KITTY_PLACEMENT_ID")
+    );
+
+    let mut env_force_off = HashMap::new();
+    env_force_off.insert("TERMWAY_KITTY_PLACEMENT_ID", "0");
+    let r_env_off = resolve_config_with(
+        &CliOverrides::default(),
+        |k| env_force_off.get(k).map(|s| (*s).to_string()),
+        Some((file_path.clone(), "[protocol]\nkitty_placement_id = true\n")),
+    )
+    .unwrap();
+    assert_eq!(r_env_off.config.kitty_placement_id, Some(false));
+
+    // 4. Invalid TOML value is rejected
+    let err = parse_config_str("kitty_placement_id = \"bogus\"", &file_path)
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("kitty_placement_id"));
+}

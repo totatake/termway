@@ -122,6 +122,8 @@ pub struct FileConfig {
     pub sixel_palette: Option<SixelPaletteMode>,
     /// `Some(Some(true/false))` or `Some(None)` (`"auto"`).
     pub shm: Option<Option<bool>>,
+    /// `Some(Some(true/false))` or `Some(None)` (`"auto"`).
+    pub kitty_placement_id: Option<Option<bool>>,
     pub no_compress: Option<bool>,
     /// `Some(Some(true/false))` or `Some(None)` (`"auto"`).
     pub pixel_mouse: Option<Option<bool>>,
@@ -166,7 +168,7 @@ impl ResolvedConfig {
         out.push_str("  Effective Config  : (CLI > Env > File > Default)\n");
         for entry in &self.entries {
             out.push_str(&format!(
-                "    {:17} = {:<18} [{}]\n",
+                "    {:18} = {:<18} [{}]\n",
                 entry.key, entry.value, entry.source
             ));
         }
@@ -484,6 +486,9 @@ pub fn parse_config_str(content: &str, path: &Path) -> Result<FileConfig> {
                     .ok_or_else(|| "'sixel_palette' must be \"rgb332\" or \"adaptive\"".into())
             }),
             "shm" => as_tri_bool(&val, "shm").map(|v| cfg.shm = Some(v)),
+            "kitty_placement_id" => {
+                as_tri_bool(&val, "kitty_placement_id").map(|v| cfg.kitty_placement_id = Some(v))
+            }
             "no_compress" => as_bool(&val, "no_compress").map(|b| cfg.no_compress = Some(b)),
             "pixel_mouse" => as_tri_bool(&val, "pixel_mouse").map(|v| cfg.pixel_mouse = Some(v)),
             "enable_wm" => as_bool(&val, "enable_wm").map(|b| cfg.enable_wm = Some(b)),
@@ -855,6 +860,21 @@ where
         source: shm_src,
     });
 
+    // 11b. kitty_placement_id (Env > File > Default; no CLI flag per design)
+    let env_pid = env_get("TERMWAY_KITTY_PLACEMENT_ID").and_then(|v| parse_env_tri_bool(&v));
+    let (kitty_placement_id, pid_src) = if let Some(pid) = env_pid {
+        (pid, ConfigSource::Env("TERMWAY_KITTY_PLACEMENT_ID"))
+    } else if let Some(pid) = file_cfg.kitty_placement_id {
+        (pid, file_src(&loaded_path))
+    } else {
+        (None, ConfigSource::Default)
+    };
+    entries.push(ResolvedEntry {
+        key: "kitty_placement_id",
+        value: fmt_opt_bool(kitty_placement_id),
+        source: pid_src,
+    });
+
     // 12. no_compress
     let env_nc = env_get("TERMWAY_NO_COMPRESS").map(|v| parse_env_bool_flag(&v));
     let (no_compress, nc_src) = if let Some(nc) = cli.no_compress {
@@ -1182,6 +1202,7 @@ where
         jpeg_subsampling,
         sixel_palette,
         use_shm,
+        kitty_placement_id,
         no_compress,
         hud,
         adaptive,

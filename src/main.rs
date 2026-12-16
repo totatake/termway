@@ -112,10 +112,16 @@ fn print_capability_report(resolved: &ResolvedConfig) -> Result<()> {
     };
 
     let placement_id = if proto == GraphicsProtocol::Kitty {
-        if query_kitty_placement_id() {
-            "p=1"
-        } else {
-            "Omitted (WezTerm)"
+        match resolved.config.kitty_placement_id {
+            Some(true) => "p=1 (forced)",
+            Some(false) => "Omitted (forced)",
+            None => {
+                if query_kitty_placement_id() {
+                    "p=1"
+                } else {
+                    "Omitted (WezTerm)"
+                }
+            }
         }
     } else {
         "N/A (Sixel)"

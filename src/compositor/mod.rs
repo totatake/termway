@@ -70,6 +70,7 @@ pub struct EngineConfig {
     pub jpeg_subsampling: crate::protocol::JpegSubsampling,
     pub sixel_palette: crate::protocol::SixelPaletteMode,
     pub use_shm: Option<bool>,
+    pub kitty_placement_id: Option<bool>,
     pub no_compress: bool,
     pub hud: bool,
     pub adaptive: bool,
@@ -159,6 +160,7 @@ impl Default for EngineConfig {
             jpeg_subsampling,
             sixel_palette,
             use_shm: None,
+            kitty_placement_id: None,
             no_compress,
             hud: false,
             adaptive,
@@ -420,10 +422,17 @@ impl TermwayCompositor {
         backend.set_kitty_no_compress(no_compress);
         backend.set_kitty_transparent(transparent);
         if !config.use_sixel {
-            let placement_id = crate::terminal::query::query_kitty_placement_id();
+            let (placement_id, forced) = match config.kitty_placement_id {
+                Some(v) => (v, true),
+                None => (crate::terminal::query::query_kitty_placement_id(), false),
+            };
             backend.set_kitty_placement_id(placement_id);
             if !placement_id {
-                log_line("[termway] Kitty placement id: omitted (WezTerm)");
+                log_line(if forced {
+                    "[termway] Kitty placement id: omitted (forced)"
+                } else {
+                    "[termway] Kitty placement id: omitted (WezTerm)"
+                });
             }
         }
         backend.set_jpeg_subsampling(config.jpeg_subsampling);

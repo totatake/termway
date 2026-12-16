@@ -455,7 +455,7 @@ flowchart LR
 | **G-15** | 実運用 | [`src/session/mod.rs`](../src/session/mod.rs) | `/tmp/.X11-unix` 未作成の素の Docker/Ubuntu コンテナで `XWayland::spawn` が `ENOENT` で失敗する（`/tmp` が書込可でもディレクトリ自動生成をしないため） |
 | **G-16** | 静的監査 | [`src/session/mod.rs`](../src/session/mod.rs) | `is_snap_command` が `PATH` 上の全同名ファイルを `read_to_string` で丸ごと読み込むため、巨大な ELF バイナリ等に対して無駄な I/O・メモリ消費が発生する |
 | **G-17** | 静的監査 | [`src/trace/writer.rs`](../src/trace/writer.rs) | `--no-default-features`（`zlib-ng` 無効）ビルド時に `.gz` 指定へ無圧縮 JSON をそのまま書き出してしまう |
-| **G-18** | 静的監査 | [`src/config.rs`](../src/config.rs) | `scale` に `TERMWAY_SCALE` 環境変数レイヤが無く ADR-0008 の 4 層規約（CLI > Env > File > Default）と不整合。`TERMWAY_KITTY_PLACEMENT_ID` の `config.toml` 対応も未統一 |
+| **G-18** | 静的監査 | [`src/config.rs`](../src/config.rs) | `TERMWAY_KITTY_PLACEMENT_ID` が `config.toml`（`[protocol] kitty_placement_id`）および `--query` に未統合（なお `scale` の `TERMWAY_SCALE` 省略は [ADR-0008 §2.4](adr/0008-config-file-precedence.md) に基づく意図的仕様） |
 | **G-19** | 静的監査 | [`src/display/damage.rs`](../src/display/damage.rs), [`src/compositor/state.rs`](../src/compositor/state.rs) | 境界外タイル `current_hash = 0` フォールバックの仕様コメント不足、および `surface_for_x11` における複数 X11 ウィンドウ時のヒューリスティック改善余地 |
 
 ### 17.2 フェーズ計画（フェーズ 40〜43）
@@ -475,7 +475,7 @@ Docker/Container Manager や VPS での実運用摩擦を解消し、設定解�
 
 | フェーズ | 項目 | 優先度 | 期待効果 | ステータス |
 | :--- | :--- | :---: | :--- | :--- |
-| **フェーズ 42**（コンテナ XWayland 自動整備・Snap 判定最適化・`.gz` 正規化・設定統一） | `check_x11_unix_writability` にて `/tmp/.X11-unix` 不在かつ `/tmp` 書込可なら `0o1777` で自動作成（`ensure_x11_unix_dir`）（G-15）。`is_snap_command` を ELF マジック除外＋先頭 4KB 読込へ最適化（G-16）。`trace/writer.rs` の `--no-default-features` 時も `miniz_oxide` の正規 GZIP フレーミング（RFC 1952 ヘッダ＋CRC32＋ISIZE）で `.gz` を生成（G-17）。`config.rs` に `TERMWAY_SCALE` と `kitty_placement_id`（`config.toml`）を追加して [ADR-0008](adr/0008-config-file-precedence.md) に完全整合し、境界外タイルハッシュ仕様コメント明確化・`surface_for_x11` 多ウィンドウ整合チェックを実施（G-18, G-19） | 高 | Synology Docker 等素のコンテナでの XWayland 即時起動、起動時巨大バイナリ読込回避、`--no-default-features` での `.gz` 破損根絶、設定解決 4 層の完全統一 | 計画済み |
+| **フェーズ 42**（コンテナ XWayland 自動整備・Snap 判定最適化・`.gz` 正規化・設定統一） | `check_x11_unix_writability` にて `/tmp/.X11-unix` 不在かつ `/tmp` 書込可なら `0o1777` で自動作成（`ensure_x11_unix_dir_at`）（G-15）。`is_snap_command` を ELF マジック除外＋先頭 4KB 読込へ最適化（G-16）。`trace/writer.rs` の `--no-default-features` 時も `miniz_oxide` の正規 GZIP フレーミング（RFC 1952 ヘッダ＋CRC32＋ISIZE）で `.gz` を生成（G-17）。`config.rs` に `kitty_placement_id`（`TERMWAY_KITTY_PLACEMENT_ID > config.toml > auto`）を追加し `--query` と統合（[ADR-0008 §2.4](adr/0008-config-file-precedence.md) に従い `TERMWAY_SCALE` は設けない）、さらに境界外タイルハッシュ仕様コメント明確化・`surface_for_x11` 多ウィンドウ整合チェックを実施（G-18, G-19） | 高 | Synology Docker 等素のコンテナでの XWayland 即時起動、起動時巨大バイナリ読込回避、`--no-default-features` での `.gz` 破損根絶、設定解決規約との完全整合 | 計画済み |
 
 #### v0.32.0 以降 — GPU 実用成熟化 ＆ 継続的品質検証
 

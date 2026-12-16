@@ -115,6 +115,7 @@ jpeg_quality = 75             # 1..=100
 jpeg_subsampling = "4:2:0"    # "4:4:4" | "4:2:2" | "4:2:0" | "auto"
 sixel_palette = "rgb332"      # "rgb332" | "adaptive"
 shm = "auto"                  # true | false | "auto"
+kitty_placement_id = "auto"   # true | false | "auto" (TERMWAY_KITTY_PLACEMENT_ID で上書き可)
 no_compress = false           # true で --no-compress
 pixel_mouse = "auto"          # true | false | "auto"
 
