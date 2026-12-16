@@ -1,6 +1,6 @@
 # ADR-0009: 透過モード（`--transparent`）における非乗算アルファ出力と部分オーバーレイの無効化
 
-* **ステータス**: 承認済 (Accepted)
+* **ステータス**: 承認済 (Accepted)。§2.4 の「変化があるたびに全画面フレームを再送」は [ADR-0010](0010-transparent-mode-cell-aligned-tiles.md) により改訂（PTY 転送ではセル境界に整列したタイルのうち、変化に触れたものだけを再送。SHM 転送とセルグリッドに整列しないフレームは全画面フレームのまま）
 * **日付**: 2026-12-14
 * **対象コンポーネント**: `src/compositor/renderer.rs` (`TermwayRenderer::set_transparent`, `unpremultiply_rgba_in_place`), `src/compositor/mod.rs` (`TermwayCompositor::new`), `src/backend/terminal.rs` (`TerminalBackend::set_kitty_transparent`), `src/config.rs`, `src/main.rs`, `tests/unit_compositor.rs`, `tests/unit_config.rs`
 * **関連文書**: [ADR-0006: 複数の互いに素な部分オーバーレイ（最大 8 個）による Kitty 差分転送の帯域削減](0006-multiple-disjoint-partial-overlays.md)（本 ADR の透過モードでは部分オーバーレイ `i=2..9` を無効化する）、[ADR-0008: 設定読込の優先順位階層](0008-config-file-precedence.md)

@@ -57,6 +57,7 @@ flowchart LR
         FR43["FR-43: ゼロアロケーション・タイムライントレーシング (--trace)"]
         FR44["FR-44: Wayland ポインタフレーム分離 & 水平スクロール (GTK/Tauri 互換)"]
         FR45["FR-45: 透過ウィンドウ背景 (--transparent)"]
+        FR46["FR-46: 透過モードのセル境界整列タイル差分転送 (--transparent)"]
     end
 
     subgraph Verification["テスト検証 (Verification)"]
@@ -64,6 +65,7 @@ flowchart LR
         T_Integ["integration_pipeline<br/>(結合テスト: 13件)"]
         T_Mouse["unit_sgr_mouse<br/>(単体テスト: 7件)"]
         T_Kitty["unit_kitty_encoder<br/>(単体テスト: 28件)"]
+        T_KittyOverlays["unit_kitty_partial_overlays<br/>(単体テスト: 27件)"]
         T_Term["unit_terminal<br/>(単体テスト: 7件)"]
         T_Damage["unit_damage_tracker<br/>(単体テスト: 9件)"]
         T_Key["unit_keyboard<br/>(単体テスト: 9件)"]
@@ -127,6 +129,8 @@ flowchart LR
     FR45 --> T_Config
     FR45 --> T_Pipeline
     FR45 --> T_Integ
+    FR46 --> T_KittyOverlays
+    FR46 --> T_Pipeline
 ```
 
 ---
@@ -139,7 +143,7 @@ flowchart LR
 | `tests/unit_compositor.rs` | 57 | `TermwayState` / `WindowManager` ドメイン操作、SSD/CSD 装飾、最大化・80%中央復元・最小化、8方向リサイズ（4辺・4隅）・安全画面外ドラッグ移動、動的リサイズ (`SIGWINCH`)、OSC 52 クリップボード送信と選択解除時クリア、`--no-wm` ホバー・最小化ガード、ネスト Xwayland ラッパー除外 (`find_xwayland_in_path`)、WM 操作時の不要な全画面クリア回避、マウスホイール（上下・左右ディスパッチ、Wayland ポインタフレーム分離、冗長 `pointer.motion` 抑止）、`--virtual-size` 仮想デスクトップパン＆座標変換・タスクバーパン操作・エッジインジケータ、`zwp_text_input_v3` IME Preedit HUD＆タスクバー表示、`zwp_pointer_constraints_v1` / `zwp_relative_pointer_v1` 相対モーション＆コンファイン境界クランプ、スプラッシュ描画・消去、JSON 状態ダンプ、UTF-8 日本語入力、Fractional Scale / Viewporter / HiDPI スケールレンダリング、OSC 22 カーソル形状同期 (`wp_cursor_shape_v1`)、`xdg_output_v1`、`xdg_activation_v1`（タスクバー urgency 表示と raise 時解除）、`wp_presentation` プレゼンテーション同期＆`--adaptive` 適応制御ループ、SHM `ABGR8888` / `XBGR8888` 広告、Wayland Primary Selection、OSC 2 端末タブタイトル同期、SGR-Pixels (1016h) 1px 精度マウスディスパッチ、`TERMWAY_NO_CURSOR_SHAPE` オプトアウト、`TERMWAY_FPS`、`LatencyHistogram` p95/p99 レイテンシ検証、`--transparent` 透過モードのアルファ 0 背景クリア＆SSD 装飾の不透明維持・乗算済み → 非乗算 RGBA インプレース変換（全組合せの丸め一致・往復量子化誤差）・サーフェスなしウィンドウによる下層ウィンドウ打ち抜き防止・フレーム間の全画面クリア |
 | `tests/unit_config.rs` | 6 | `config.toml` 純粋 Rust サブセット構文解析・厳格バリデーション（セクション・範囲・型検証）・XDG/HOME 既定パス・CLI > Env > File > Default 優先順位階層・`virtual_size` 解決検証、`transparent` の CLI > File > Default 優先順位・参照元・型検証 |
 | `tests/unit_session.rs` | 7 | ハイブリッド D-Bus セッション起動、Snap コマンド判定・PATH シムルーティング、Polkit エージェント検出、コマンド存在性検証、`/tmp/.X11-unix` 書込検査 |
-| `tests/unit_kitty_partial_overlays.rs` | 8 (+1 ignored) | ミニ Kitty デコーダ（`KittyScreen`）および WezTerm セルモデル（`WezCells`）による画面再構成検証：複数オーバーレイ部分転送（ADR-0006）の 8 シナリオ（実解像度 2570x1334）と 600 フレームのランダムダメージでの残像ゼロ検証、画像 ID 付きコマンドの `q=2`・同一 z のオーバーレイ非重複・`a=d` / `a=f` 不使用検査、同形疎ダメージでのリベース非発生、スロット非再利用、JPEG 単一オーバーレイ維持、および WezTerm の `p=1` 倍増再現と `p=` 省略時の非複製検証。`bench_kitty_partial_scenarios`（`--ignored --nocapture`）はシナリオ別の bytes/frame・リベース数・エンコード時間を出力 |
+| `tests/unit_kitty_partial_overlays.rs` | 27 (+1 ignored) | ミニ Kitty デコーダ（`KittyScreen`）および WezTerm セルモデル（`WezCells`）による画面再構成検証：複数オーバーレイ部分転送（ADR-0006）の 8 シナリオ（実解像度 2570x1334）と 600 フレームのランダムダメージでの残像ゼロ検証、画像 ID 付きコマンドの `q=2`・同一 z のオーバーレイ非重複・`a=d` / `a=f` 不使用検査、同形疎ダメージでのリベース非発生、スロット非再利用、JPEG 単一オーバーレイ維持、および WezTerm の `p=1` 倍増再現と `p=` 省略時の非複製検証。`bench_kitty_partial_scenarios`（`--ignored --nocapture`）はシナリオ別の bytes/frame・リベース数・エンコード時間を出力。透過モードのタイル転送（ADR-0010）：`KittyScreen` の非乗算アルファ「over」合成（3 種類の端末背景、`ESC[2J` が画像を消す／消さない 2 モデル）による 8 シナリオのアルファ版の完全一致（zlib・`--no-compress`）、タイルの画像 ID（`16+n`）・位置・`z`・サイズ、ダメージに触れたタイルのみの再送、全タイル再送の契機（`damage: None`・`needs_clear`・`reset()`・ジオメトリ変更）、グリッド外タイルの透明ダミー無効化、SHM・JPEG・非整列・1024 タイル超での全画面フレーム維持、全画面フレームとの相互切替（`i=1`・オーバーレイの無効化）、`p=` 省略時の WezTerm セルあたり 1 画像、アルファ 0 のタイル、不透明オーバーレイ比の帯域上限の検証。同ベンチマークはタイルサイズ別（16x4 / 8x4 / 16x2 / 8x2）の不透明オーバーレイ・全画面フレームとの bytes/frame・エンコード時間の比較も出力 |
 | `tests/unit_kitty_encoder.rs` | 28 | Kitty フルスクリーン RFC 1950 zlib 圧縮 (`o=z`)・4096B チャンク分割・ラウンドトリップ解凍検証、複数オーバーレイ部分矩形プレースメント転送・デコード検証、`XTVERSION` / Secondary DA バリア / `p=1` 省略・`TERMWAY_KITTY_PLACEMENT_ID` 環境変数・SSH 越し Kitty 信頼判定分岐検証、ローカル POSIX 共有メモリ転送 (`t=s`) ＆ `Drop` 時自動アンリンク・SSH ガード、`--no-compress` 無圧縮 `f=32` 検証、大面積更新時フルフレームフォールバック、定点動画の無制限連続部分転送、解像度変更ガード、端末合成シミュレータによるピクセルレベル残像完全ゼロ検証、Kitty-JPEG (`f=101`) フルスクリーン/部分プレースメント/透過ダミー保護検証、品質設定検証、1080x720 パフォーマンス検証 |
 | `tests/unit_sixel_encoder.rs` | 9 | Sixel AVX2 / ARM NEON SIMD 減色・6行バンド走査・単色バンド高速パス・RLE 圧縮・非8倍数幅エッジケース、6行バンド差分キャッシュ (`SixelStreamEncoder`)、適応 256 色 Median-Cut パレット (`--sixel-palette adaptive`) による MSE 低減とヒステリシス制御検証、1080x720 パフォーマンス検証 |
 | `tests/unit_damage_tracker.rs` | 9 | 32x32 タイル FNV-1a ハッシュ比較、AVX2 / ARM NEON SIMD 端数タイル一致検証、RGB565 量子化マスクノイズ除去検証、リセット・リサイズ検証、2D 隣接タイル結合 & 50% 閾値、SIMD タイルハッシュ拡散強化検証 |
@@ -152,6 +156,6 @@ flowchart LR
 | `tests/system_e2e_gui.rs` | 2 | Smithay コンポジタ描画 → DamageTracker → Kitty エンコード → SIMD BGRX 変換 E2E パイプライン検証、テストドライバ JSON ダンプ検証 |
 | `tests/unit_vectored.rs` | 6 | `writev_all` / `writev_all_cancellable` によるゼロコピー scatter-gather 出力検証 (PIP-001): 複数スライス結合完全性、空/単一スライス、1MB 超大容量ペイロード、ノンブロッキング `EAGAIN` リカバリ・タイムアウト上限・キャンセルフラグ即応検証 |
 | `tests/unit_jpeg_simd.rs` | 8 | SIMD JPEG ビット完全一致差分検証 (PIP-002 / INV-4): 4:2:0 / 4:2:2 / 4:4:4 / auto サブサンプリング・多解像度 (1x1 〜 1080p)・任意部分矩形・全品質 (1..100)・10,000 ランダムブロック単体での 2D FDCT & 量子化一致、`TERMWAY_JPEG_SIMD=0` 環境変数検証 |
-| `tests/unit_pipeline.rs` | 6 | Double-Buffering パイプライン検証 (PIP-003〜005): 順序保証・エンコード後非欠落 (INV-1)、人工遅延下でのパイプライン並列性 (PIP-004)、シャットダウン安全性・同期描画ブラケット `?2026` 整合性 (INV-5)、書込タイムアウト時の `write_errors` 計上・終了保証、`TERMWAY_PIPELINE=serial` フォールバック、`set_kitty_transparent` による部分オーバーレイ無効化（小さな更新でも `i=1` のみ） |
+| `tests/unit_pipeline.rs` | 7 | Double-Buffering パイプライン検証 (PIP-003〜005): 順序保証・エンコード後非欠落 (INV-1)、人工遅延下でのパイプライン並列性 (PIP-004)、シャットダウン安全性・同期描画ブラケット `?2026` 整合性 (INV-5)、書込タイムアウト時の `write_errors` 計上・終了保証、`TERMWAY_PIPELINE=serial` フォールバック、`set_kitty_transparent` による部分オーバーレイ無効化とタイル転送（ADR-0010：整列フレームは画像 ID 16 以上のタイルのみで、小さな更新は触れたタイルだけ。非整列フレームは `i=1` のみ。直列パイプラインも同じ）、透過モードの `needs_clear` 接頭辞が `a=d` を含まず全タイルを再送することの検証 |
 | `tests/unit_gpu_dmabuf.rs` | 5 | GPU/dmabuf 機能プローブ安全性、線形 `Argb8888`/`Xrgb8888`/`Abgr8888` + `Y_INVERT` dmabuf リードバック＆バッファ容量再利用、既定 CPU モード時の `DmabufGlobal` 非公開および `--gpu` オプトイン・フォールバック、CLI > Env > `config.toml` 優先順位検証 |
 | `tests/perf_pipeline.rs` | 3 | パイプライン段別ベンチマーク検証、JPEG 1080p スカラー vs AVX2/NEON SIMD 速度比ベンチマーク、Kitty 1080p ローカル転送 (`o=z` vs `f=32` vs `t=s` SHM) 比較ベンチマーク |

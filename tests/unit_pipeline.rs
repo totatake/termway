@@ -202,6 +202,10 @@ fn test_serial_pipeline_fallback() {
 
     assert!(!output.is_empty(), "Serial fallback should produce output");
 
+    // The serial worker tiles a transparent frame that fits the grid like the pipeline does.
+    let transparent = kitty_image_ids_for_small_update(true, ALIGNED.0, ALIGNED.1);
+    assert_eq!(transparent, [ALL_TILES.collect(), vec![CHANGED_TILE]]);
+
     std::env::remove_var("TERMWAY_PIPELINE");
 }
 
@@ -256,10 +260,26 @@ fn test_pip_write_error_accounting_and_stalled_drop_bounded() {
     );
 }
 
-/// Encodes a full frame, then a frame with a small change, and returns the Kitty image ids sent.
-fn kitty_image_ids_for_small_update(transparent: bool) -> Vec<String> {
-    // The encoder reads it at startup; an inherited TERMWAY_KITTY_PARTIAL=0 would break the control.
-    std::env::remove_var("TERMWAY_KITTY_PARTIAL");
+/// `dummy_term_size()` is 80x24 cells of 10x20 px and the backend keeps the bottom row for the
+/// taskbar: a frame fits the image grid exactly at 800x460 px.
+const ALIGNED: (u32, u32) = (800, 460);
+/// The 80x23 cells of an aligned frame in tiles of 16x4 cells: a 5x6 grid, ids from 16.
+const ALL_TILES: std::ops::Range<u32> = 16..46;
+/// The tile of the pixels changed by `kitty_image_ids_for_small_update`: first column, second row.
+const CHANGED_TILE: u32 = 21;
+
+/// Waits until `n` frames are encoded: a raw frame still queued is replaced by the next one (INV-1).
+fn wait_rendered(backend: &TerminalBackend, n: u64) {
+    let start = Instant::now();
+    while backend.metrics().jobs_rendered.load(Ordering::Relaxed) < n {
+        assert!(start.elapsed().as_secs() < 10, "frame {} not encoded", n);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+/// Runs `run` on a Kitty backend writing to a pipe and returns what each frame wrote, without the
+/// `ESC[?2026h` that opens it.
+fn capture_frames(transparent: bool, run: impl FnOnce(&mut TerminalBackend)) -> Vec<String> {
     let (pipe_write, reader_handle) = create_test_pipe_draining();
     let mut backend = TerminalBackend::with_output_fd(
         dummy_term_size(),
@@ -269,62 +289,121 @@ fn kitty_image_ids_for_small_update(transparent: bool) -> Vec<String> {
         pipe_write.as_raw_fd(),
     );
     backend.set_kitty_transparent(transparent);
-    // Wait until `n` frames are encoded: a raw frame still queued is replaced by the next one (INV-1).
-    let wait_rendered = |backend: &TerminalBackend, n: u64| {
-        let start = Instant::now();
-        while backend.metrics().jobs_rendered.load(Ordering::Relaxed) < n {
-            assert!(start.elapsed().as_secs() < 10, "frame {} not encoded", n);
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
-    };
-
-    let (w, h) = (400u32, 300u32);
-    let mut pixels = vec![200u8; (w * h * 4) as usize];
-    let _ = backend.render_pixels_with_damage_and_id(&pixels, w, h, None, None, 1);
-    wait_rendered(&backend, 1);
-    for y in 100..120 {
-        for x in 100..120 {
-            let o = ((y * w + x) * 4) as usize;
-            pixels[o..o + 3].copy_from_slice(&[50, 50, 50]);
-        }
-    }
-    let damage = termway::display::DamageRect {
-        x: 100,
-        y: 100,
-        width: 20,
-        height: 20,
-    };
-    let _ = backend.render_pixels_with_damage_and_id(&pixels, w, h, None, Some(vec![damage]), 2);
-    wait_rendered(&backend, 2);
-
+    run(&mut backend);
     drop(backend);
     drop(pipe_write);
     let output = String::from_utf8_lossy(&reader_handle.join().expect("reader join")).into_owned();
     output
+        .split("\x1b[?2026h")
+        .skip(1)
+        .map(str::to_string)
+        .collect()
+}
+
+/// Control data of every Kitty command in a stream.
+fn kitty_controls(stream: &str) -> Vec<&str> {
+    stream
         .split("\x1b_G")
         .skip(1)
-        .filter_map(|cmd| {
-            let ctrl = cmd.split([';', '\x1b']).next()?;
-            ctrl.split(',')
-                .find_map(|kv| kv.strip_prefix("i=").map(str::to_string))
-        })
+        .filter_map(|cmd| cmd.split([';', '\x1b']).next())
         .collect()
+}
+
+/// Image ids of the Kitty commands in a stream.
+fn kitty_image_ids(stream: &str) -> Vec<u32> {
+    kitty_controls(stream)
+        .iter()
+        .filter_map(|ctrl| ctrl.split(',').find_map(|kv| kv.strip_prefix("i=")))
+        .map(|id| id.parse().expect("numeric image id"))
+        .collect()
+}
+
+/// Encodes a full `w x h` frame, then the same frame with a small change, and returns the Kitty
+/// image ids each of the two sent.
+fn kitty_image_ids_for_small_update(transparent: bool, w: u32, h: u32) -> Vec<Vec<u32>> {
+    // The encoder reads it at startup; an inherited TERMWAY_KITTY_PARTIAL=0 would break the control.
+    std::env::remove_var("TERMWAY_KITTY_PARTIAL");
+    let frames = capture_frames(transparent, |backend| {
+        let mut pixels = vec![200u8; (w * h * 4) as usize];
+        let _ = backend.render_pixels_with_damage_and_id(&pixels, w, h, None, None, 1);
+        wait_rendered(backend, 1);
+        for y in 100..120 {
+            for x in 100..120 {
+                let o = ((y * w + x) * 4) as usize;
+                pixels[o..o + 3].copy_from_slice(&[50, 50, 50]);
+            }
+        }
+        let damage = termway::display::DamageRect {
+            x: 100,
+            y: 100,
+            width: 20,
+            height: 20,
+        };
+        let _ =
+            backend.render_pixels_with_damage_and_id(&pixels, w, h, None, Some(vec![damage]), 2);
+        wait_rendered(backend, 2);
+    });
+    frames.iter().map(|frame| kitty_image_ids(frame)).collect()
 }
 
 #[test]
 fn test_kitty_transparent_disables_partial_overlays() {
-    let opaque = kitty_image_ids_for_small_update(false);
+    let opaque = kitty_image_ids_for_small_update(false, ALIGNED.0, ALIGNED.1);
     assert!(
-        opaque.iter().any(|i| i != "1"),
+        opaque.iter().flatten().any(|&i| i != 1),
         "control: a small update should use a partial overlay, got ids {:?}",
         opaque
     );
 
-    let transparent = kitty_image_ids_for_small_update(true);
-    assert!(!transparent.is_empty());
-    assert!(
-        transparent.iter().all(|i| i == "1"),
-        "transparent mode must only send the full image i=1, got ids {:?}",
-        transparent
+    // A frame that fits the grid: tiles, and only the tile of the change afterwards.
+    let transparent = kitty_image_ids_for_small_update(true, ALIGNED.0, ALIGNED.1);
+    assert_eq!(transparent, [ALL_TILES.collect(), vec![CHANGED_TILE]]);
+
+    // A frame that does not: the full image every time.
+    let unaligned = kitty_image_ids_for_small_update(true, 400, 300);
+    assert_eq!(
+        unaligned,
+        [[1], [1]],
+        "an unaligned transparent frame must only send the full image i=1"
+    );
+}
+
+/// Captures a frame, a resize (which makes the next frame clear the screen) and that next frame.
+fn frames_around_resize(transparent: bool) -> Vec<String> {
+    capture_frames(transparent, |backend| {
+        let (w, h) = ALIGNED;
+        let pixels = vec![200u8; (w * h * 4) as usize];
+        let _ = backend.render_pixels_with_damage_and_id(&pixels, w, h, None, None, 1);
+        wait_rendered(backend, 1);
+        backend.resize(dummy_term_size());
+        let _ = backend.render_pixels_with_damage_and_id(&pixels, w, h, None, None, 2);
+        wait_rendered(backend, 2);
+    })
+}
+
+#[test]
+fn test_kitty_transparent_needs_clear_does_not_delete_images() {
+    const CLEAR: &str = "\x1b[2J\x1b[H";
+    const DELETE_OVERLAY: &str = "\x1b_Ga=d,d=i,i=2,q=2\x1b\\";
+
+    let opaque = frames_around_resize(false);
+    assert_eq!(opaque.len(), 2);
+    assert!(opaque[1].starts_with(&format!("{CLEAR}{DELETE_OVERLAY}")));
+
+    let transparent = frames_around_resize(true);
+    assert_eq!(transparent.len(), 2);
+    assert!(transparent[1].starts_with(CLEAR));
+    for frame in &transparent {
+        let controls = kitty_controls(frame);
+        assert!(
+            !controls.iter().any(|c| c.split(',').any(|kv| kv == "a=d")),
+            "transparent mode must not delete images: {:?}",
+            controls
+        );
+    }
+    // The cleared frame sends every tile again.
+    assert_eq!(
+        kitty_image_ids(&transparent[1]),
+        ALL_TILES.collect::<Vec<_>>()
     );
 }

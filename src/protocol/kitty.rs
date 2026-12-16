@@ -27,6 +27,39 @@ const _: () = assert!(
     "overlay slots are tracked in u8 bitmasks"
 );
 
+/// Tiled mode sends the frame as a fixed grid of images with ids
+/// `IMAGE_ID_TILE_BASE..IMAGE_ID_TILE_BASE + MAX_TILES`, each one replacing itself.
+pub const IMAGE_ID_TILE_BASE: u32 = 16;
+const TILE_COLS: u16 = 16;
+const TILE_ROWS: u16 = 4;
+const MAX_TILES: usize = 1024;
+const TILE_WORDS: usize = MAX_TILES / 64;
+const Z_CANVAS: i32 = -2147483648;
+const Z_OVERLAY: i32 = -2147483647;
+
+/// What a tiled frame depends on: any difference re-sends every tile.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct TileGeometry {
+    width: u32,
+    height: u32,
+    term_cols: u16,
+    term_rows: u16,
+    cw: u16,
+    ch: u16,
+    tile_cols: u16,
+    tile_rows: u16,
+}
+
+impl TileGeometry {
+    fn tiles_x(&self) -> usize {
+        self.term_cols.div_ceil(self.tile_cols) as usize
+    }
+
+    fn count(&self) -> usize {
+        self.tiles_x() * self.term_rows.div_ceil(self.tile_rows) as usize
+    }
+}
+
 /// Overlay area in terminal cells: columns `c0..c1`, rows `r0..r1` (0-based, exclusive ends).
 #[derive(Clone, Copy)]
 struct CellRect {
@@ -186,6 +219,17 @@ pub struct KittyStreamEncoder {
     no_compress: bool,
     /// Whether placements carry an explicit placement id (`p=1`); see `set_placement_id`.
     placement_id: bool,
+    /// Tiled mode requested; see `set_tiled`.
+    tiled: bool,
+    tile_cols: u16,
+    tile_rows: u16,
+    /// Tile ids `IMAGE_ID_TILE_BASE..IMAGE_ID_TILE_BASE + tiles_placed` are on the terminal.
+    tiles_placed: usize,
+    /// Geometry of the tiles on the terminal; `None` re-sends every tile.
+    tile_geometry: Option<TileGeometry>,
+    /// The base image `IMAGE_ID_CANVAS` is on the terminal. Unlike `has_full_frame`, `reset`
+    /// keeps it.
+    canvas_placed: bool,
     shm_names: std::collections::VecDeque<String>,
     jpeg_encoder: JpegEncoder,
 }
@@ -248,6 +292,12 @@ impl Default for KittyStreamEncoder {
             use_shm,
             no_compress,
             placement_id: true,
+            tiled: false,
+            tile_cols: TILE_COLS,
+            tile_rows: TILE_ROWS,
+            tiles_placed: 0,
+            tile_geometry: None,
+            canvas_placed: false,
             shm_names: std::collections::VecDeque::with_capacity(SHM_RING_CAP),
             jpeg_encoder: JpegEncoder::with_subsampling(jpeg_quality, jpeg_subsampling),
         }
@@ -269,11 +319,8 @@ impl KittyStreamEncoder {
     ) {
         compressor.reset();
         compressed_buf.clear();
-        let min_cap = (input.len() / 2).max(1024);
-        if compressed_buf.capacity() < min_cap {
-            compressed_buf.reserve(min_cap - compressed_buf.capacity());
-        }
-        compressed_buf.resize(compressed_buf.capacity(), 0);
+        // Not the whole capacity: after a full frame it is megabytes, zeroed again for every tile.
+        compressed_buf.resize((input.len() / 2).max(1024), 0);
 
         #[cfg(feature = "zlib-ng")]
         {
@@ -601,6 +648,27 @@ impl KittyStreamEncoder {
         self.placement_id = enable;
     }
 
+    /// Whether tiled mode is requested.
+    pub fn tiled(&self) -> bool {
+        self.tiled
+    }
+
+    /// Requests tiled mode (off by default), meant for frames with translucent pixels.
+    ///
+    /// A translucent overlay would blend with the stale base image under it. Tiles never lie over
+    /// another image, so only the terminal background shows through. A frame is tiled when it is
+    /// sent over the PTY (no SHM, no JPEG), fits the cell grid exactly and needs at most
+    /// `MAX_TILES` tiles; any other frame is encoded as without this mode.
+    pub fn set_tiled(&mut self, enable: bool) {
+        self.tiled = enable;
+    }
+
+    /// Sets the tile size in cells (16x4 by default); a change re-sends every tile.
+    pub fn set_tile_cells(&mut self, cols: u16, rows: u16) {
+        self.tile_cols = cols.max(1);
+        self.tile_rows = rows.max(1);
+    }
+
     fn placement_key(&self) -> &'static str {
         if self.placement_id {
             ",p=1"
@@ -725,11 +793,134 @@ impl KittyStreamEncoder {
 
     /// Reset stream state, forcing full-frame transmission on next frame.
     /// The overlays are kept: they are still placed on the terminal and that full frame clears them.
+    /// So are the tiles and the base image: the next frame replaces or neutralizes them.
     pub fn reset(&mut self) {
         self.partial_frames_count = 0;
         self.has_full_frame = false;
         self.last_width = 0;
         self.last_height = 0;
+        self.tile_geometry = None;
+    }
+
+    /// The tile grid of a frame, or `None` when the frame cannot be tiled (see `set_tiled`).
+    fn tile_geometry_for(
+        &self,
+        width: u32,
+        height: u32,
+        term_cols: u16,
+        term_rows: u16,
+        cw: u16,
+        ch: u16,
+    ) -> Option<TileGeometry> {
+        // Unaligned, the terminal scales the image to the grid: each tile would be scaled alone.
+        let aligned =
+            width == term_cols as u32 * cw as u32 && height == term_rows as u32 * ch as u32;
+        if !self.tiled || self.use_jpeg || self.use_shm || width == 0 || height == 0 || !aligned {
+            return None;
+        }
+        let geometry = TileGeometry {
+            width,
+            height,
+            term_cols,
+            term_rows,
+            cw,
+            ch,
+            tile_cols: self.tile_cols,
+            tile_rows: self.tile_rows,
+        };
+        (geometry.count() <= MAX_TILES).then_some(geometry)
+    }
+
+    /// Encodes a frame as tiles: every tile without `damage` or after a geometry change, else the
+    /// tiles the damage touches. Returns whether only part of the tiles was sent.
+    fn encode_tiles_into(
+        &mut self,
+        rgba: &[u8],
+        geometry: TileGeometry,
+        damage: Option<&[DamageRect]>,
+        output: &mut Vec<u8>,
+    ) -> bool {
+        let TileGeometry {
+            width,
+            height,
+            term_cols,
+            term_rows,
+            tile_cols,
+            tile_rows,
+            ..
+        } = geometry;
+        let (cw, ch) = (geometry.cw as u32, geometry.ch as u32);
+        let tiles_x = geometry.tiles_x();
+        let count = geometry.count();
+
+        // `None` sends every tile; otherwise the tiles marked in `dirty`.
+        let rects = damage.filter(|_| self.tile_geometry == Some(geometry));
+        let mut dirty = [0u64; TILE_WORDS];
+        for r in rects.unwrap_or_default() {
+            if r.width == 0 || r.height == 0 || r.x >= width || r.y >= height {
+                continue;
+            }
+            let x1 = r.x.saturating_add(r.width).min(width) - 1;
+            let y1 = r.y.saturating_add(r.height).min(height) - 1;
+            let tx0 = (r.x / cw) as usize / tile_cols as usize;
+            let tx1 = (x1 / cw) as usize / tile_cols as usize;
+            let ty0 = (r.y / ch) as usize / tile_rows as usize;
+            let ty1 = (y1 / ch) as usize / tile_rows as usize;
+            for ty in ty0..=ty1 {
+                for tx in tx0..=tx1 {
+                    let n = ty * tiles_x + tx;
+                    dirty[n / 64] |= 1 << (n % 64);
+                }
+            }
+        }
+
+        output.clear();
+        let mut sent = 0;
+        for n in 0..count {
+            if rects.is_some() && dirty[n / 64] & (1 << (n % 64)) == 0 {
+                continue;
+            }
+            let c0 = (n % tiles_x) as u16 * tile_cols;
+            let r0 = (n / tiles_x) as u16 * tile_rows;
+            let cols = tile_cols.min(term_cols - c0);
+            let rows = tile_rows.min(term_rows - r0);
+            self.encode_subimage_at_z(
+                rgba,
+                width,
+                c0 as u32 * cw,
+                r0 as u32 * ch,
+                cols as u32 * cw,
+                rows as u32 * ch,
+                c0 + 1,
+                r0 + 1,
+                cols,
+                rows,
+                IMAGE_ID_TILE_BASE + n as u32,
+                Z_CANVAS,
+                output,
+            );
+            sent += 1;
+        }
+
+        // What the new tiles do not replace goes after them, so no hole shows mid-stream: the
+        // tiles left out of a smaller grid, and the base image and overlays of a full frame.
+        for n in count..self.tiles_placed {
+            self.write_transparent_overlay(IMAGE_ID_TILE_BASE + n as u32, output);
+        }
+        if self.canvas_placed {
+            self.write_transparent_overlay(IMAGE_ID_CANVAS, output);
+        }
+        for k in 0..MAX_OVERLAYS {
+            if self.overlays[k].is_some() {
+                self.write_transparent_overlay(IMAGE_ID_SUBIMAGE + k as u32, output);
+            }
+        }
+        self.tiles_placed = count;
+        self.tile_geometry = Some(geometry);
+        self.canvas_placed = false;
+        self.has_full_frame = false;
+        self.overlays = [None; MAX_OVERLAYS];
+        sent > 0 && sent < count
     }
 
     /// Encodes a frame into Kitty escape sequence using up to `MAX_OVERLAYS` disjoint partial
@@ -759,6 +950,17 @@ impl KittyStreamEncoder {
         if !needs_clear && damage.is_some_and(|d| d.is_empty()) {
             output.clear();
             return false;
+        }
+
+        if let Some(geometry) = self.tile_geometry_for(
+            width,
+            height,
+            term_cols,
+            term_rows,
+            cell_width_px,
+            cell_height_px,
+        ) {
+            return self.encode_tiles_into(rgba, geometry, damage, output);
         }
 
         let can_partial = self.enable_partial
@@ -916,6 +1118,29 @@ impl KittyStreamEncoder {
         image_id: u32,
         output: &mut Vec<u8>,
     ) {
+        self.encode_subimage_at_z(
+            full_rgba, full_width, rect_x, rect_y, rect_w, rect_h, col, row, cell_cols, cell_rows,
+            image_id, Z_OVERLAY, output,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn encode_subimage_at_z(
+        &mut self,
+        full_rgba: &[u8],
+        full_width: u32,
+        rect_x: u32,
+        rect_y: u32,
+        rect_w: u32,
+        rect_h: u32,
+        col: u16,
+        row: u16,
+        cell_cols: u16,
+        cell_rows: u16,
+        image_id: u32,
+        z_index: i32,
+        output: &mut Vec<u8>,
+    ) {
         if !self.use_jpeg && self.use_shm {
             let stride = (full_width * 4) as usize;
             let row_bytes = (rect_w * 4) as usize;
@@ -944,14 +1169,7 @@ impl KittyStreamEncoder {
             let _ = write!(output, "\x1b[{};{}H", row, col);
             let shm_slice = std::mem::take(&mut self.sub_image_buf);
             let emitted = self.try_emit_shm(
-                &shm_slice,
-                rect_w,
-                rect_h,
-                cell_cols,
-                cell_rows,
-                image_id,
-                -2147483647,
-                output,
+                &shm_slice, rect_w, rect_h, cell_cols, cell_rows, image_id, z_index, output,
             );
             self.sub_image_buf = shm_slice;
             if emitted {
@@ -1054,20 +1272,20 @@ impl KittyStreamEncoder {
                 if self.use_jpeg {
                     let _ = write!(
                         output,
-                        "\x1b_Ga=T,q=2,i={}{},C=1,f=101,z=-2147483647,s={},v={},c={},r={},m={};",
-                        image_id, p_key, rect_w, rect_h, cell_cols, cell_rows, m_flag
+                        "\x1b_Ga=T,q=2,i={}{},C=1,f=101,z={},s={},v={},c={},r={},m={};",
+                        image_id, p_key, z_index, rect_w, rect_h, cell_cols, cell_rows, m_flag
                     );
                 } else if use_raw_f32 {
                     let _ = write!(
                         output,
-                        "\x1b_Ga=T,q=2,i={}{},C=1,f=32,z=-2147483647,s={},v={},c={},r={},m={};",
-                        image_id, p_key, rect_w, rect_h, cell_cols, cell_rows, m_flag
+                        "\x1b_Ga=T,q=2,i={}{},C=1,f=32,z={},s={},v={},c={},r={},m={};",
+                        image_id, p_key, z_index, rect_w, rect_h, cell_cols, cell_rows, m_flag
                     );
                 } else {
                     let _ = write!(
                         output,
-                        "\x1b_Ga=T,q=2,i={}{},C=1,f=32,o=z,z=-2147483647,s={},v={},c={},r={},m={};",
-                        image_id, p_key, rect_w, rect_h, cell_cols, cell_rows, m_flag
+                        "\x1b_Ga=T,q=2,i={}{},C=1,f=32,o=z,z={},s={},v={},c={},r={},m={};",
+                        image_id, p_key, z_index, rect_w, rect_h, cell_cols, cell_rows, m_flag
                     );
                 }
                 first = false;
@@ -1141,6 +1359,7 @@ impl KittyStreamEncoder {
                         self.write_transparent_overlay(IMAGE_ID_SUBIMAGE + k as u32, output);
                     }
                 }
+                self.base_image_sent(image_id, output);
                 return;
             }
         }
@@ -1250,6 +1469,21 @@ impl KittyStreamEncoder {
                 self.write_transparent_overlay(IMAGE_ID_SUBIMAGE + k as u32, output);
             }
         }
+        self.base_image_sent(image_id, output);
+    }
+
+    /// Records a full frame sent as the base image, whichever call sent it, and neutralizes the
+    /// tiles a frame that left tiled mode would leave over it.
+    fn base_image_sent(&mut self, image_id: u32, output: &mut Vec<u8>) {
+        if image_id != IMAGE_ID_CANVAS {
+            return;
+        }
+        self.canvas_placed = true;
+        for n in 0..self.tiles_placed {
+            self.write_transparent_overlay(IMAGE_ID_TILE_BASE + n as u32, output);
+        }
+        self.tiles_placed = 0;
+        self.tile_geometry = None;
     }
 }
 

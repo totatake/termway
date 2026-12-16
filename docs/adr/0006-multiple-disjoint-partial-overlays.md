@@ -1,6 +1,6 @@
 # ADR-0006: 複数の互いに素な部分オーバーレイ（最大 8 個）による Kitty 差分転送の帯域削減
 
-* **ステータス**: 承認済 (Accepted)。`--transparent` 指定時は部分オーバーレイを使わない（[ADR-0009](0009-transparent-mode-straight-alpha.md)：半透明のオーバーレイが古いベース画像と合成されるため、変化のたびに全画面を再送）
+* **ステータス**: 承認済 (Accepted)。`--transparent` 指定時は部分オーバーレイを使わない（[ADR-0009](0009-transparent-mode-straight-alpha.md)：半透明のオーバーレイが古いベース画像と合成されるため）。代替案 B で却下したタイル分割は、透過モードに限り [ADR-0010](0010-transparent-mode-cell-aligned-tiles.md) で採用（PTY 転送ではセル境界に整列したタイルのうち、変化に触れたものだけを再送。不透明モードは本 ADR のまま）
 * **日付**: 2026-12-07
 * **対象コンポーネント**: `src/protocol/kitty.rs` (`KittyStreamEncoder::encode_frame_into`, `merge_damage`, `encode_subimage_into`, `encode_fullscreen_frame_into_with_cleanup`)
 * **関連文書**: [ADR-0002: 固定画像IDによる部分画面転送アーキテクチャと端末エミュレータ保護](0002-fixed-image-id-partial-placement.md)（§4.1〜4.3 の「差分オーバーレイは `i=2` の 1 個のみ」「端末内の画像は最大 2 個」を本 ADR で改訂）
