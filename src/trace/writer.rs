@@ -2,7 +2,7 @@
 
 use super::event::{EventId, Phase, TraceEvent};
 use std::fmt::Write as FmtWrite;
-use std::io::{self, Write};
+use std::io;
 
 /// Formats args for a given trace event into a valid JSON object string fragment.
 fn format_args(ev: &TraceEvent) -> Option<String> {
@@ -197,6 +197,32 @@ pub fn build_json_string(events: &[TraceEvent], total_overflow: u64) -> String {
     out
 }
 
+/// Computes standard IEEE 802.3 CRC-32 used by RFC 1952 GZIP trailers.
+fn crc32_ieee(data: &[u8]) -> u32 {
+    let mut crc = 0xFFFF_FFFFu32;
+    for &b in data {
+        crc ^= u32::from(b);
+        for _ in 0..8 {
+            let mask = (crc & 1).wrapping_neg();
+            crc = (crc >> 1) ^ (0xEDB8_8320u32 & mask);
+        }
+    }
+    !crc
+}
+
+/// Compresses `data` into a standard RFC 1952 GZIP stream using pure-Rust `miniz_oxide`.
+/// Used automatically for `.gz` trace output when built with `--no-default-features`.
+pub fn compress_gzip_rfc1952(data: &[u8]) -> Vec<u8> {
+    let deflated = miniz_oxide::deflate::compress_to_vec(data, 6);
+    let mut out = Vec::with_capacity(10 + deflated.len() + 8);
+    // RFC 1952 header: ID1=0x1f, ID2=0x8b, CM=8 (deflate), FLG=0, MTIME=0, XFL=0, OS=3 (Unix)
+    out.extend_from_slice(&[0x1f, 0x8b, 0x08, 0x00, 0, 0, 0, 0, 0x00, 0x03]);
+    out.extend_from_slice(&deflated);
+    out.extend_from_slice(&crc32_ieee(data).to_le_bytes());
+    out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    out
+}
+
 /// Dumps all drained trace events into the specified file path (supporting .gz via flate2 or miniz_oxide).
 pub fn dump_to_file(path: &str) -> io::Result<()> {
     let (events, total_overflow) = super::ring::drain_all();
@@ -207,6 +233,7 @@ pub fn dump_to_file(path: &str) -> io::Result<()> {
         {
             use flate2::write::GzEncoder;
             use flate2::Compression;
+            use std::io::Write;
             let file = std::fs::File::create(path)?;
             let mut encoder = GzEncoder::new(file, Compression::default());
             encoder.write_all(json.as_bytes())?;
@@ -214,10 +241,8 @@ pub fn dump_to_file(path: &str) -> io::Result<()> {
         }
         #[cfg(not(feature = "zlib-ng"))]
         {
-            // Simple fallback: write uncompressed or basic deflate if gzip wrapper is omitted
-            let file = std::fs::File::create(path)?;
-            let mut writer = std::io::BufWriter::new(file);
-            writer.write_all(json.as_bytes())?;
+            let gz = compress_gzip_rfc1952(json.as_bytes());
+            std::fs::write(path, gz)?;
         }
     } else {
         std::fs::write(path, json)?;

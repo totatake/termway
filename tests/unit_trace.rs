@@ -126,20 +126,22 @@ fn test_chrome_trace_json_output_and_file_dump() {
     assert!(json.contains(
         "\"name\":\"BackendWrite\",\"cat\":\"backend\",\"ph\":\"X\",\"pid\":1,\"tid\":3"
     ));
-    assert!(json.contains(r#""name":"thread_name","ph":"M","pid":1,"tid":1,"args":{"name":"Main"}"#));
+    assert!(
+        json.contains(r#""name":"thread_name","ph":"M","pid":1,"tid":1,"args":{"name":"Main"}"#)
+    );
     assert!(json.contains(
         r#""name":"thread_name","ph":"M","pid":1,"tid":2,"args":{"name":"AsyncRender"}"#
     ));
-    assert!(
-        json.contains(r#""name":"thread_name","ph":"M","pid":1,"tid":3,"args":{"name":"AsyncWrite"}"#)
-    );
-    assert!(json.contains("\"name\":\"Render\",\"cat\":\"compositor\",\"ph\":\"X\",\"pid\":1,\"tid\":1"));
-    assert!(
-        json.contains("\"name\":\"BackendEncode\",\"cat\":\"backend\",\"ph\":\"X\",\"pid\":1,\"tid\":2")
-    );
-    assert!(
-        json.contains("\"name\":\"BackendWrite\",\"cat\":\"backend\",\"ph\":\"X\",\"pid\":1,\"tid\":3")
-    );
+    assert!(json
+        .contains(r#""name":"thread_name","ph":"M","pid":1,"tid":3,"args":{"name":"AsyncWrite"}"#));
+    assert!(json
+        .contains("\"name\":\"Render\",\"cat\":\"compositor\",\"ph\":\"X\",\"pid\":1,\"tid\":1"));
+    assert!(json.contains(
+        "\"name\":\"BackendEncode\",\"cat\":\"backend\",\"ph\":\"X\",\"pid\":1,\"tid\":2"
+    ));
+    assert!(json.contains(
+        "\"name\":\"BackendWrite\",\"cat\":\"backend\",\"ph\":\"X\",\"pid\":1,\"tid\":3"
+    ));
     assert!(json.contains("\"Render\""));
     assert!(json.contains("\"BackendEncode\""));
     assert!(json.contains("\"EncodeStall\""));
@@ -508,6 +510,82 @@ fn test_snapshot_rotation_and_cli_parsing() {
     let c2 = std::fs::read_to_string(&snap2).unwrap();
     assert!(c2.contains("\"BackendEncode\""));
     let _ = std::fs::remove_file(&snap2);
+
+    ring::reset_rings();
+}
+
+#[test]
+fn test_gzip_rfc1952_fallback_framing_and_decompress() {
+    use termway::trace::writer::compress_gzip_rfc1952;
+
+    for sample in [
+        b"".as_slice(),
+        br#"[{"name":"Render","cat":"compositor","ph":"X","pid":1,"tid":1,"ts":42,"dur":100}]"#
+            .as_slice(),
+    ] {
+        let gz = compress_gzip_rfc1952(sample);
+        assert!(gz.len() >= 18);
+        assert_eq!(&gz[..4], &[0x1f, 0x8b, 0x08, 0x00]);
+        assert_eq!(gz[9], 0x03); // OS = Unix
+
+        // Verify raw DEFLATE stream in body
+        let raw_deflate = &gz[10..gz.len() - 8];
+        let inflated = miniz_oxide::inflate::decompress_to_vec(raw_deflate)
+            .expect("raw deflate stream inside GZIP must inflate cleanly");
+        assert_eq!(inflated, sample);
+
+        // Verify ISIZE trailer (original length mod 2^32, little-endian)
+        assert_eq!(&gz[gz.len() - 4..], &(sample.len() as u32).to_le_bytes());
+
+        // Verify full RFC 1952 GZIP compatibility with standard GzDecoder when enabled
+        #[cfg(feature = "zlib-ng")]
+        {
+            use std::io::Read;
+            let mut decoder = flate2::read::GzDecoder::new(&gz[..]);
+            let mut decoded = Vec::new();
+            decoder
+                .read_to_end(&mut decoded)
+                .expect("GzDecoder must accept RFC 1952 output");
+            assert_eq!(decoded, sample);
+        }
+    }
+
+    // Also verify dump_to_file(".gz") produces valid RFC 1952 GZIP in both feature modes
+    let _lock = TRACE_TEST_MUTEX.lock().unwrap();
+    trace::init(true, true, 64);
+    trace::slice(
+        ThreadRole::Main,
+        EventId::Render,
+        trace::now_us(),
+        250,
+        7,
+        1,
+        640,
+        480,
+    );
+    let tmp_gz = format!("/tmp/test_termway_rfc1952_{}.json.gz", std::process::id());
+    dump_to_file(&tmp_gz).expect("dump_to_file .gz must succeed");
+    let file_bytes = std::fs::read(&tmp_gz).unwrap();
+    let _ = std::fs::remove_file(&tmp_gz);
+    assert!(file_bytes.len() >= 18);
+    assert_eq!(&file_bytes[..3], &[0x1f, 0x8b, 0x08]);
+
+    #[cfg(feature = "zlib-ng")]
+    let text = {
+        use std::io::Read;
+        let mut decoder = flate2::read::GzDecoder::new(&file_bytes[..]);
+        let mut s = String::new();
+        decoder.read_to_string(&mut s).unwrap();
+        s
+    };
+    #[cfg(not(feature = "zlib-ng"))]
+    let text = {
+        let raw_body = &file_bytes[10..file_bytes.len() - 8];
+        let decompressed = miniz_oxide::inflate::decompress_to_vec(raw_body)
+            .expect("dump_to_file .gz DEFLATE payload must inflate cleanly");
+        String::from_utf8(decompressed).unwrap()
+    };
+    assert!(text.contains("\"Render\""));
 
     ring::reset_rings();
 }
