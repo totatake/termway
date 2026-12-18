@@ -139,11 +139,5 @@ pub fn size_after_winch(
     if !keep_cell {
         return queried;
     }
-    TerminalSize {
-        cell_width_px: current.cell_width_px,
-        cell_height_px: current.cell_height_px,
-        width_px: queried.cols.saturating_mul(current.cell_width_px),
-        height_px: queried.rows.saturating_mul(current.cell_height_px),
-        ..queried
-    }
+    queried.with_cell(current.cell_width_px, current.cell_height_px)
 }

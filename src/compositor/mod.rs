@@ -1705,18 +1705,8 @@ impl TermwayCompositor {
                             let (apply, send_again) =
                                 self.cell_query.on_cell_reply(std::time::Instant::now());
                             if apply {
-                                let mut new_size = self.backend.term_size();
-                                new_size.cell_width_px = w;
-                                new_size.cell_height_px = h;
-                                new_size.width_px = new_size
-                                    .cols
-                                    .saturating_mul(w)
-                                    .min(MAX_DISPLAY_WIDTH as u16);
-                                new_size.height_px = new_size
-                                    .rows
-                                    .saturating_mul(h)
-                                    .min(MAX_DISPLAY_HEIGHT as u16);
-                                self.apply_terminal_size(new_size);
+                                // apply_terminal_size clamps the pixel size to the display limits.
+                                self.apply_terminal_size(self.backend.term_size().with_cell(w, h));
                             }
                             if send_again {
                                 send_cell_size_query();
