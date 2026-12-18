@@ -1,6 +1,8 @@
 use smithay::reexports::wayland_server::Display;
 use termway::compositor::renderer::TermwayRenderer;
 use termway::compositor::state::TermwayState;
+use termway::compositor::{next_frame_size, MAX_DISPLAY_HEIGHT, MAX_DISPLAY_WIDTH};
+use termway::terminal::TerminalSize;
 
 #[test]
 fn test_compositor_state_init() {
@@ -3356,4 +3358,63 @@ fn test_mouse_dispatch_uses_backend_image_rows_without_panning() {
     // Bottom row reserved: row 23 -> y 450. Not reserved: row 24 -> y 470.
     run(true, 23);
     run(false, 24);
+}
+
+fn grid(cols: u16, rows: u16, cw: u16, ch: u16) -> TerminalSize {
+    TerminalSize {
+        cols,
+        rows,
+        width_px: cols * cw,
+        height_px: rows * ch,
+        cell_width_px: cw,
+        cell_height_px: ch,
+    }
+}
+
+const NO_FRAME: TerminalSize = TerminalSize {
+    cols: 0,
+    rows: 0,
+    width_px: 0,
+    height_px: 0,
+    cell_width_px: 0,
+    cell_height_px: 0,
+};
+
+/// The frame spans the image rows the backend draws: with the bottom row reserved (WM,
+/// Sixel, `--virtual-size`) the frame stays on the cell grid whether the desktop pans or not.
+#[test]
+fn test_next_frame_size_follows_the_backend_image_rows() {
+    let requested = grid(80, 24, 10, 20);
+    let size = |reserve, sixel| {
+        let frame = next_frame_size(NO_FRAME, requested, reserve, sixel).expect("new frame");
+        (frame.width_px, frame.height_px)
+    };
+    assert_eq!(size(true, false), (800, 460));
+    assert_eq!(size(false, false), (800, 480));
+    // Sixel also rounds the height down to a multiple of 6.
+    assert_eq!(size(true, true), (800, 456));
+}
+
+/// A font change can keep the grid and the pixel size (here both clamped to the display
+/// limits): the new cell alone must still make a new frame, or the tiles keep the old cell.
+#[test]
+fn test_next_frame_size_reacts_to_a_cell_change_alone() {
+    let before = next_frame_size(NO_FRAME, grid(1000, 300, 10, 20), true, false).unwrap();
+    assert_eq!(
+        (before.width_px as u32, before.height_px as u32),
+        (MAX_DISPLAY_WIDTH, MAX_DISPLAY_HEIGHT)
+    );
+    assert_eq!(
+        next_frame_size(before, grid(1000, 300, 10, 20), true, false),
+        None,
+        "same grid, pixels and cell"
+    );
+
+    let after = next_frame_size(before, grid(1000, 300, 12, 24), true, false)
+        .expect("a cell change alone is a new frame");
+    assert_eq!(
+        (after.width_px, after.height_px),
+        (before.width_px, before.height_px)
+    );
+    assert_eq!((after.cell_width_px, after.cell_height_px), (12, 24));
 }

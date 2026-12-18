@@ -62,6 +62,30 @@ fn send_cell_size_query() {
     let _ = out.flush();
 }
 
+/// The frame for a terminal of `requested` size: the pixel size clamped to the cell grid and
+/// the display limits, over the image rows the backend draws (`reserve_bottom_row`), or the
+/// frame stops matching the cell grid. `None` when grid, pixel size and cell all match
+/// `current`: a cell change alone is a new frame.
+pub fn next_frame_size(
+    current: TerminalSize,
+    mut requested: TerminalSize,
+    reserve_bottom_row: bool,
+    sixel: bool,
+) -> Option<TerminalSize> {
+    let max_grid_w = (requested.cols as u32).saturating_mul(requested.cell_width_px as u32);
+    if max_grid_w > 0 {
+        requested.width_px = ((requested.width_px as u32)
+            .min(max_grid_w)
+            .clamp(320, MAX_DISPLAY_WIDTH)) as u16;
+    }
+    let image_rows =
+        crate::backend::terminal::compute_image_rows(requested.rows, reserve_bottom_row);
+    let raw_h = (image_rows as u32).saturating_mul(requested.cell_height_px as u32);
+    let height = if sixel { raw_h / 6 * 6 } else { raw_h };
+    requested.height_px = height.clamp(240, MAX_DISPLAY_HEIGHT) as u16;
+    (requested != current).then_some(requested)
+}
+
 #[derive(Debug, Clone)]
 pub struct EngineConfig {
     pub width: Option<u32>,
@@ -1556,34 +1580,25 @@ impl TermwayCompositor {
         Ok(())
     }
 
-    fn apply_terminal_size(&mut self, mut new_size: TerminalSize) {
-        let max_grid_w = (new_size.cols as u32).saturating_mul(new_size.cell_width_px as u32);
-        if max_grid_w > 0 {
-            new_size.width_px = ((new_size.width_px as u32)
-                .min(max_grid_w)
-                .clamp(320, MAX_DISPLAY_WIDTH)) as u16;
-        }
-        let avail_rows = self.backend.image_rows(new_size.rows);
-        let raw_h = (avail_rows as u32).saturating_mul(new_size.cell_height_px as u32);
-        if self.backend.is_sixel() {
-            new_size.height_px = ((raw_h / 6 * 6).clamp(240, MAX_DISPLAY_HEIGHT)) as u16;
-        } else {
-            new_size.height_px = (raw_h.clamp(240, MAX_DISPLAY_HEIGHT)) as u16;
-        }
-
+    fn apply_terminal_size(&mut self, new_size: TerminalSize) {
+        // Physical sizes never exceed MAX_DISPLAY_WIDTH / MAX_DISPLAY_HEIGHT: they fit a u16.
+        let current = TerminalSize {
+            cols: self.term_cols,
+            rows: self.term_rows,
+            width_px: self.state.physical_width as u16,
+            height_px: self.state.physical_height as u16,
+            ..self.backend.term_size()
+        };
+        let Some(new_size) = next_frame_size(
+            current,
+            new_size,
+            self.backend.reserve_bottom_row,
+            self.backend.is_sixel(),
+        ) else {
+            return;
+        };
         let phys_w = new_size.width_px as u32;
         let phys_h = new_size.height_px as u32;
-
-        let old_size = self.backend.term_size();
-        if self.term_cols == new_size.cols
-            && self.term_rows == new_size.rows
-            && self.state.physical_width == phys_w
-            && self.state.physical_height == phys_h
-            && old_size.cell_width_px == new_size.cell_width_px
-            && old_size.cell_height_px == new_size.cell_height_px
-        {
-            return;
-        }
 
         self.term_cols = new_size.cols;
         self.term_rows = new_size.rows;
