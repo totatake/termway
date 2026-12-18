@@ -62,6 +62,7 @@ src/
 │   └── secret_bridge.rs            # SecretServiceBridge: org.freedesktop.secrets D-Bus 中継ブリッジ
 ├── terminal/                       # 【端末制御・RAII 保護・解像度検出層】
 │   ├── mod.rs
+│   ├── cell_query.rs               # CellSizeQuery: SIGWINCH 後の 16t 再問い合わせ状態機械（同時 1 件・待ち受け期間）
 │   ├── raw.rs                      # RawModeGuard: termios Raw モード & Alternate Screen の RAII 復元保証
 │   ├── query.rs                    # GraphicsProtocol: 端末環境変数およびエスケープシーケンス応答によるプロトコル検出
 │   ├── sanitize.rs                 # 端末テキストサニタイズ & CJK カラム幅計算
@@ -396,6 +397,7 @@ sequenceDiagram
         Main->>State: event_loop.dispatch(0ms) (XWayland / X11Wm イベント処理)
         opt SIGWINCH 受信時
             Main->>Main: apply_terminal_size()<br/>(Renderer / DamageTracker / WM.resize_windows)
+            Main->>TermOut: \x1b[16t (セルサイズ再問い合わせ、stdout ロック下でフレーム間に送出)
         end
 
         Main->>TermIn: nix::poll([stdin, listener, display_fd], poll_timeout_ms)

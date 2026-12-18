@@ -59,6 +59,7 @@ flowchart LR
         FR45["FR-45: 透過ウィンドウ背景 (--transparent)"]
         FR46["FR-46: 透過モードのセル境界整列タイル差分転送 (--transparent)"]
         FR47["FR-47: 仮想デスクトップのマウス座標と予約行の一致 (--virtual-size)"]
+        FR47["FR-47: フォント変更後のセルサイズ再取得 (SIGWINCH)"]
     end
 
     subgraph Verification["テスト検証 (Verification)"]
@@ -67,7 +68,7 @@ flowchart LR
         T_Mouse["unit_sgr_mouse<br/>(単体テスト: 7件)"]
         T_Kitty["unit_kitty_encoder<br/>(単体テスト: 28件)"]
         T_KittyOverlays["unit_kitty_partial_overlays<br/>(単体テスト: 27件)"]
-        T_Term["unit_terminal<br/>(単体テスト: 7件)"]
+        T_Term["unit_terminal<br/>(単体テスト: 18件)"]
         T_Damage["unit_damage_tracker<br/>(単体テスト: 10件)"]
         T_Key["unit_keyboard<br/>(単体テスト: 9件)"]
         T_Comp["unit_compositor<br/>(単体テスト: 61件)"]
@@ -77,7 +78,7 @@ flowchart LR
         T_Trace["unit_trace<br/>(単体テスト: 10件)"]
         T_Vectored["unit_vectored<br/>(単体テスト: 6件)"]
         T_JpegSimd["unit_jpeg_simd<br/>(単体テスト: 9件)"]
-        T_Pipeline["unit_pipeline<br/>(単体テスト: 7件)"]
+        T_Pipeline["unit_pipeline<br/>(単体テスト: 10件)"]
         T_Perf["perf_pipeline<br/>(性能ベンチマーク: 3件)"]
         T_Config["unit_config<br/>(単体テスト: 8件)"]
     end
@@ -133,6 +134,8 @@ flowchart LR
     FR46 --> T_KittyOverlays
     FR46 --> T_Pipeline
     FR47 --> T_Comp
+    FR47 --> T_Term
+    FR47 --> T_Pipeline
 ```
 
 ---
@@ -153,11 +156,11 @@ flowchart LR
 | `tests/integration_pipeline.rs` | 13 | Framebuffer → DamageTracker → Kitty エンコード結合検証、マウス座標変換、プロトコル自動検出、Kitty-JPEG 自動プローブおよびフォールバック検証、SGR-Pixels (1016h) 端末サポート検出、`--version` / `-V` 検証、CLI 引数バリデーション検証、`--query` 診断レポート ＆ `--config` 有効設定・参照元ダンプ出力検証、`--transparent` の Sixel・JPEG 併用時の標準エラー警告検証 |
 | `tests/unit_keyboard.rs` | 9 | UTF-8 文字、矢印キー、Ctrl 制御文字、Shift/Ctrl 修飾キー付きカーソル・選択キー、Alt/Super 修飾キー（CSI u・CSI 1;N・CSI N;M ~・レガシー Alt・不完全 CSI ガード）、日本語 UTF-8 複数バイト解析、不正 UTF-8/中断 CSI リカバリ＆誤 DA シーケンス無視、Kitty Keyboard Protocol (CSI u) 解析検証 |
 | `tests/unit_secret_bridge.rs` | 10 | D-Bus Secret Service (`org.freedesktop.secrets`) メッセージエンディアン解析・境界安全性・メソッド/シグナル Allow-list ポリシー・超過メッセージ（>4 MiB）ドレイン継続・TTL 回収・双方向リレー・接続/呼出タイムアウト検証 |
-| `tests/unit_terminal.rs` | 7 | 端末サイズフォールバック、セル→ピクセル変換、厳格 `16t`/`14t` サイズ応答パーサ検証、TerminalBackend モード名検証、`RawModeGuard` RAII 安全性検証、シグナル終了フラグ & 生端末復元検証 |
+| `tests/unit_terminal.rs` | 18 | 端末サイズフォールバック、セル→ピクセル変換、厳格 `16t`/`14t` サイズ応答パーサ検証、TerminalBackend モード名検証、`RawModeGuard` RAII 安全性検証、シグナル終了フラグ & 生端末復元検証、`SIGWINCH` 後のセルサイズ再問い合わせ状態機械 `CellSizeQuery`（FR-47：起動時の待ち受けと両応答の受理、再問い合わせはセル応答のみで最初の応答で閉じる、タイムアウト、固定セルサイズでは送らず応答も無視、連続 `SIGWINCH` を 1 件にまとめ応答またはタイムアウトで再送、起動時の待ち受け中の `SIGWINCH`、保留中の問い合わせを新しい問い合わせで置き換え）と `size_after_winch`（既知のセルサイズを保持し Zellij のホスト寸法を使わない）の検証 |
 | `tests/unit_trace.rs` | 10 | 32B 固定長構造体検証 (TRC-001)、リングバッファ overflow & drop-oldest 順序検証 (TRC-001)、1-based Perfetto `tid` マッピング・Chrome Trace Event JSON および `.gz` 圧縮出力（`--no-default-features` 用 pure-Rust RFC 1952 GZIP フレーミング・`0o600`/symlink 拒否含む）(TRC-001)、`frame_id` 跨スレッド非同期フロー & `BackendDrop` 原因追跡 (TRC-002)、高頻度マウスインプレース共結成 & `--trace-no-input` ゲート (TRC-003)、連番スナップショットローテーション & CLI パース (TRC-004)、WM 状態遷移カウンタトラック (`win_{id}_state`: 1→2→0→1) およびライフサイクルイベント (TRC-005) |
 | `tests/system_e2e_gui.rs` | 2 | Smithay コンポジタ描画 → DamageTracker → Kitty エンコード → SIMD BGRX 変換 E2E パイプライン検証、テストドライバ JSON ダンプ検証 |
 | `tests/unit_vectored.rs` | 6 | `writev_all` / `writev_all_cancellable` によるゼロコピー scatter-gather 出力検証 (PIP-001): 複数スライス結合完全性、空/単一スライス、1MB 超大容量ペイロード、ノンブロッキング `EAGAIN` リカバリ・タイムアウト上限・キャンセルフラグ即応検証 |
 | `tests/unit_jpeg_simd.rs` | 9 | SIMD JPEG ビット完全一致差分検証 (PIP-002 / INV-4): 4:2:0 / 4:2:2 / 4:4:4 / auto サブサンプリング・多解像度 (1x1 〜 1080p)・任意部分矩形・全品質 (1..100)・10,000 ランダムブロック単体での 2D FDCT & 量子化一致、`TERMWAY_JPEG_SIMD=0` 環境変数検証、`encode_subimage_into` 境界・オーバーフロー・`65535` 上限検証 |
-| `tests/unit_pipeline.rs` | 9 | Double-Buffering パイプライン検証 (PIP-003〜005): 順序保証・エンコード後非欠落 (INV-1)、人工遅延下でのパイプライン並列性 (PIP-004)、シャットダウン安全性・冪等 `shutdown()`・同期描画ブラケット `?2026` 整合性 (INV-5)、制御キュー (`TerminalControlSender`) による OSC 2/22/52 出力、書込タイムアウト時の `write_errors` 計上・終了保証、`TERMWAY_PIPELINE=serial` フォールバック、`set_kitty_transparent` による部分オーバーレイ無効化とタイル転送（ADR-0010：整列フレームは画像 ID 16 以上のタイルのみで、小さな更新は触れたタイルだけ。非整列フレームは `i=1` のみ。直列パイプラインも同じ）、透過モードの `needs_clear` 接頭辞が `a=d` を含まず全タイルを再送することの検証 |
+| `tests/unit_pipeline.rs` | 10 | Double-Buffering パイプライン検証 (PIP-003〜005): 順序保証・エンコード後非欠落 (INV-1)、人工遅延下でのパイプライン並列性 (PIP-004)、シャットダウン安全性・冪等 `shutdown()`・同期描画ブラケット `?2026` 整合性 (INV-5)、制御キュー (`TerminalControlSender`) による OSC 2/22/52 出力、書込タイムアウト時の `write_errors` 計上・終了保証、`TERMWAY_PIPELINE=serial` フォールバック、`set_kitty_transparent` による部分オーバーレイ無効化とタイル転送（ADR-0010：整列フレームは画像 ID 16 以上のタイルのみで、小さな更新は触れたタイルだけ。非整列フレームは `i=1` のみ。直列パイプラインも同じ）、透過モードの `needs_clear` 接頭辞が `a=d` を含まず全タイルを再送することの検証、セルサイズだけの変更（フォント変更、FR-47）で全タイルを再送し各タイルが新しいセルにちょうど一致することの検証 |
 | `tests/unit_gpu_dmabuf.rs` | 9 | GPU/dmabuf 機能プローブ安全性、線形 `Argb8888`/`Xrgb8888`/`Abgr8888` + `Y_INVERT` dmabuf リードバック＆バッファ容量再利用、`memfd` 切り詰め時の非 `SIGBUS` エラー、非 DRM 通常ファイル/FIFO の即時拒否、`i32`/オーバーフロー境界検証、LRU キャッシュ上限追い出し、既定 CPU モード時の `DmabufGlobal` 非公開および `--gpu` オプトイン・フォールバック、CLI > Env > `config.toml` 優先順位検証 |
 | `tests/perf_pipeline.rs` | 3 | パイプライン段別ベンチマーク検証、JPEG 1080p スカラー vs AVX2/NEON SIMD 速度比ベンチマーク、Kitty 1080p ローカル転送 (`o=z` vs `f=32` vs `t=s` SHM) 比較ベンチマーク |
