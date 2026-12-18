@@ -481,3 +481,77 @@ fn test_p0_6_shutdown_is_idempotent_and_safe() {
     assert!(output.contains("\x1b[?2026h"));
     assert!(output.contains("\x1b[?2026l"));
 }
+
+/// A font change in the host terminal keeps the grid and changes only the cell: every tile is sent
+/// again, and each one covers exactly its cells, so the terminal never scales a tile.
+#[test]
+fn test_kitty_transparent_cell_change_resends_tiles_on_the_new_cells() {
+    std::env::remove_var("TERMWAY_KITTY_PARTIAL");
+    let bigger = TerminalSize {
+        width_px: 960,
+        height_px: 576,
+        cell_width_px: 12,
+        cell_height_px: 24,
+        ..dummy_term_size()
+    };
+    // 80x23 image cells of 12x24 px.
+    let (w, h) = (960, 552);
+    let frames = capture_frames(true, |backend| {
+        let (w0, h0) = ALIGNED;
+        let _ = backend.render_pixels_with_damage_and_id(
+            &vec![200u8; (w0 * h0 * 4) as usize],
+            w0,
+            h0,
+            None,
+            None,
+            1,
+        );
+        wait_rendered(backend, 1);
+        backend.resize(bigger);
+        let damage = termway::display::DamageRect {
+            x: 0,
+            y: 0,
+            width: 1,
+            height: 1,
+        };
+        let _ = backend.render_pixels_with_damage_and_id(
+            &vec![200u8; (w * h * 4) as usize],
+            w,
+            h,
+            None,
+            Some(vec![damage]),
+            2,
+        );
+        wait_rendered(backend, 2);
+    });
+    assert_eq!(frames.len(), 2);
+    assert_eq!(kitty_image_ids(&frames[1]), ALL_TILES.collect::<Vec<_>>());
+
+    let key = |ctrl: &str, k: &str| -> u32 {
+        ctrl.split(',')
+            .find_map(|kv| kv.strip_prefix(k))
+            .unwrap_or_else(|| panic!("{k} missing in {ctrl}"))
+            .parse()
+            .expect("numeric key")
+    };
+    let (mut covered_w, mut covered_h) = (0, 0);
+    for ctrl in kitty_controls(&frames[1]) {
+        if !ctrl.contains("a=") {
+            continue; // continuation chunk
+        }
+        let (s, v, c, r) = (
+            key(ctrl, "s="),
+            key(ctrl, "v="),
+            key(ctrl, "c="),
+            key(ctrl, "r="),
+        );
+        assert_eq!((s, v), (c * 12, r * 24), "tile not on 12x24 cells: {ctrl}");
+        if key(ctrl, "i=") < ALL_TILES.start + 5 {
+            covered_w += s;
+        }
+        if (key(ctrl, "i=") - ALL_TILES.start).is_multiple_of(5) {
+            covered_h += v;
+        }
+    }
+    assert_eq!((covered_w, covered_h), (w, h));
+}

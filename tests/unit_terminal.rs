@@ -1,6 +1,24 @@
+use std::time::{Duration, Instant};
+use termway::terminal::cell_query::QUERY_TIMEOUT;
 use termway::terminal::{
-    find_terminal_size_response, RawModeGuard, TerminalSize, TerminalSizeResponse,
+    find_terminal_size_response, size_after_winch, CellSizeQuery, RawModeGuard, SizeReplies,
+    TerminalSize, TerminalSizeResponse,
 };
+
+const MS: Duration = Duration::from_millis(1);
+
+/// A query whose startup window has already expired, so the next SIGWINCH sends at once.
+fn query_after_startup(t0: Instant) -> CellSizeQuery {
+    let mut q = CellSizeQuery::new(false);
+    q.open_startup(t0);
+    assert_eq!(q.on_cell_reply(t0 + MS), (true, false));
+    assert!(!q.poll(t0 + QUERY_TIMEOUT + MS));
+    assert_eq!(
+        q.accepted_replies(t0 + QUERY_TIMEOUT + MS),
+        SizeReplies::None
+    );
+    q
+}
 
 #[test]
 fn test_terminal_size_fallback() {
@@ -149,4 +167,217 @@ fn test_find_terminal_size_response_strict_parsing() {
             invalid
         );
     }
+}
+
+#[test]
+fn test_cell_query_startup_window_takes_both_replies_until_timeout() {
+    let t0 = Instant::now();
+    let mut q = CellSizeQuery::new(false);
+    assert_eq!(q.accepted_replies(t0), SizeReplies::None);
+    assert!(!q.cell_known());
+
+    q.open_startup(t0);
+    assert_eq!(q.accepted_replies(t0), SizeReplies::CellAndWindow);
+
+    // The cell reply does not close the startup window: the `\x1b[14t` reply may follow.
+    assert_eq!(q.on_cell_reply(t0 + MS), (true, false));
+    assert!(q.cell_known());
+    assert_eq!(q.accepted_replies(t0 + 2 * MS), SizeReplies::CellAndWindow);
+
+    assert!(!q.poll(t0 + QUERY_TIMEOUT));
+    assert_eq!(
+        q.accepted_replies(t0 + QUERY_TIMEOUT),
+        SizeReplies::CellAndWindow
+    );
+    assert!(!q.poll(t0 + QUERY_TIMEOUT + MS));
+    assert_eq!(
+        q.accepted_replies(t0 + QUERY_TIMEOUT + MS),
+        SizeReplies::None
+    );
+}
+
+#[test]
+fn test_cell_query_winch_requeries_cell_only_and_closes_on_first_reply() {
+    let t0 = Instant::now();
+    let mut q = query_after_startup(t0);
+    let t = t0 + Duration::from_secs(10);
+
+    assert!(q.on_winch(t), "a SIGWINCH must send \\x1b[16t");
+    assert_eq!(q.accepted_replies(t), SizeReplies::CellOnly);
+
+    assert_eq!(q.on_cell_reply(t + MS), (true, false));
+    assert_eq!(q.accepted_replies(t + 2 * MS), SizeReplies::None);
+    assert!(!q.poll(t + QUERY_TIMEOUT + MS));
+}
+
+#[test]
+fn test_cell_query_requery_without_reply_expires() {
+    let t0 = Instant::now();
+    let mut q = query_after_startup(t0);
+    let t = t0 + Duration::from_secs(10);
+
+    assert!(q.on_winch(t));
+    assert!(!q.poll(t + QUERY_TIMEOUT));
+    assert_eq!(q.accepted_replies(t + QUERY_TIMEOUT), SizeReplies::CellOnly);
+    assert!(!q.poll(t + QUERY_TIMEOUT + MS));
+    assert_eq!(
+        q.accepted_replies(t + QUERY_TIMEOUT + MS),
+        SizeReplies::None
+    );
+
+    // The next SIGWINCH asks again.
+    assert!(q.on_winch(t + QUERY_TIMEOUT + 2 * MS));
+}
+
+#[test]
+fn test_cell_query_forced_cell_never_queries_nor_takes_replies() {
+    let t0 = Instant::now();
+    let mut q = CellSizeQuery::new(true);
+    assert!(q.cell_known());
+
+    q.open_startup(t0);
+    assert_eq!(q.accepted_replies(t0), SizeReplies::None);
+    assert!(!q.on_winch(t0 + MS));
+    assert_eq!(q.accepted_replies(t0 + MS), SizeReplies::None);
+    assert!(!q.poll(t0 + QUERY_TIMEOUT + MS));
+    assert_eq!(q.on_cell_reply(t0 + 2 * MS), (false, false));
+    assert!(q.cell_known());
+}
+
+#[test]
+fn test_cell_query_winch_burst_keeps_one_query_in_flight() {
+    let t0 = Instant::now();
+    let mut q = query_after_startup(t0);
+    let t = t0 + Duration::from_secs(10);
+
+    assert!(q.on_winch(t));
+    assert!(!q.on_winch(t + 100 * MS));
+    assert!(!q.on_winch(t + 200 * MS));
+
+    // The reply sends the postponed query once, and its window takes the next reply.
+    assert_eq!(q.on_cell_reply(t + 300 * MS), (true, true));
+    assert_eq!(q.accepted_replies(t + 300 * MS), SizeReplies::CellOnly);
+    assert_eq!(q.on_cell_reply(t + 400 * MS), (true, false));
+    assert_eq!(q.accepted_replies(t + 400 * MS), SizeReplies::None);
+}
+
+#[test]
+fn test_cell_query_postponed_query_is_sent_on_timeout() {
+    let t0 = Instant::now();
+    let mut q = query_after_startup(t0);
+    let t = t0 + Duration::from_secs(10);
+
+    assert!(q.on_winch(t));
+    assert!(!q.on_winch(t + Duration::from_secs(1)));
+    assert!(!q.poll(t + QUERY_TIMEOUT));
+
+    let expired = t + QUERY_TIMEOUT + MS;
+    assert!(
+        q.poll(expired),
+        "the postponed query goes out when the window expires"
+    );
+    assert_eq!(q.accepted_replies(expired), SizeReplies::CellOnly);
+    assert!(!q.poll(expired + MS));
+    assert_eq!(q.on_cell_reply(expired + 2 * MS), (true, false));
+}
+
+#[test]
+fn test_cell_query_winch_during_startup_waits_for_startup_reply() {
+    let t0 = Instant::now();
+    let mut q = CellSizeQuery::new(false);
+    q.open_startup(t0);
+
+    // The startup window stays open, so its `\x1b[14t` reply is still taken.
+    assert!(!q.on_winch(t0 + 100 * MS));
+    assert_eq!(
+        q.accepted_replies(t0 + 100 * MS),
+        SizeReplies::CellAndWindow
+    );
+
+    assert_eq!(q.on_cell_reply(t0 + 200 * MS), (true, true));
+    assert_eq!(q.accepted_replies(t0 + 200 * MS), SizeReplies::CellOnly);
+    assert_eq!(q.on_cell_reply(t0 + 300 * MS), (true, false));
+    assert_eq!(q.accepted_replies(t0 + 300 * MS), SizeReplies::None);
+}
+
+#[test]
+fn test_cell_query_winch_after_startup_cell_reply_queries_at_once() {
+    let t0 = Instant::now();
+    let mut q = CellSizeQuery::new(false);
+    q.open_startup(t0);
+    assert_eq!(q.on_cell_reply(t0 + MS), (true, false));
+
+    // No cell reply is awaited any more: a font change in the first seconds is not delayed.
+    let t = t0 + Duration::from_secs(2);
+    assert!(q.on_winch(t));
+    assert_eq!(q.accepted_replies(t), SizeReplies::CellOnly);
+    assert_eq!(q.on_cell_reply(t + MS), (true, false));
+    assert_eq!(q.accepted_replies(t + MS), SizeReplies::None);
+    assert!(!q.poll(t + QUERY_TIMEOUT + MS));
+}
+
+#[test]
+fn test_cell_query_startup_without_reply_sends_postponed_query_on_timeout() {
+    let t0 = Instant::now();
+    let mut q = CellSizeQuery::new(false);
+    q.open_startup(t0);
+
+    assert!(!q.on_winch(t0 + Duration::from_secs(1)));
+    assert!(q.poll(t0 + QUERY_TIMEOUT + MS));
+    assert!(!q.cell_known());
+    assert_eq!(
+        q.accepted_replies(t0 + QUERY_TIMEOUT + MS),
+        SizeReplies::CellOnly
+    );
+}
+
+#[test]
+fn test_cell_query_new_query_replaces_postponed_one() {
+    let t0 = Instant::now();
+    let mut q = query_after_startup(t0);
+    let t = t0 + Duration::from_secs(10);
+
+    assert!(q.on_winch(t));
+    assert!(!q.on_winch(t + Duration::from_secs(1)));
+
+    // The window has expired but nothing polled it yet: this SIGWINCH sends a fresh
+    // query, which also answers the postponed one.
+    let late = t + QUERY_TIMEOUT + 10 * MS;
+    assert!(q.on_winch(late));
+    assert_eq!(q.on_cell_reply(late + MS), (true, false));
+    assert!(!q.poll(late + QUERY_TIMEOUT + MS));
+}
+
+#[test]
+fn test_size_after_winch_keeps_known_cell() {
+    // Inside Zellij TIOCGWINSZ reports the host window pixels, not the pane's.
+    let queried = TerminalSize {
+        cols: 221,
+        rows: 58,
+        width_px: 2570,
+        height_px: 1334,
+        cell_width_px: 11,
+        cell_height_px: 23,
+    };
+    let current = TerminalSize {
+        cols: 257,
+        rows: 58,
+        width_px: 2570,
+        height_px: 1334,
+        cell_width_px: 10,
+        cell_height_px: 23,
+    };
+
+    assert_eq!(
+        size_after_winch(queried, current, true),
+        TerminalSize {
+            cols: 221,
+            rows: 58,
+            width_px: 2210,
+            height_px: 1334,
+            cell_width_px: 10,
+            cell_height_px: 23,
+        }
+    );
+    assert_eq!(size_after_winch(queried, current, false), queried);
 }
