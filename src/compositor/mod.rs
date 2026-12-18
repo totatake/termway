@@ -63,15 +63,23 @@ fn send_cell_size_query() {
 }
 
 /// The frame for a terminal of `requested` size: the pixel size clamped to the cell grid and
-/// the display limits, over the image rows the backend draws (`reserve_bottom_row`), or the
-/// frame stops matching the cell grid. `None` when grid, pixel size and cell all match
-/// `current`: a cell change alone is a new frame.
+/// the display limits, over the image rows `backend` draws (`reserve_bottom_row`), or the
+/// frame stops matching the cell grid. `None` when the applied grid and physical pixels, and
+/// the cell `backend` draws, all match: a cell change alone is a new frame.
 pub fn next_frame_size(
-    current: TerminalSize,
+    backend: &TerminalBackend,
+    (cols, rows): (u16, u16),
+    (physical_width, physical_height): (u32, u32),
     mut requested: TerminalSize,
-    reserve_bottom_row: bool,
-    sixel: bool,
 ) -> Option<TerminalSize> {
+    // Physical sizes never exceed MAX_DISPLAY_WIDTH / MAX_DISPLAY_HEIGHT: they fit a u16.
+    let current = TerminalSize {
+        cols,
+        rows,
+        width_px: physical_width as u16,
+        height_px: physical_height as u16,
+        ..backend.term_size()
+    };
     let max_grid_w = (requested.cols as u32).saturating_mul(requested.cell_width_px as u32);
     if max_grid_w > 0 {
         requested.width_px = ((requested.width_px as u32)
@@ -79,9 +87,13 @@ pub fn next_frame_size(
             .clamp(320, MAX_DISPLAY_WIDTH)) as u16;
     }
     let image_rows =
-        crate::backend::terminal::compute_image_rows(requested.rows, reserve_bottom_row);
+        crate::backend::terminal::compute_image_rows(requested.rows, backend.reserve_bottom_row);
     let raw_h = (image_rows as u32).saturating_mul(requested.cell_height_px as u32);
-    let height = if sixel { raw_h / 6 * 6 } else { raw_h };
+    let height = if backend.is_sixel() {
+        raw_h / 6 * 6
+    } else {
+        raw_h
+    };
     requested.height_px = height.clamp(240, MAX_DISPLAY_HEIGHT) as u16;
     (requested != current).then_some(requested)
 }
@@ -1581,19 +1593,11 @@ impl TermwayCompositor {
     }
 
     fn apply_terminal_size(&mut self, new_size: TerminalSize) {
-        // Physical sizes never exceed MAX_DISPLAY_WIDTH / MAX_DISPLAY_HEIGHT: they fit a u16.
-        let current = TerminalSize {
-            cols: self.term_cols,
-            rows: self.term_rows,
-            width_px: self.state.physical_width as u16,
-            height_px: self.state.physical_height as u16,
-            ..self.backend.term_size()
-        };
         let Some(new_size) = next_frame_size(
-            current,
+            &self.backend,
+            (self.term_cols, self.term_rows),
+            (self.state.physical_width, self.state.physical_height),
             new_size,
-            self.backend.reserve_bottom_row,
-            self.backend.is_sixel(),
         ) else {
             return;
         };
