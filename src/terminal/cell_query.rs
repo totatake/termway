@@ -1,6 +1,6 @@
 //! Cell-size query state: the startup `\x1b[16t\x1b[14t` window and the `\x1b[16t`
-//! re-query sent after each SIGWINCH, so a font change in the host terminal reaches the
-//! frame geometry. No I/O here: the compositor writes the query and feeds the replies.
+//! re-query sent once the SIGWINCHs stop, so a font change in the host terminal reaches
+//! the frame geometry. No I/O here: the compositor writes the query and feeds the replies.
 
 use super::TerminalSize;
 use std::time::{Duration, Instant};
@@ -11,6 +11,10 @@ pub const CELL_SIZE_QUERY: &[u8] = b"\x1b[16t";
 
 /// How long a reply is awaited, at startup and after a re-query.
 pub const QUERY_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// How long SIGWINCHs must stop before the re-query goes out: a window drag sends one
+/// query, not one per step (inside Zellij each forwarded query pauses the pane).
+pub const WINCH_SETTLE: Duration = Duration::from_millis(150);
 
 /// Which size replies the input parser may consume right now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,7 +37,8 @@ pub struct CellSizeQuery {
     forced: bool,
     known: bool,
     window: Option<(Window, Instant)>,
-    requery_pending: bool,
+    /// The last SIGWINCH that no query has answered yet.
+    last_winch: Option<Instant>,
 }
 
 impl CellSizeQuery {
@@ -44,7 +49,7 @@ impl CellSizeQuery {
             forced,
             known: forced,
             window: None,
-            requery_pending: false,
+            last_winch: None,
         }
     }
 
@@ -61,36 +66,33 @@ impl CellSizeQuery {
         self.known
     }
 
-    /// Called on SIGWINCH. Returns true when the caller must send [`CELL_SIZE_QUERY`] now.
-    /// While a cell reply is still awaited (startup or re-query), the new query waits for
-    /// that reply or the timeout, so a window drag inside Zellij does not stack forwarded
-    /// queries and the startup window keeps its `\x1b[14t` reply. Once the startup cell
-    /// reply has arrived, that window only waits for `\x1b[14t`, which a known cell ignores.
-    pub fn on_winch(&mut self, now: Instant) -> bool {
-        if self.forced {
-            return false;
+    /// Called on SIGWINCH: [`Self::poll`] sends the re-query once the resizes stop.
+    pub fn on_winch(&mut self, now: Instant) {
+        if !self.forced {
+            self.last_winch = Some(now);
         }
-        let awaiting_cell = match self.window {
-            Some((Window::Requery, deadline)) => now <= deadline,
-            Some((Window::Startup, deadline)) => now <= deadline && !self.known,
-            None => false,
-        };
-        if awaiting_cell {
-            self.requery_pending = true;
-            return false;
-        }
-        self.window = Some((Window::Requery, now + QUERY_TIMEOUT));
-        self.requery_pending = false;
-        true
     }
 
-    /// Closes an expired window. Returns true when a re-query postponed by
-    /// [`Self::on_winch`] must be sent now.
+    /// Closes an expired window. Returns true when the caller must send
+    /// [`CELL_SIZE_QUERY`] now: a SIGWINCH is [`WINCH_SETTLE`] old and no cell reply is
+    /// awaited. While a cell reply is awaited (startup or re-query), the query waits for
+    /// that reply or the timeout, so only one is in flight and the startup window keeps
+    /// its `\x1b[14t` reply. Once the startup cell reply has arrived, that window only
+    /// waits for `\x1b[14t`, which a known cell ignores.
     pub fn poll(&mut self, now: Instant) -> bool {
-        match self.window {
-            Some((_, deadline)) if now > deadline => {
-                self.window = None;
-                self.take_pending(now)
+        if matches!(self.window, Some((_, deadline)) if now > deadline) {
+            self.window = None;
+        }
+        let awaiting_cell = match self.window {
+            Some((Window::Requery, _)) => true,
+            Some((Window::Startup, _)) => !self.known,
+            None => false,
+        };
+        match self.last_winch {
+            Some(at) if !awaiting_cell && now >= at + WINCH_SETTLE => {
+                self.last_winch = None;
+                self.window = Some((Window::Requery, now + QUERY_TIMEOUT));
+                true
             }
             _ => false,
         }
@@ -105,26 +107,17 @@ impl CellSizeQuery {
         }
     }
 
-    /// Called on a `\x1b[6;h;wt` reply. Returns `(apply, send_again)`: whether the
-    /// reported cell replaces the current one, and whether a postponed re-query must be
-    /// sent now. A re-query window closes on its first reply.
-    pub fn on_cell_reply(&mut self, now: Instant) -> (bool, bool) {
+    /// Called on a `\x1b[6;h;wt` reply. Returns whether the reported cell replaces the
+    /// current one. A re-query window closes on its first reply; a SIGWINCH that arrived
+    /// meanwhile is sent by the next [`Self::poll`].
+    pub fn on_cell_reply(&mut self) -> bool {
         if self.forced {
-            return (false, false);
+            return false;
         }
         self.known = true;
         if matches!(self.window, Some((Window::Requery, _))) {
             self.window = None;
         }
-        (true, self.take_pending(now))
-    }
-
-    fn take_pending(&mut self, now: Instant) -> bool {
-        if !self.requery_pending {
-            return false;
-        }
-        self.requery_pending = false;
-        self.window = Some((Window::Requery, now + QUERY_TIMEOUT));
         true
     }
 }

@@ -397,7 +397,7 @@ sequenceDiagram
         Main->>State: event_loop.dispatch(0ms) (XWayland / X11Wm イベント処理)
         opt SIGWINCH 受信時
             Main->>Main: apply_terminal_size()<br/>(Renderer / DamageTracker / WM.resize_windows)
-            Main->>TermOut: \x1b[16t (セルサイズ再問い合わせ、stdout ロック下でフレーム間に送出)
+            Main->>TermOut: \x1b[16t (SIGWINCH が 150 ms 途絶えた後にセルサイズ再問い合わせ、stdout ロック下でフレーム間に送出)
         end
 
         Main->>TermIn: nix::poll([stdin, listener, display_fd], poll_timeout_ms)

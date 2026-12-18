@@ -789,9 +789,7 @@ impl TermwayCompositor {
                         self.cell_query.cell_known(),
                     ));
                     // A font change keeps the grid only by chance: ask the terminal again.
-                    if self.cell_query.on_winch(std::time::Instant::now()) {
-                        send_cell_size_query();
-                    }
+                    self.cell_query.on_winch(std::time::Instant::now());
                 }
             }
             if self.cell_query.poll(std::time::Instant::now()) {
@@ -1702,14 +1700,9 @@ impl TermwayCompositor {
                                 "[termway] Terminal reported cell size: {}x{}px",
                                 w, h
                             ));
-                            let (apply, send_again) =
-                                self.cell_query.on_cell_reply(std::time::Instant::now());
-                            if apply {
+                            if self.cell_query.on_cell_reply() {
                                 // apply_terminal_size clamps the pixel size to the display limits.
                                 self.apply_terminal_size(self.backend.term_size().with_cell(w, h));
-                            }
-                            if send_again {
-                                send_cell_size_query();
                             }
                         }
                         crate::terminal::TerminalSizeResponse::WindowSize {
