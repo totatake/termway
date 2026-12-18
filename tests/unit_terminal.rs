@@ -323,6 +323,31 @@ fn test_cell_query_postponed_query_is_sent_on_timeout() {
     assert!(!q.poll(expired + MS));
 }
 
+/// Known limit: a reply carries no query id. A reply to an expired query that arrives
+/// after the next query left is taken as the reply to that one.
+#[test]
+fn test_cell_query_late_reply_is_taken_by_the_next_query() {
+    let t0 = Instant::now();
+    let mut q = query_after_startup(t0);
+    let t = t0 + Duration::from_secs(10);
+
+    q.on_winch(t);
+    let first = t + WINCH_SETTLE;
+    assert!(q.poll(first));
+    q.on_winch(first + Duration::from_secs(1));
+    let second = first + QUERY_TIMEOUT + MS;
+    assert!(
+        q.poll(second),
+        "the first query expired: the second one goes out"
+    );
+
+    // The late reply to the first query closes the window of the second one, so the reply
+    // to the second one is not taken: the cell waits for the next SIGWINCH.
+    assert!(q.on_cell_reply());
+    assert_eq!(q.accepted_replies(second + MS), SizeReplies::None);
+    assert!(!q.poll(second + QUERY_TIMEOUT));
+}
+
 #[test]
 fn test_cell_query_winch_during_startup_waits_for_startup_reply() {
     let t0 = Instant::now();

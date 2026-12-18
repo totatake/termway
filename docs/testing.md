@@ -68,7 +68,7 @@ flowchart LR
         T_Mouse["unit_sgr_mouse<br/>(単体テスト: 7件)"]
         T_Kitty["unit_kitty_encoder<br/>(単体テスト: 28件)"]
         T_KittyOverlays["unit_kitty_partial_overlays<br/>(単体テスト: 27件)"]
-        T_Term["unit_terminal<br/>(単体テスト: 18件)"]
+        T_Term["unit_terminal<br/>(単体テスト: 19件)"]
         T_Damage["unit_damage_tracker<br/>(単体テスト: 10件)"]
         T_Key["unit_keyboard<br/>(単体テスト: 9件)"]
         T_Comp["unit_compositor<br/>(単体テスト: 61件)"]
@@ -156,7 +156,7 @@ flowchart LR
 | `tests/integration_pipeline.rs` | 13 | Framebuffer → DamageTracker → Kitty エンコード結合検証、マウス座標変換、プロトコル自動検出、Kitty-JPEG 自動プローブおよびフォールバック検証、SGR-Pixels (1016h) 端末サポート検出、`--version` / `-V` 検証、CLI 引数バリデーション検証、`--query` 診断レポート ＆ `--config` 有効設定・参照元ダンプ出力検証、`--transparent` の Sixel・JPEG 併用時の標準エラー警告検証 |
 | `tests/unit_keyboard.rs` | 9 | UTF-8 文字、矢印キー、Ctrl 制御文字、Shift/Ctrl 修飾キー付きカーソル・選択キー、Alt/Super 修飾キー（CSI u・CSI 1;N・CSI N;M ~・レガシー Alt・不完全 CSI ガード）、日本語 UTF-8 複数バイト解析、不正 UTF-8/中断 CSI リカバリ＆誤 DA シーケンス無視、Kitty Keyboard Protocol (CSI u) 解析検証 |
 | `tests/unit_secret_bridge.rs` | 10 | D-Bus Secret Service (`org.freedesktop.secrets`) メッセージエンディアン解析・境界安全性・メソッド/シグナル Allow-list ポリシー・超過メッセージ（>4 MiB）ドレイン継続・TTL 回収・双方向リレー・接続/呼出タイムアウト検証 |
-| `tests/unit_terminal.rs` | 18 | 端末サイズフォールバック、セル→ピクセル変換、厳格 `16t`/`14t` サイズ応答パーサ検証、TerminalBackend モード名検証、`RawModeGuard` RAII 安全性検証、シグナル終了フラグ & 生端末復元検証、`SIGWINCH` 後のセルサイズ再問い合わせ状態機械 `CellSizeQuery`（FR-47：起動時の待ち受けと両応答の受理、再問い合わせはセル応答のみで最初の応答で閉じる、タイムアウト、固定セルサイズでは送らず応答も無視、`SIGWINCH` が 150 ms 途絶えてから再送しウィンドウのドラッグでは 1 件だけ、応答待ちの間の `SIGWINCH` は応答またはタイムアウトで再送、起動時の待ち受け中の `SIGWINCH`）と `size_after_winch`（既知のセルサイズを保持し Zellij のホスト寸法を使わない）の検証 |
+| `tests/unit_terminal.rs` | 19 | 端末サイズフォールバック、セル→ピクセル変換、厳格 `16t`/`14t` サイズ応答パーサ検証、TerminalBackend モード名検証、`RawModeGuard` RAII 安全性検証、シグナル終了フラグ & 生端末復元検証、`SIGWINCH` 後のセルサイズ再問い合わせ状態機械 `CellSizeQuery`（FR-47：起動時の待ち受けと両応答の受理、再問い合わせはセル応答のみで最初の応答で閉じる、タイムアウト、固定セルサイズでは送らず応答も無視、`SIGWINCH` が 150 ms 途絶えてから再送しウィンドウのドラッグでは 1 件だけ、応答待ちの間の `SIGWINCH` は応答またはタイムアウトで再送、起動時の待ち受け中の `SIGWINCH`、5 秒を超えて遅れた応答が次の問い合わせの応答として扱われる既知の制限）と `size_after_winch`（既知のセルサイズを保持し Zellij のホスト寸法を使わない）の検証 |
 | `tests/unit_trace.rs` | 10 | 32B 固定長構造体検証 (TRC-001)、リングバッファ overflow & drop-oldest 順序検証 (TRC-001)、1-based Perfetto `tid` マッピング・Chrome Trace Event JSON および `.gz` 圧縮出力（`--no-default-features` 用 pure-Rust RFC 1952 GZIP フレーミング・`0o600`/symlink 拒否含む）(TRC-001)、`frame_id` 跨スレッド非同期フロー & `BackendDrop` 原因追跡 (TRC-002)、高頻度マウスインプレース共結成 & `--trace-no-input` ゲート (TRC-003)、連番スナップショットローテーション & CLI パース (TRC-004)、WM 状態遷移カウンタトラック (`win_{id}_state`: 1→2→0→1) およびライフサイクルイベント (TRC-005) |
 | `tests/system_e2e_gui.rs` | 2 | Smithay コンポジタ描画 → DamageTracker → Kitty エンコード → SIMD BGRX 変換 E2E パイプライン検証、テストドライバ JSON ダンプ検証 |
 | `tests/unit_vectored.rs` | 6 | `writev_all` / `writev_all_cancellable` によるゼロコピー scatter-gather 出力検証 (PIP-001): 複数スライス結合完全性、空/単一スライス、1MB 超大容量ペイロード、ノンブロッキング `EAGAIN` リカバリ・タイムアウト上限・キャンセルフラグ即応検証 |
