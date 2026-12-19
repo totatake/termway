@@ -1,8 +1,8 @@
 use std::sync::mpsc;
 use std::time::Duration;
 use termway::session::secret_bridge::{
-    is_allowed_secret_call, Arg, Connection, Message, ServiceBridge, METHOD_CALL, METHOD_RETURN,
-    SIGNAL,
+    is_allowed_secret_call, is_allowed_secret_signal, Arg, Connection, Message, ReadMessageOutcome,
+    ServiceBridge, METHOD_CALL, METHOD_RETURN, SIGNAL,
 };
 use termway::session::DbusSession;
 
@@ -144,6 +144,11 @@ fn test_secret_bridge_allow_list_policy() {
         "GetSecret"
     ));
     assert!(is_allowed_secret_call(
+        "/org/freedesktop/secrets/collection/login/42",
+        "org.freedesktop.Secret.Item",
+        "Delete"
+    ));
+    assert!(is_allowed_secret_call(
         "/org/freedesktop/secrets/session/s1",
         "org.freedesktop.Secret.Session",
         "Close"
@@ -154,16 +159,103 @@ fn test_secret_bridge_allow_list_policy() {
         "Prompt"
     ));
     assert!(is_allowed_secret_call(
+        "/org/freedesktop/secrets/prompt/p1",
+        "org.freedesktop.Secret.Prompt",
+        "Dismiss"
+    ));
+    assert!(is_allowed_secret_call(
         "/org/freedesktop/secrets",
         "org.freedesktop.DBus.Properties",
         "GetAll"
     ));
+    assert!(is_allowed_secret_call(
+        "/org/freedesktop/secrets/collection/login/42",
+        "org.freedesktop.DBus.Properties",
+        "Set"
+    ));
+    assert!(is_allowed_secret_call(
+        "/org/freedesktop/secrets",
+        "org.freedesktop.DBus.Peer",
+        "Ping"
+    ));
 
-    // Blocked destructive collection deletion
+    // Blocked destructive / unexpected methods
     assert!(!is_allowed_secret_call(
         "/org/freedesktop/secrets/collection/login",
         "org.freedesktop.Secret.Collection",
         "Delete"
+    ));
+    assert!(!is_allowed_secret_call(
+        "/org/freedesktop/secrets",
+        "org.freedesktop.Secret.Service",
+        "SetAlias"
+    ));
+    assert!(!is_allowed_secret_call(
+        "/org/freedesktop/secrets",
+        "org.freedesktop.Secret.Service",
+        "CreateCollection"
+    ));
+    assert!(!is_allowed_secret_call(
+        "/org/freedesktop/secrets",
+        "org.freedesktop.DBus.Properties",
+        "Set"
+    ));
+    assert!(!is_allowed_secret_call(
+        "/org/freedesktop/secrets/collection/login",
+        "org.freedesktop.DBus.Properties",
+        "Set"
+    ));
+    assert!(!is_allowed_secret_call(
+        "/org/freedesktop/secrets/collection/login/",
+        "org.freedesktop.DBus.Properties",
+        "Set"
+    ));
+    assert!(!is_allowed_secret_call(
+        "/org/freedesktop/secrets/collection/../evil",
+        "org.freedesktop.Secret.Item",
+        "GetSecret"
+    ));
+    assert!(!is_allowed_secret_call(
+        "/org/freedesktop/secrets/collection//login/1",
+        "org.freedesktop.Secret.Item",
+        "GetSecret"
+    ));
+    assert!(!is_allowed_secret_call(
+        "/org/freedesktop/secrets",
+        "org.freedesktop.Secret.Service",
+        "UnknownMethod"
+    ));
+
+    // Signal allow-list policy
+    assert!(is_allowed_secret_signal(
+        "/org/freedesktop/secrets",
+        "org.freedesktop.Secret.Service",
+        "CollectionCreated"
+    ));
+    assert!(is_allowed_secret_signal(
+        "/org/freedesktop/secrets/collection/login",
+        "org.freedesktop.Secret.Collection",
+        "ItemChanged"
+    ));
+    assert!(is_allowed_secret_signal(
+        "/org/freedesktop/secrets/prompt/p1",
+        "org.freedesktop.Secret.Prompt",
+        "Completed"
+    ));
+    assert!(is_allowed_secret_signal(
+        "/org/freedesktop/secrets/collection/login/42",
+        "org.freedesktop.DBus.Properties",
+        "PropertiesChanged"
+    ));
+    assert!(!is_allowed_secret_signal(
+        "/org/freedesktop/secrets",
+        "org.freedesktop.Secret.Service",
+        "ArbitrarySignal"
+    ));
+    assert!(!is_allowed_secret_signal(
+        "/org/freedesktop/DBus",
+        "org.freedesktop.DBus.Properties",
+        "PropertiesChanged"
     ));
 
     // Blocked non-secret paths & arbitrary interfaces
@@ -334,4 +426,86 @@ fn test_connection_call_times_out_on_unanswered_method() {
         "call timed out too slowly: {:?}",
         elapsed
     );
+}
+
+#[test]
+fn test_read_from_resilient_drains_oversized_and_preserves_stream() {
+    // Build an oversized (4 MiB + 128 B) message followed by a valid normal message.
+    let mut big = Message::method_call("a.b", "/a", "a.b", "Big");
+    big.serial = 1;
+    big.signature = Some("ay".into());
+    big.body = vec![0x42u8; 4 * 1024 * 1024 + 128];
+
+    let mut normal = Message::method_call("a.b", "/a", "a.b", "Ping").with_args(&[Arg::Str("ok")]);
+    normal.serial = 2;
+
+    let mut stream_bytes = big.encode();
+    stream_bytes.extend(normal.encode());
+    let mut cursor = std::io::Cursor::new(stream_bytes);
+
+    assert_eq!(
+        Message::read_from_resilient(&mut cursor).unwrap(),
+        ReadMessageOutcome::SkippedOversized
+    );
+    assert_eq!(
+        Message::read_from_resilient(&mut cursor).unwrap(),
+        ReadMessageOutcome::Message(Box::new(normal))
+    );
+}
+
+#[test]
+fn test_bridge_survives_oversized_message() {
+    const NAME: &str = "org.termway.BridgeOversizeTest";
+
+    let (Ok(host_bus), Ok(isolated_bus)) = (DbusSession::start(), DbusSession::start()) else {
+        eprintln!("dbus-daemon unavailable; skipping");
+        return;
+    };
+
+    let mut service = Connection::connect(host_bus.address()).unwrap();
+    service.request_name(NAME).unwrap();
+    std::thread::spawn(move || {
+        while let Ok(call) = service.read() {
+            if call.msg_type != METHOD_CALL || call.member.as_deref() != Some("Echo") {
+                continue;
+            }
+            let reply = Message {
+                msg_type: METHOD_RETURN,
+                reply_serial: Some(call.serial),
+                destination: call.sender.clone(),
+                big_endian: call.big_endian,
+                signature: call.signature.clone(),
+                body: call.body.clone(),
+                ..Default::default()
+            };
+            let _ = service.send(reply);
+        }
+    });
+
+    let _bridge = ServiceBridge::start(NAME, isolated_bus.address(), host_bus.address()).unwrap();
+
+    let mut client = Connection::connect(isolated_bus.address()).unwrap();
+    // Build a valid D-Bus `ay` body: u32 byte length prefix followed by payload bytes.
+    let payload_len: u32 = 4 * 1024 * 1024 + 1024;
+    let mut ay_body = Vec::with_capacity(4 + payload_len as usize);
+    ay_body.extend_from_slice(&payload_len.to_le_bytes());
+    ay_body.resize(4 + payload_len as usize, 0x5Au8);
+
+    // Send >4 MiB message (dbus-daemon default limit is 32 MiB, so it reaches the bridge).
+    let mut big = Message::method_call(NAME, "/org/termway/BridgeOversizeTest", NAME, "Big");
+    big.flags = 0x1; // FLAG_NO_REPLY_EXPECTED
+    big.signature = Some("ay".into());
+    big.body = ay_body;
+    if client.send(big).is_err() {
+        return;
+    }
+
+    // Subsequent valid call must still be relayed cleanly.
+    let reply = client
+        .call(
+            Message::method_call(NAME, "/org/termway/BridgeOversizeTest", NAME, "Echo")
+                .with_args(&[Arg::Str("still-alive")]),
+        )
+        .expect("bridge should remain alive after oversized message");
+    assert_eq!(reply.body_string().unwrap(), "still-alive");
 }

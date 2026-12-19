@@ -42,38 +42,109 @@ const FIELD_UNIX_FDS: u8 = 9;
 
 /// Maximum relayed D-Bus message size (4 MiB) to prevent memory exhaustion.
 const MAX_MESSAGE_SIZE: usize = 4 * 1024 * 1024;
+/// Maximum oversized D-Bus message size drained to keep the relay alive (64 MiB).
+const MAX_DRAIN_OVERSIZED_BYTES: usize = 64 * 1024 * 1024;
 /// Maximum number of concurrent in-flight D-Bus replies tracked in the relay pending map.
 const MAX_PENDING_REPLIES: usize = 256;
+/// Time-to-live for unanswered pending replies before eviction.
+const PENDING_REPLY_TTL: Duration = Duration::from_secs(30);
 
-const ALLOWED_SECRET_INTERFACES: &[&str] = &[
-    "org.freedesktop.Secret.Service",
-    "org.freedesktop.Secret.Collection",
-    "org.freedesktop.Secret.Item",
-    "org.freedesktop.Secret.Session",
-    "org.freedesktop.Secret.Prompt",
-    "org.freedesktop.DBus.Properties",
-    "org.freedesktop.DBus.Introspectable",
-    "org.freedesktop.DBus.Peer",
-];
+fn is_valid_secret_path(path: &str) -> bool {
+    (path == "/org/freedesktop/secrets" || path.starts_with("/org/freedesktop/secrets/"))
+        && !path.contains("..")
+        && !path.contains("//")
+        && (path == "/org/freedesktop/secrets" || !path.ends_with('/'))
+}
 
 /// Validates whether a D-Bus method call may be relayed to the host Secret Service.
-/// Enforces a deny-by-default path/interface allow-list and blocks destructive collection deletion.
+/// Enforces a deny-by-default path and `(interface, member)` allow-list.
 pub fn is_allowed_secret_call(path: &str, interface: &str, member: &str) -> bool {
-    if member.is_empty() {
+    if member.is_empty() || !is_valid_secret_path(path) {
         return false;
     }
-    let valid_path =
-        path == "/org/freedesktop/secrets" || path.starts_with("/org/freedesktop/secrets/");
-    if !valid_path {
+    match (interface, member) {
+        (
+            "org.freedesktop.Secret.Service",
+            "OpenSession" | "SearchItems" | "Unlock" | "Lock" | "GetSecrets" | "ReadAlias",
+        ) => true,
+        ("org.freedesktop.Secret.Collection", "SearchItems" | "CreateItem") => true,
+        ("org.freedesktop.Secret.Item", "GetSecret" | "SetSecret" | "Delete") => true,
+        ("org.freedesktop.Secret.Session", "Close") => true,
+        ("org.freedesktop.Secret.Prompt", "Prompt" | "Dismiss") => true,
+        ("org.freedesktop.DBus.Properties", "Get" | "GetAll") => true,
+        // Allow modifying properties only on individual Secret items
+        // (e.g. /org/freedesktop/secrets/collection/<collection>/<item>).
+        ("org.freedesktop.DBus.Properties", "Set") => path.split('/').count() >= 7,
+        ("org.freedesktop.DBus.Introspectable", "Introspect") => true,
+        ("org.freedesktop.DBus.Peer", "Ping" | "GetMachineId") => true,
+        _ => false,
+    }
+}
+
+/// Validates whether a D-Bus signal from the host Secret Service may be rebroadcast.
+pub fn is_allowed_secret_signal(path: &str, interface: &str, member: &str) -> bool {
+    if member.is_empty() || !is_valid_secret_path(path) {
         return false;
     }
-    if !ALLOWED_SECRET_INTERFACES.contains(&interface) {
-        return false;
+    matches!(
+        (interface, member),
+        (
+            "org.freedesktop.Secret.Service",
+            "CollectionCreated" | "CollectionDeleted" | "CollectionChanged"
+        ) | (
+            "org.freedesktop.Secret.Collection",
+            "ItemCreated" | "ItemDeleted" | "ItemChanged"
+        ) | ("org.freedesktop.Secret.Prompt", "Completed")
+            | ("org.freedesktop.DBus.Properties", "PropertiesChanged")
+    )
+}
+
+/// Outcome of reading a D-Bus message in resilient relay mode.
+#[derive(Debug, PartialEq)]
+pub enum ReadMessageOutcome {
+    Message(Box<Message>),
+    SkippedOversized,
+    SkippedMalformed,
+}
+
+fn parse_fixed_header(fixed: &[u8; 16]) -> io::Result<(bool, usize, usize)> {
+    let big_endian = match fixed[0] {
+        b'l' => false,
+        b'B' => true,
+        _ => return Err(invalid("bad endianness marker")),
+    };
+    let mut head = Reader {
+        buf: fixed,
+        pos: 4,
+        big_endian,
+    };
+    let body_len = head.u32()? as usize;
+    let _serial = head.u32()?;
+    let fields_len = head.u32()? as usize;
+
+    let header_len = 16usize
+        .checked_add(fields_len)
+        .and_then(|v| v.checked_add(7))
+        .map(|v| v & !7)
+        .ok_or_else(|| invalid("header length overflow"))?;
+    let total = header_len
+        .checked_add(body_len)
+        .ok_or_else(|| invalid("message length overflow"))?;
+    Ok((big_endian, header_len, total))
+}
+
+fn drain_exact(r: &mut impl Read, mut remaining: usize) -> io::Result<()> {
+    let mut scratch = [0u8; 8192];
+    while remaining > 0 {
+        let to_read = remaining.min(scratch.len());
+        match r.read(&mut scratch[..to_read]) {
+            Ok(0) => return Err(io::Error::from(io::ErrorKind::UnexpectedEof)),
+            Ok(n) => remaining -= n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        }
     }
-    if interface == "org.freedesktop.Secret.Collection" && member == "Delete" {
-        return false;
-    }
-    true
+    Ok(())
 }
 
 /// A D-Bus message with its body kept as opaque, already-marshalled bytes.
@@ -189,29 +260,36 @@ impl Message {
     pub fn read_from(r: &mut impl Read) -> io::Result<Self> {
         let mut fixed = [0u8; 16];
         r.read_exact(&mut fixed)?;
-        let big_endian = match fixed[0] {
-            b'l' => false,
-            b'B' => true,
-            _ => return Err(invalid("bad endianness marker")),
-        };
-        let mut head = Reader {
-            buf: &fixed,
-            pos: 4,
-            big_endian,
-        };
-        let body_len = head.u32()? as usize;
-        let _serial = head.u32()?;
-        let fields_len = head.u32()? as usize;
-
-        let header_len = (16 + fields_len + 7) & !7;
-        let total = header_len
-            .checked_add(body_len)
-            .filter(|&t| t <= MAX_MESSAGE_SIZE)
-            .ok_or_else(|| invalid("message too large"))?;
+        let (_big_endian, _header_len, total) = parse_fixed_header(&fixed)?;
+        if total > MAX_MESSAGE_SIZE {
+            return Err(invalid("message too large"));
+        }
         let mut buf = vec![0u8; total];
         buf[..16].copy_from_slice(&fixed);
         r.read_exact(&mut buf[16..])?;
         Self::decode(&buf)
+    }
+
+    /// Reads one D-Bus message while draining oversized (up to 64 MiB) or skipping malformed
+    /// messages so a single bad message does not terminate the relay thread.
+    pub fn read_from_resilient(r: &mut impl Read) -> io::Result<ReadMessageOutcome> {
+        let mut fixed = [0u8; 16];
+        r.read_exact(&mut fixed)?;
+        let (_big_endian, _header_len, total) = parse_fixed_header(&fixed)?;
+        if total > MAX_MESSAGE_SIZE {
+            if total > MAX_DRAIN_OVERSIZED_BYTES {
+                return Err(invalid("message exceeds drain limit"));
+            }
+            drain_exact(r, total - 16)?;
+            return Ok(ReadMessageOutcome::SkippedOversized);
+        }
+        let mut buf = vec![0u8; total];
+        buf[..16].copy_from_slice(&fixed);
+        r.read_exact(&mut buf[16..])?;
+        match Self::decode(&buf) {
+            Ok(msg) => Ok(ReadMessageOutcome::Message(Box::new(msg))),
+            Err(_) => Ok(ReadMessageOutcome::SkippedMalformed),
+        }
     }
 
     pub fn decode(buf: &[u8]) -> io::Result<Self> {
@@ -679,8 +757,14 @@ impl RelaySender {
     }
 }
 
-/// Host serial -> (client unique name on the isolated bus, client serial)
-type PendingReplies = Arc<Mutex<HashMap<u32, (String, u32)>>>;
+struct PendingReply {
+    client: String,
+    client_serial: u32,
+    inserted_at: Instant,
+}
+
+/// Host serial -> pending caller reply entry with TTL tracking
+type PendingReplies = Arc<Mutex<HashMap<u32, PendingReply>>>;
 
 /// Relays one well-known service from a host bus into an isolated bus.
 pub struct ServiceBridge {
@@ -728,9 +812,12 @@ impl ServiceBridge {
                     )
                 })?;
         }
+        let out_name = name.to_string();
         std::thread::Builder::new()
             .name("termway-dbus-bridge-out".into())
-            .spawn(move || relay_replies_and_signals(host_reader, &isolated_sender, &pending))?;
+            .spawn(move || {
+                relay_replies_and_signals(host_reader, &out_name, &isolated_sender, &pending)
+            })?;
 
         Ok(Self { streams })
     }
@@ -765,7 +852,14 @@ fn relay_calls(
     isolated: &RelaySender,
     pending: &PendingReplies,
 ) {
-    while let Ok(msg) = Message::read_from(&mut reader) {
+    loop {
+        let msg = match Message::read_from_resilient(&mut reader) {
+            Ok(ReadMessageOutcome::Message(msg)) => msg,
+            Ok(ReadMessageOutcome::SkippedOversized | ReadMessageOutcome::SkippedMalformed) => {
+                continue;
+            }
+            Err(_) => break,
+        };
         if msg.msg_type != METHOD_CALL {
             continue; // NameAcquired and other bus signals
         }
@@ -800,16 +894,22 @@ fn relay_calls(
                 continue;
             }
         }
-        if expects_reply
-            && pending.lock().unwrap_or_else(|e| e.into_inner()).len() >= MAX_PENDING_REPLIES
-        {
-            let err = error_reply(
-                &msg,
-                "org.freedesktop.DBus.Error.LimitsExceeded",
-                "too many pending secret_bridge requests",
-            );
-            let _ = isolated.send(err, |_| {});
-            continue;
+        if expects_reply {
+            let now = Instant::now();
+            let mut map = pending.lock().unwrap_or_else(|e| e.into_inner());
+            map.retain(|_, entry| {
+                now.saturating_duration_since(entry.inserted_at) < PENDING_REPLY_TTL
+            });
+            if map.len() >= MAX_PENDING_REPLIES {
+                drop(map);
+                let err = error_reply(
+                    &msg,
+                    "org.freedesktop.DBus.Error.LimitsExceeded",
+                    "too many pending secret_bridge requests",
+                );
+                let _ = isolated.send(err, |_| {});
+                continue;
+            }
         }
         let forward = Message {
             big_endian: msg.big_endian,
@@ -825,10 +925,14 @@ fn relay_calls(
         };
         let result = host.send(forward, |serial| {
             if expects_reply {
-                pending
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .insert(serial, (client, msg.serial));
+                pending.lock().unwrap_or_else(|e| e.into_inner()).insert(
+                    serial,
+                    PendingReply {
+                        client,
+                        client_serial: msg.serial,
+                        inserted_at: Instant::now(),
+                    },
+                );
             }
         });
         if result.is_err() {
@@ -848,16 +952,24 @@ fn relay_calls(
 /// Host -> isolated bus: route replies back to their caller and rebroadcast service signals
 fn relay_replies_and_signals(
     mut reader: UnixStream,
+    name: &str,
     isolated: &RelaySender,
     pending: &PendingReplies,
 ) {
-    while let Ok(msg) = Message::read_from(&mut reader) {
+    loop {
+        let msg = match Message::read_from_resilient(&mut reader) {
+            Ok(ReadMessageOutcome::Message(msg)) => msg,
+            Ok(ReadMessageOutcome::SkippedOversized | ReadMessageOutcome::SkippedMalformed) => {
+                continue;
+            }
+            Err(_) => break,
+        };
         let relayed = match msg.msg_type {
             METHOD_RETURN | ERROR => {
                 let Some(serial) = msg.reply_serial else {
                     continue;
                 };
-                let Some((client, client_serial)) = pending
+                let Some(entry) = pending
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
                     .remove(&serial)
@@ -869,25 +981,36 @@ fn relay_replies_and_signals(
                     msg_type: msg.msg_type,
                     flags: FLAG_NO_REPLY_EXPECTED,
                     error_name: msg.error_name,
-                    reply_serial: Some(client_serial),
-                    destination: Some(client),
+                    reply_serial: Some(entry.client_serial),
+                    destination: Some(entry.client),
                     signature: msg.signature,
                     body: msg.body,
                     ..Default::default()
                 }
             }
             // The match rule limits signals to the bridged service; drop the bus's own
-            SIGNAL if msg.sender.as_deref() != Some(BUS_NAME) => Message {
-                big_endian: msg.big_endian,
-                msg_type: SIGNAL,
-                flags: FLAG_NO_REPLY_EXPECTED,
-                path: msg.path,
-                interface: msg.interface,
-                member: msg.member,
-                signature: msg.signature,
-                body: msg.body,
-                ..Default::default()
-            },
+            // and filter Secret Service signals against the explicit allow-list.
+            SIGNAL if msg.sender.as_deref() != Some(BUS_NAME) => {
+                if name == SECRET_SERVICE_NAME {
+                    let path = msg.path.as_deref().unwrap_or("");
+                    let interface = msg.interface.as_deref().unwrap_or("");
+                    let member = msg.member.as_deref().unwrap_or("");
+                    if !is_allowed_secret_signal(path, interface, member) {
+                        continue;
+                    }
+                }
+                Message {
+                    big_endian: msg.big_endian,
+                    msg_type: SIGNAL,
+                    flags: FLAG_NO_REPLY_EXPECTED,
+                    path: msg.path,
+                    interface: msg.interface,
+                    member: msg.member,
+                    signature: msg.signature,
+                    body: msg.body,
+                    ..Default::default()
+                }
+            }
             _ => continue,
         };
         if isolated.send(relayed, |_| {}).is_err() {

@@ -547,19 +547,25 @@ impl SessionManager {
     }
 
     pub fn with_options(enable_host_keyring: bool) -> Self {
-        // 1. Capture host's ambient systemd user session bus if available
+        // 1. Capture host's ambient systemd user session bus only when host keyring/ambient
+        // access is permitted. Under `--no-host-keyring`, omit it completely so neither
+        // LauncherShims nor dbus_address_for_client() can bypass the isolation boundary.
         let uid = nix::unistd::getuid().as_raw();
         let run_user_bus = format!("/run/user/{}/bus", uid);
-        let ambient_dbus_address = std::env::var("DBUS_SESSION_BUS_ADDRESS")
-            .ok()
-            .filter(|s| !s.is_empty())
-            .or_else(|| {
-                if std::path::Path::new(&run_user_bus).exists() {
-                    Some(format!("unix:path={}", run_user_bus))
-                } else {
-                    None
-                }
-            });
+        let ambient_dbus_address = if enable_host_keyring {
+            std::env::var("DBUS_SESSION_BUS_ADDRESS")
+                .ok()
+                .filter(|s| !s.is_empty())
+                .or_else(|| {
+                    if std::path::Path::new(&run_user_bus).exists() {
+                        Some(format!("unix:path={}", run_user_bus))
+                    } else {
+                        None
+                    }
+                })
+        } else {
+            None
+        };
 
         // 2. Start an isolated D-Bus session for Termway
         // This ensures single-instance applications (e.g. gnome-terminal) do not attach to an
@@ -610,7 +616,7 @@ impl SessionManager {
             }
         } else {
             crate::compositor::log_line(
-                "[termway] Host keyring relay disabled by option (--no-host-keyring).",
+                "[termway] Host keyring relay and ambient D-Bus routing disabled by option (--no-host-keyring).",
             );
             None
         };

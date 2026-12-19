@@ -171,3 +171,19 @@ fn test_launcher_shims_route_snaps_to_ambient_bus() {
     assert!(!dir.exists());
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn test_no_host_keyring_disables_ambient_dbus_and_shims() {
+    let manager = SessionManager::with_options(false);
+    assert!(manager.ambient_dbus_address().is_none());
+    assert!(manager.launcher_shim_dir().is_none());
+    assert!(!manager.is_secret_service_bridged());
+    assert_eq!(
+        manager.dbus_address_for_client("xdg-open"),
+        manager.dbus_address()
+    );
+    assert_eq!(
+        manager.dbus_address_for_client("/snap/bin/firefox"),
+        manager.dbus_address()
+    );
+}
