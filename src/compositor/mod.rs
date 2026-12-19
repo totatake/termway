@@ -98,31 +98,26 @@ impl Default for EngineConfig {
             .filter(|&f| (1..=240).contains(&f))
             .unwrap_or(30);
 
-        let trace =
-            std::env::var("TERMWAY_TRACE").is_ok() || std::env::var("TERMWAY_TRACE_FILE").is_ok();
+        let env_bool = |name: &str| {
+            std::env::var(name)
+                .map(|v| crate::config::parse_env_bool_flag(&v))
+                .unwrap_or(false)
+        };
         let trace_file = std::env::var("TERMWAY_TRACE_FILE").ok();
+        let trace = env_bool("TERMWAY_TRACE") || trace_file.is_some();
         let trace_buffer = std::env::var("TERMWAY_TRACE_BUFFER")
             .ok()
             .and_then(|s| crate::trace::parse_buffer_capacity(&s));
         let trace_flush_secs = std::env::var("TERMWAY_TRACE_FLUSH_SECS")
             .ok()
             .and_then(|s| s.parse::<u64>().ok());
-        let trace_no_input = std::env::var("TERMWAY_TRACE_NO_INPUT").is_ok();
-        let no_host_keyring = std::env::var("TERMWAY_NO_HOST_KEYRING").is_ok();
-        let no_osc52 = std::env::var("TERMWAY_NO_OSC52").is_ok();
-        let no_polkit = std::env::var("TERMWAY_NO_POLKIT").is_ok();
-        let adaptive = std::env::var("TERMWAY_ADAPTIVE")
-            .map(|v| {
-                let v = v.trim();
-                v == "1" || v.eq_ignore_ascii_case("true")
-            })
-            .unwrap_or(false);
-        let no_compress = std::env::var("TERMWAY_NO_COMPRESS")
-            .map(|v| {
-                let v = v.trim();
-                v == "1" || v.eq_ignore_ascii_case("true")
-            })
-            .unwrap_or(false);
+        let trace_no_input = env_bool("TERMWAY_TRACE_NO_INPUT");
+        let no_host_keyring = env_bool("TERMWAY_NO_HOST_KEYRING");
+        let no_osc52 = env_bool("TERMWAY_NO_OSC52");
+        let no_polkit = env_bool("TERMWAY_NO_POLKIT");
+        let adaptive = env_bool("TERMWAY_ADAPTIVE");
+        let no_compress = env_bool("TERMWAY_NO_COMPRESS");
+        let profile = env_bool("TERMWAY_PROFILE");
         let jpeg_subsampling = std::env::var("TERMWAY_JPEG_SUBSAMPLING")
             .ok()
             .and_then(|v| crate::protocol::JpegSubsampling::from_str_opt(&v))
@@ -134,12 +129,7 @@ impl Default for EngineConfig {
         let virtual_size = std::env::var("TERMWAY_VIRTUAL_SIZE")
             .ok()
             .and_then(|v| crate::config::parse_virtual_size_str(&v));
-        let gpu = std::env::var("TERMWAY_GPU")
-            .map(|v| {
-                let v = v.trim();
-                v == "1" || v.eq_ignore_ascii_case("true") || v.eq_ignore_ascii_case("yes")
-            })
-            .unwrap_or(false);
+        let gpu = env_bool("TERMWAY_GPU");
         let gpu_device = std::env::var("TERMWAY_GPU_DEVICE")
             .ok()
             .map(|s| s.trim().to_string())
@@ -164,7 +154,7 @@ impl Default for EngineConfig {
             no_compress,
             hud: false,
             adaptive,
-            profile: false,
+            profile,
             gpu,
             gpu_device,
             no_splash: false,
@@ -204,6 +194,10 @@ pub struct TermwayCompositor {
     _xwayland_client: Option<smithay::reexports::wayland_server::Client>,
     xauthority_path: Option<std::path::PathBuf>,
     x11_auth_cookie: Option<[u8; 16]>,
+    runtime_dir: std::path::PathBuf,
+    pending_test_capture: bool,
+    pending_test_state: bool,
+    test_state_file: Option<String>,
     session: crate::session::SessionManager,
     no_polkit: bool,
     cell_size_queried: bool,
@@ -228,39 +222,32 @@ impl TermwayCompositor {
     pub fn new(config: EngineConfig) -> Result<Self> {
         setup_signals();
 
-        let trace_enabled = config.trace
-            || config.trace_file.is_some()
-            || std::env::var("TERMWAY_TRACE").is_ok()
-            || std::env::var("TERMWAY_TRACE_FILE").is_ok();
-        let input_enabled =
-            !config.trace_no_input && std::env::var("TERMWAY_TRACE_NO_INPUT").is_err();
-        let buffer_cap = config
-            .trace_buffer
-            .or_else(|| {
-                std::env::var("TERMWAY_TRACE_BUFFER")
-                    .ok()
-                    .and_then(|s| crate::trace::parse_buffer_capacity(&s))
-            })
-            .unwrap_or(65536);
-        let trace_file = config
-            .trace_file
-            .clone()
-            .or_else(|| std::env::var("TERMWAY_TRACE_FILE").ok())
-            .or_else(|| {
-                if trace_enabled {
-                    Some(crate::trace::writer::default_trace_file_path())
-                } else {
-                    None
-                }
-            });
-        let trace_flush_secs = config
-            .trace_flush_secs
-            .or_else(|| {
-                std::env::var("TERMWAY_TRACE_FLUSH_SECS")
-                    .ok()
-                    .and_then(|s| s.parse::<u64>().ok())
-            })
-            .unwrap_or(0);
+        // Single-threaded initialization phase: establish XDG_RUNTIME_DIR, cache log path,
+        // and snapshot one-shot test hooks before spawning any background threads.
+        Self::ensure_xdg_runtime_dir();
+        let runtime_dir = std::env::var("XDG_RUNTIME_DIR").unwrap_or_default();
+        let runtime_dir_path = std::path::PathBuf::from(&runtime_dir);
+        env::init_log_path(&runtime_dir_path);
+        let pending_test_capture = std::env::var("TERMWAY_TEST_CAPTURE_NOW")
+            .map(|v| crate::config::parse_env_bool_flag(&v))
+            .unwrap_or(false);
+        let pending_test_state = std::env::var("TERMWAY_TEST_STATE_NOW")
+            .map(|v| crate::config::parse_env_bool_flag(&v))
+            .unwrap_or(false);
+        let test_state_file = std::env::var("TERMWAY_TEST_STATE_FILE").ok();
+
+        // Trust resolved EngineConfig fields (ADR-0008 SSOT; avoids TERMWAY_*=0 bugs).
+        let trace_enabled = config.trace || config.trace_file.is_some();
+        let input_enabled = !config.trace_no_input;
+        let buffer_cap = config.trace_buffer.unwrap_or(65536);
+        let trace_file = config.trace_file.clone().or_else(|| {
+            if trace_enabled {
+                Some(crate::trace::writer::default_trace_file_path())
+            } else {
+                None
+            }
+        });
+        let trace_flush_secs = config.trace_flush_secs.unwrap_or(0);
 
         crate::trace::set_trace_file_path(trace_file.clone());
         crate::trace::init(trace_enabled, input_enabled, buffer_cap);
@@ -301,17 +288,12 @@ impl TermwayCompositor {
             raw_h.clamp(240, MAX_DISPLAY_HEIGHT)
         };
 
-        Self::ensure_xdg_runtime_dir();
-
-        let enable_host_keyring =
-            !config.no_host_keyring && std::env::var("TERMWAY_NO_HOST_KEYRING").is_err();
-        let session = crate::session::SessionManager::with_options(enable_host_keyring);
+        let enable_host_keyring = !config.no_host_keyring;
 
         let display = Display::new()?;
         let dh = display.handle();
 
         // 1. Create Wayland listening socket (never touch wayland-0 or active sockets)
-        let runtime_dir = std::env::var("XDG_RUNTIME_DIR").unwrap_or_default();
         let (listener, socket_name) = {
             let mut id = 1;
             loop {
@@ -354,7 +336,7 @@ impl TermwayCompositor {
         let mut state =
             TermwayState::with_scale(&dh, width, height, config.enable_wm, config.scale);
         state.pixel_mouse = pixel_mouse;
-        state.enable_osc52 = !config.no_osc52 && std::env::var("TERMWAY_NO_OSC52").is_err();
+        state.enable_osc52 = !config.no_osc52;
         if config.gpu {
             let gpu_msg = state.enable_gpu(config.gpu_device.as_deref());
             log_line(format!("[termway] GPU/dmabuf: {}", gpu_msg));
@@ -384,82 +366,12 @@ impl TermwayCompositor {
         // Sixel has no alpha channel, so transparency only applies to Kitty (main.rs warns).
         let transparent = config.transparent && !config.use_sixel;
 
-        // 3. Initialize Pixman Offscreen Renderer
-        let mut renderer = TermwayRenderer::new(width, height)?;
-        renderer.set_transparent(transparent);
-
-        // 4. Initialize Terminal Output Backend
-        // JPEG (f=101) has no alpha channel: in transparent mode a JPEG request is dropped before
-        // the transfer-mode chain, so SHM / --no-compress / zlib keep their usual precedence.
-        let jpeg_request = if transparent {
-            Some(false)
-        } else {
-            config.use_jpeg
-        };
-        let (use_jpeg, jpeg_quality, use_shm, no_compress) = if config.use_sixel {
-            (false, 75, false, false)
-        } else {
-            let q = config.jpeg_quality.unwrap_or_else(|| {
-                std::env::var("TERMWAY_JPEG_QUALITY")
-                    .ok()
-                    .and_then(|v| v.trim().parse::<u8>().ok())
-                    .unwrap_or(75)
-            });
-            if jpeg_request == Some(true) {
-                (true, q, false, false)
-            } else if config.use_shm == Some(true) {
-                (false, q, true, false)
-            } else if config.no_compress {
-                (false, q, false, true)
-            } else if config.use_shm.is_none() && crate::terminal::query::query_kitty_shm_support()
-            {
-                (false, q, true, false)
-            } else {
-                let j = jpeg_request.unwrap_or_else(crate::terminal::query_kitty_jpeg_support);
-                (j, q, false, false)
-            }
-        };
-        let mut backend = TerminalBackend::new(term_size, config.use_sixel, use_jpeg, jpeg_quality);
-        backend.set_kitty_shm(use_shm);
-        backend.set_kitty_no_compress(no_compress);
-        backend.set_kitty_transparent(transparent);
-        if !config.use_sixel {
-            let (placement_id, forced) = match config.kitty_placement_id {
-                Some(v) => (v, true),
-                None => (crate::terminal::query::query_kitty_placement_id(), false),
-            };
-            backend.set_kitty_placement_id(placement_id);
-            if !placement_id {
-                log_line(if forced {
-                    "[termway] Kitty placement id: omitted (forced)"
-                } else {
-                    "[termway] Kitty placement id: omitted (WezTerm)"
-                });
-            }
-        }
-        backend.set_jpeg_subsampling(config.jpeg_subsampling);
-        backend.set_sixel_palette_mode(config.sixel_palette);
-        backend.reserve_bottom_row =
-            config.enable_wm || config.use_sixel || config.virtual_size.is_some();
-        if config.hud {
-            backend.set_hud_enabled(true);
-        }
-        if config.adaptive {
-            backend.set_adaptive_enabled(true);
-        }
-        let adaptive = if config.adaptive {
-            Some(AdaptiveController::new(AdaptiveConfig::new(
-                config.fps,
-                jpeg_quality,
-            )))
-        } else {
-            None
-        };
-
-        // Check writability of /tmp/.X11-unix so X11 apps don't fail mysteriously or fall back
+        // 3. Check writability of /tmp/.X11-unix and start XWayland strictly BEFORE spawning
+        // SessionManager's secret bridge or TerminalBackend's encode/write threads so temporary
+        // PATH adjustments execute while single-threaded (no environ data race / UB).
         crate::session::check_x11_unix_writability()?;
 
-        // 5. Try starting XWayland for legacy X11 compatibility with per-session Xauthority auth
+        // Try starting XWayland for legacy X11 compatibility with per-session Xauthority auth.
         // Workaround for environments where WAYLAND_SOCKET FD gets closed (e.g. by security wrappers):
         // We create a wrapper script that unsets WAYLAND_SOCKET, uses WAYLAND_DISPLAY instead,
         // and enforces MIT-MAGIC-COOKIE-1 authentication via `-auth` (never `-ac`).
@@ -468,9 +380,8 @@ impl TermwayCompositor {
         let mut xauthority_path: Option<std::path::PathBuf> = None;
         let mut x11_auth_cookie: Option<[u8; 16]> = None;
         if let Some(xwayland_real) = find_xwayland_binary() {
-            let wrap_parent = (!runtime_dir.is_empty()
-                && std::path::Path::new(&runtime_dir).is_dir())
-            .then(|| std::path::Path::new(&runtime_dir));
+            let wrap_parent = (!runtime_dir.is_empty() && runtime_dir_path.is_dir())
+                .then_some(runtime_dir_path.as_path());
             let temp_res = match wrap_parent {
                 Some(dir) => tempfile::Builder::new()
                     .prefix("termway_wrap_")
@@ -576,7 +487,6 @@ impl TermwayCompositor {
                     "[termway] XWayland initialized on DISPLAY={} (Xauthority enabled)",
                     disp_str
                 ));
-                std::env::set_var("DISPLAY", &disp_str);
                 (Some((xwayland, client)), Some(disp_str))
             }
             Err(e) => {
@@ -586,6 +496,76 @@ impl TermwayCompositor {
                 x11_auth_cookie = None;
                 (None, None)
             }
+        };
+
+        // 4. Initialize D-Bus session manager & secret bridge (all env setup finishes before relay threads).
+        let session = crate::session::SessionManager::with_options(enable_host_keyring);
+
+        // 5. Initialize Pixman Offscreen Renderer
+        let mut renderer = TermwayRenderer::new(width, height)?;
+        renderer.set_transparent(transparent);
+
+        // 6. Initialize Terminal Output Backend (spawns encode/write threads LAST).
+        // JPEG (f=101) has no alpha channel: in transparent mode a JPEG request is dropped before
+        // the transfer-mode chain, so SHM / --no-compress / zlib keep their usual precedence.
+        let jpeg_request = if transparent {
+            Some(false)
+        } else {
+            config.use_jpeg
+        };
+        let (use_jpeg, jpeg_quality, use_shm, no_compress) = if config.use_sixel {
+            (false, 75, false, false)
+        } else {
+            let q = config.jpeg_quality.map(|v| v.clamp(1, 100)).unwrap_or(75);
+            if jpeg_request == Some(true) {
+                (true, q, false, false)
+            } else if config.use_shm == Some(true) {
+                (false, q, true, false)
+            } else if config.no_compress {
+                (false, q, false, true)
+            } else if config.use_shm.is_none() && crate::terminal::query::query_kitty_shm_support()
+            {
+                (false, q, true, false)
+            } else {
+                let j = jpeg_request.unwrap_or_else(crate::terminal::query_kitty_jpeg_support);
+                (j, q, false, false)
+            }
+        };
+        let mut backend = TerminalBackend::new(term_size, config.use_sixel, use_jpeg, jpeg_quality);
+        backend.set_kitty_shm(use_shm);
+        backend.set_kitty_no_compress(no_compress);
+        backend.set_kitty_transparent(transparent);
+        if !config.use_sixel {
+            let (placement_id, forced) = match config.kitty_placement_id {
+                Some(v) => (v, true),
+                None => (crate::terminal::query::query_kitty_placement_id(), false),
+            };
+            backend.set_kitty_placement_id(placement_id);
+            if !placement_id {
+                log_line(if forced {
+                    "[termway] Kitty placement id: omitted (forced)"
+                } else {
+                    "[termway] Kitty placement id: omitted (WezTerm)"
+                });
+            }
+        }
+        backend.set_jpeg_subsampling(config.jpeg_subsampling);
+        backend.set_sixel_palette_mode(config.sixel_palette);
+        backend.reserve_bottom_row =
+            config.enable_wm || config.use_sixel || config.virtual_size.is_some();
+        if config.hud {
+            backend.set_hud_enabled(true);
+        }
+        if config.adaptive {
+            backend.set_adaptive_enabled(true);
+        }
+        let adaptive = if config.adaptive {
+            Some(AdaptiveController::new(AdaptiveConfig::new(
+                config.fps,
+                jpeg_quality,
+            )))
+        } else {
+            None
         };
 
         // 6. We will spawn the child process inside `run()` to avoid blocking the Wayland event loop.
@@ -650,10 +630,14 @@ impl TermwayCompositor {
             _xwayland_client,
             xauthority_path,
             x11_auth_cookie,
+            runtime_dir: runtime_dir_path,
+            pending_test_capture,
+            pending_test_state,
+            test_state_file,
             socket_name,
             x11_display,
             session,
-            no_polkit: config.no_polkit || std::env::var("TERMWAY_NO_POLKIT").is_ok(),
+            no_polkit: config.no_polkit,
             cell_size_queried,
             size_query_deadline,
             wrap_dir: wrap_dir_guard,
@@ -671,7 +655,7 @@ impl TermwayCompositor {
             prev_adaptive_stall_us: 0,
             prev_adaptive_idle_us: 0,
             prev_adaptive_dropped: 0,
-            profile_enabled: config.profile || std::env::var("TERMWAY_PROFILE").is_ok(),
+            profile_enabled: config.profile,
             metrics: CompositorMetrics::new(),
             trace_file,
             trace_flush_secs,
@@ -1436,10 +1420,7 @@ impl TermwayCompositor {
             let dump_requested = CAPTURE_REQUESTED.swap(false, Ordering::Relaxed);
             let state_requested = STATE_DUMP_REQUESTED.swap(false, Ordering::Relaxed);
 
-            if dump_requested || std::env::var("TERMWAY_TEST_CAPTURE_NOW").is_ok() {
-                if std::env::var("TERMWAY_TEST_CAPTURE_NOW").is_ok() {
-                    std::env::remove_var("TERMWAY_TEST_CAPTURE_NOW");
-                }
+            if dump_requested || std::mem::take(&mut self.pending_test_capture) {
                 screenshot::save_screenshot(&mut self.renderer, &self.state);
                 if crate::trace::enabled() {
                     let default_path = crate::trace::writer::default_trace_file_path();
@@ -1448,18 +1429,20 @@ impl TermwayCompositor {
                 }
             }
 
-            if state_requested || std::env::var("TERMWAY_TEST_STATE_NOW").is_ok() {
-                if std::env::var("TERMWAY_TEST_STATE_NOW").is_ok() {
-                    std::env::remove_var("TERMWAY_TEST_STATE_NOW");
-                }
-                let state_file = std::env::var("TERMWAY_TEST_STATE_FILE").unwrap_or_else(|_| {
-                    env::default_runtime_output_path(&format!(
-                        "termway_gui_state-{}.json",
-                        std::process::id()
-                    ))
-                });
+            if state_requested || std::mem::take(&mut self.pending_test_state) {
+                let default_state_file;
+                let state_file = match self.test_state_file.as_deref() {
+                    Some(p) => p,
+                    None => {
+                        default_state_file = env::default_runtime_output_path(&format!(
+                            "termway_gui_state-{}.json",
+                            std::process::id()
+                        ));
+                        &default_state_file
+                    }
+                };
                 let json = self.state.dump_state_json();
-                let _ = env::write_private_file(std::path::Path::new(&state_file), json.as_bytes());
+                let _ = env::write_private_file(std::path::Path::new(state_file), json.as_bytes());
                 log_line(format!("[test] Dumped GUI state to {}", state_file));
                 if crate::trace::enabled() {
                     let default_path = crate::trace::writer::default_trace_file_path();
@@ -2001,14 +1984,11 @@ impl Drop for TermwayCompositor {
             }
         }
 
-        if self.socket_name != "wayland-0" {
-            if let Ok(runtime_dir) = std::env::var("XDG_RUNTIME_DIR") {
-                let sock_path = std::path::Path::new(&runtime_dir).join(&self.socket_name);
-                let lock_path =
-                    std::path::Path::new(&runtime_dir).join(format!("{}.lock", self.socket_name));
-                let _ = std::fs::remove_file(sock_path);
-                let _ = std::fs::remove_file(lock_path);
-            }
+        if self.socket_name != "wayland-0" && !self.runtime_dir.as_os_str().is_empty() {
+            let sock_path = self.runtime_dir.join(&self.socket_name);
+            let lock_path = self.runtime_dir.join(format!("{}.lock", self.socket_name));
+            let _ = std::fs::remove_file(sock_path);
+            let _ = std::fs::remove_file(lock_path);
         }
 
         // TempDir is automatically deleted on drop

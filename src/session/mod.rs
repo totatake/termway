@@ -249,9 +249,16 @@ fn remove_stale_shim_dirs(base: &std::path::Path) {
             .to_str()
             .and_then(|n| n.strip_prefix(SHIM_DIR_PREFIX))
             .and_then(|p| p.parse::<i32>().ok())
+            .filter(|&p| p > 0)
         else {
             continue;
         };
+        let Ok(meta) = std::fs::symlink_metadata(entry.path()) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() || !meta.is_dir() {
+            continue;
+        }
         let alive = matches!(
             nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid), None),
             Ok(()) | Err(nix::errno::Errno::EPERM)
@@ -533,7 +540,10 @@ pub struct SessionManager {
 
 impl SessionManager {
     pub fn new() -> Self {
-        Self::with_options(std::env::var("TERMWAY_NO_HOST_KEYRING").is_err())
+        let no_keyring = std::env::var("TERMWAY_NO_HOST_KEYRING")
+            .map(|v| crate::config::parse_env_bool_flag(&v))
+            .unwrap_or(false);
+        Self::with_options(!no_keyring)
     }
 
     pub fn with_options(enable_host_keyring: bool) -> Self {
@@ -575,19 +585,18 @@ impl SessionManager {
         };
         ensure_snap_desktop_data_dir();
 
-        // 4. Relay the host keyring (Secret Service) into the isolated bus so that apps
+        // 4. Import host desktop metadata before spawning any background relay threads,
+        // then relay the host keyring (Secret Service) into the isolated bus so that apps
         // storing credentials through libsecret (VS Code, Chromium) can use the OS keyring.
         let secret_bridge = if enable_host_keyring {
             match (&isolated_dbus, &ambient_dbus_address) {
                 (Some(isolated), Some(ambient)) => {
+                    import_host_current_desktop();
                     match secret_bridge::ServiceBridge::start_secret_service(
                         isolated.address(),
                         ambient,
                     ) {
-                        Ok(bridge) => {
-                            import_host_current_desktop();
-                            Some(bridge)
-                        }
+                        Ok(bridge) => Some(bridge),
                         Err(e) => {
                             crate::compositor::log_line(format!(
                                 "[termway] Notice: Secret Service not bridged ({}).",

@@ -400,3 +400,28 @@ fn test_kitty_placement_id_config_and_env_precedence() {
         .to_string();
     assert!(err.contains("kitty_placement_id"));
 }
+
+#[test]
+fn test_env_zero_flags_do_not_enable_trace_profile_or_optouts() {
+    let mut env_map = HashMap::new();
+    env_map.insert("TERMWAY_TRACE", "0");
+    env_map.insert("TERMWAY_PROFILE", "0");
+    env_map.insert("TERMWAY_TRACE_NO_INPUT", "0");
+    env_map.insert("TERMWAY_NO_HOST_KEYRING", "0");
+    env_map.insert("TERMWAY_NO_OSC52", "0");
+    env_map.insert("TERMWAY_NO_POLKIT", "0");
+
+    let resolved = resolve_config_with(
+        &CliOverrides::default(),
+        |k| env_map.get(k).map(|s| (*s).to_string()),
+        None,
+    )
+    .unwrap();
+
+    assert!(!resolved.config.trace);
+    assert!(!resolved.config.profile);
+    assert!(!resolved.config.trace_no_input);
+    assert!(!resolved.config.no_host_keyring);
+    assert!(!resolved.config.no_osc52);
+    assert!(!resolved.config.no_polkit);
+}

@@ -42,13 +42,18 @@ pub fn init(enabled: bool, input_enabled: bool, buffer_capacity: usize) {
 
 /// Initializes tracing from environment variables (TERMWAY_TRACE, TERMWAY_TRACE_FILE, etc.)
 pub fn init_from_env() {
-    let trace_enabled =
-        std::env::var("TERMWAY_TRACE").is_ok() || std::env::var("TERMWAY_TRACE_FILE").is_ok();
+    let trace_flag = std::env::var("TERMWAY_TRACE")
+        .map(|v| crate::config::parse_env_bool_flag(&v))
+        .unwrap_or(false);
     let trace_file = std::env::var("TERMWAY_TRACE_FILE").ok();
+    let trace_enabled = trace_flag || trace_file.is_some();
     if trace_file.is_some() {
         set_trace_file_path(trace_file);
     }
-    let input_enabled = std::env::var("TERMWAY_TRACE_NO_INPUT").is_err();
+    let no_input = std::env::var("TERMWAY_TRACE_NO_INPUT")
+        .map(|v| crate::config::parse_env_bool_flag(&v))
+        .unwrap_or(false);
+    let input_enabled = !no_input;
     let buffer_capacity = std::env::var("TERMWAY_TRACE_BUFFER")
         .ok()
         .and_then(|s| parse_buffer_capacity(&s))

@@ -543,7 +543,7 @@ pub fn parse_config_str(content: &str, path: &Path) -> Result<FileConfig> {
     Ok(cfg)
 }
 
-fn parse_env_bool_flag(raw: &str) -> bool {
+pub(crate) fn parse_env_bool_flag(raw: &str) -> bool {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return true;

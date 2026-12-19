@@ -174,18 +174,38 @@ pub fn ensure_secure_runtime_dir_in(
     Ok(safe_path)
 }
 
-/// In raw mode, `\n` alone does not return to line beginning, so log with CRLF.
-pub fn log_line(msg: impl AsRef<str>) {
-    let log_path = if let Ok(path) = std::env::var("TERMWAY_DEBUG_LOG") {
+static LOG_PATH: std::sync::OnceLock<Option<std::path::PathBuf>> = std::sync::OnceLock::new();
+
+/// Caches the debug log path once while single-threaded so worker threads never call `getenv`.
+pub fn init_log_path(runtime_dir: &std::path::Path) {
+    let resolved = if let Ok(path) = std::env::var("TERMWAY_DEBUG_LOG") {
         Some(std::path::PathBuf::from(path))
-    } else if let Ok(runtime_dir) = std::env::var("XDG_RUNTIME_DIR") {
-        Some(std::path::Path::new(&runtime_dir).join("termway_debug.log"))
+    } else if !runtime_dir.as_os_str().is_empty() {
+        Some(runtime_dir.join("termway_debug.log"))
     } else {
         None
     };
+    let _ = LOG_PATH.set(resolved);
+}
+
+/// In raw mode, `\n` alone does not return to line beginning, so log with CRLF.
+pub fn log_line(msg: impl AsRef<str>) {
+    let owned_fallback;
+    let log_path = if let Some(cached) = LOG_PATH.get() {
+        cached.as_deref()
+    } else {
+        owned_fallback = if let Ok(path) = std::env::var("TERMWAY_DEBUG_LOG") {
+            Some(std::path::PathBuf::from(path))
+        } else if let Ok(runtime_dir) = std::env::var("XDG_RUNTIME_DIR") {
+            Some(std::path::Path::new(&runtime_dir).join("termway_debug.log"))
+        } else {
+            None
+        };
+        owned_fallback.as_deref()
+    };
 
     if let Some(path) = log_path {
-        if let Ok(mut file) = open_private_write(&path, true) {
+        if let Ok(mut file) = open_private_write(path, true) {
             let _ = writeln!(file, "{}", msg.as_ref());
         }
     }
