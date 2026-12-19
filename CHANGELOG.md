@@ -5,6 +5,14 @@ All notable changes to **termway** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.31.3] - 2026-12-19
+
+### Fixed
+- **Polkit Authentication Agent Compatibility & Non-Blocking Startup (`gparted` / `pkexec`)**: Restored `GDK_BACKEND=x11,wayland` in `PolkitAgent::start_with_xauth` ([`src/session/mod.rs`](src/session/mod.rs)) under per-session `0o600` `Xauthority` auth (preventing Ubuntu's `policykit-1-gnome` from immediately cancelling its dialog under Wayland), removed blocking `thread::sleep(200ms)` / `thread::sleep(300ms)` on the compositor thread in favor of a non-blocking 500ms `polkit_started_at` event-loop wait in [`src/compositor/mod.rs`](src/compositor/mod.rs), and matched Wayland Polkit windows by client PID (`get_credentials`) so localized titles are not miscounted as main client windows.
+
+### Changed
+- Bumped version to `0.31.3` and verified all 254 active tests (+ 1 ignored benchmark) across 20 Rust test suites.
+
 ## [0.31.2] - 2026-12-19
 
 ### Security

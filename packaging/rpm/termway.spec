@@ -1,5 +1,5 @@
 Name:           termway
-Version:        0.31.2
+Version:        0.31.3
 Release:        1%{?dist}
 Summary:        In-terminal Wayland and X11 GUI bridge powered by Smithay
 
@@ -47,6 +47,9 @@ install -Dm0644 README.ja.md %{buildroot}%{_docdir}/%{name}/README.ja.md
 %{_bindir}/termway
 
 %changelog
+* Sat Dec 19 2026 termway developers <noreply@github.com> - 0.31.3-1
+- Restore X11-first Polkit authentication agent under Xauthority protection (fixing gparted/pkexec dialog cancellation on Ubuntu), replace blocking startup sleeps with non-blocking 500ms event-loop dispatch, and match Wayland Polkit windows by client PID (v0.31.3)
+
 * Sat Dec 19 2026 termway developers <noreply@github.com> - 0.31.2-1
 - Route OSC 2/22/52 control sequences through backend queue and harden TerminalBackend shutdown (INV-1/INV-5), enforce --no-host-keyring isolation with secret_bridge allow-list/TTL/oversize drain, and harden --gpu linear dmabuf against SIGBUS with bounded LRU cache and DRM device validation (v0.31.2)
 
