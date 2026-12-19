@@ -194,3 +194,60 @@ fn test_damage_tracker_adjacent_and_sparse_coalescing() {
         .iter()
         .any(|r| r.x == 288 && r.y == 288 && r.width == 32 && r.height == 32));
 }
+
+#[test]
+fn test_framebuffer_unaligned_and_overflow_safety() {
+    use termway::display::Framebuffer;
+
+    // Unaligned source slice (&buf[1..]) with odd stride and tail pixels (hits scalar tail loop)
+    let w = 19u32;
+    let h = 3u32;
+    let stride = (w as usize) * 4 + 3;
+    let mut backing = vec![0u8; 1 + (h as usize) * stride];
+    let src = &mut backing[1..];
+    for y in 0..h as usize {
+        for x in 0..w as usize {
+            let i = y * stride + x * 4;
+            src[i] = 10 + x as u8; // B
+            src[i + 1] = 20 + y as u8; // G
+            src[i + 2] = 30 + (x + y) as u8; // R
+            src[i + 3] = 0; // X
+        }
+    }
+    let mut fb = Framebuffer::new(1, 1);
+    fb.copy_from_bgrx(src, stride, w, h);
+    assert_eq!(fb.width, w);
+    assert_eq!(fb.height, h);
+    let last_px = ((h as usize - 1) * w as usize + (w as usize - 1)) * 4;
+    assert_eq!(fb.pixels[last_px], 30 + 18 + 2);
+    assert_eq!(fb.pixels[last_px + 1], 22);
+    assert_eq!(fb.pixels[last_px + 2], 28);
+    assert_eq!(fb.pixels[last_px + 3], 255);
+
+    // Overflowing dimensions (would wrap u32 width * height * 4) must be rejected cleanly
+    fb.copy_from_bgrx(&[0u8; 16], 4, 65536, 16384);
+    assert_eq!(fb.width, w);
+    assert_eq!(fb.height, h);
+
+    // Truncated source slice must be ignored
+    fb.copy_from_bgrx(&[0u8; 8], 16, 4, 4);
+    assert_eq!(fb.width, w);
+
+    // Truncated PNG input returns empty Vec instead of panicking
+    assert!(Framebuffer::encode_png(&[0u8; 4], 4, 4).is_empty());
+
+    // compute_tile_hash_at OOB & overflowing coordinates return 0 safely
+    let small = vec![1u8; 16];
+    assert_eq!(
+        DamageTracker::compute_tile_hash_at(&small, 16, 0, 0, 8, 8),
+        0
+    );
+    assert_eq!(
+        DamageTracker::compute_tile_hash_at(&small, usize::MAX, 1, 2, 4, 4),
+        0
+    );
+    assert_eq!(
+        DamageTracker::compute_tile_hash_at(&small, 16, usize::MAX, 0, 2, 2),
+        0
+    );
+}

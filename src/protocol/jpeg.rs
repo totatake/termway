@@ -529,6 +529,14 @@ pub struct JpegEncoder {
     subsampling: JpegSubsampling,
 }
 
+fn sanitize_jpeg_backend(backend: JpegBackend) -> JpegBackend {
+    #[cfg(target_arch = "x86_64")]
+    if backend == JpegBackend::Avx2 && !std::is_x86_feature_detected!("avx2") {
+        return JpegBackend::Scalar;
+    }
+    backend
+}
+
 impl JpegEncoder {
     pub fn new(quality: u8) -> Self {
         Self::with_backend(quality, JpegBackend::from_env_or_detect())
@@ -551,7 +559,7 @@ impl JpegEncoder {
         Self {
             quality: q,
             q_tables: QuantizationTables::new(q),
-            backend,
+            backend: sanitize_jpeg_backend(backend),
             subsampling,
         }
     }
@@ -561,7 +569,7 @@ impl JpegEncoder {
     }
 
     pub fn set_backend(&mut self, backend: JpegBackend) {
-        self.backend = backend;
+        self.backend = sanitize_jpeg_backend(backend);
     }
 
     pub fn subsampling(&self) -> JpegSubsampling {
@@ -597,11 +605,47 @@ impl JpegEncoder {
         rect_h: u32,
         output: &mut Vec<u8>,
     ) {
-        if rect_w == 0 || rect_h == 0 {
+        if rect_w == 0 || rect_h == 0 || rect_w > 65535 || rect_h > 65535 {
+            output.clear();
+            return;
+        }
+        let Some(end_x) = rect_x.checked_add(rect_w) else {
+            output.clear();
+            return;
+        };
+        let Some(end_y) = rect_y.checked_add(rect_h) else {
+            output.clear();
+            return;
+        };
+        if full_width == 0 || end_x > full_width {
+            output.clear();
+            return;
+        }
+        let Some(stride) = (full_width as usize).checked_mul(4) else {
+            output.clear();
+            return;
+        };
+        let Some(end_x_bytes) = (end_x as usize).checked_mul(4) else {
+            output.clear();
+            return;
+        };
+        let Some(min_len) = (end_y as usize - 1)
+            .checked_mul(stride)
+            .and_then(|o| o.checked_add(end_x_bytes))
+        else {
+            output.clear();
+            return;
+        };
+        if full_rgba.len() < min_len {
+            output.clear();
             return;
         }
         output.clear();
-        let est_capacity = ((rect_w * rect_h) as usize / 8).max(4096) + 1024;
+        let est_capacity = (rect_w as usize)
+            .saturating_mul(rect_h as usize)
+            .saturating_div(8)
+            .max(4096)
+            .saturating_add(1024);
         if output.capacity() < est_capacity {
             output.reserve(est_capacity - output.capacity());
         }
@@ -699,45 +743,14 @@ impl JpegEncoder {
                             && base_x + 16 <= rect_x + rect_w
                             && base_y + 16 <= rect_y + rect_h
                         {
-                            let mut y_blocks =
-                                [[unsafe { std::arch::x86_64::_mm256_setzero_si256() }; 8]; 4];
-                            let mut cb_block =
-                                [unsafe { std::arch::x86_64::_mm256_setzero_si256() }; 8];
-                            let mut cr_block =
-                                [unsafe { std::arch::x86_64::_mm256_setzero_si256() }; 8];
-
-                            let stride = (full_width * 4) as usize;
                             let base_offset = (base_y as usize) * stride + (base_x as usize) * 4;
-
                             unsafe {
-                                crate::protocol::jpeg_simd::avx2::extract_mcu_avx2(
+                                self.encode_mcu_420_avx2(
                                     full_rgba,
                                     stride,
                                     base_offset,
-                                    &mut y_blocks,
-                                    &mut cb_block,
-                                    &mut cr_block,
-                                );
-
-                                for y_block in &mut y_blocks {
-                                    self.encode_avx2_block(
-                                        y_block,
-                                        true,
-                                        &mut last_y_dc,
-                                        &mut quant_block,
-                                        &mut writer,
-                                    );
-                                }
-                                self.encode_avx2_block(
-                                    &mut cb_block,
-                                    false,
+                                    &mut last_y_dc,
                                     &mut last_cb_dc,
-                                    &mut quant_block,
-                                    &mut writer,
-                                );
-                                self.encode_avx2_block(
-                                    &mut cr_block,
-                                    false,
                                     &mut last_cr_dc,
                                     &mut quant_block,
                                     &mut writer,
@@ -864,45 +877,14 @@ impl JpegEncoder {
                             && base_x + 16 <= rect_x + rect_w
                             && base_y + 8 <= rect_y + rect_h
                         {
-                            let mut y_blocks =
-                                [[unsafe { std::arch::x86_64::_mm256_setzero_si256() }; 8]; 2];
-                            let mut cb_block =
-                                [unsafe { std::arch::x86_64::_mm256_setzero_si256() }; 8];
-                            let mut cr_block =
-                                [unsafe { std::arch::x86_64::_mm256_setzero_si256() }; 8];
-
-                            let stride = (full_width * 4) as usize;
                             let base_offset = (base_y as usize) * stride + (base_x as usize) * 4;
-
                             unsafe {
-                                crate::protocol::jpeg_simd::avx2::extract_mcu_422_avx2(
+                                self.encode_mcu_422_avx2(
                                     full_rgba,
                                     stride,
                                     base_offset,
-                                    &mut y_blocks,
-                                    &mut cb_block,
-                                    &mut cr_block,
-                                );
-
-                                for y_block in &mut y_blocks {
-                                    self.encode_avx2_block(
-                                        y_block,
-                                        true,
-                                        &mut last_y_dc,
-                                        &mut quant_block,
-                                        &mut writer,
-                                    );
-                                }
-                                self.encode_avx2_block(
-                                    &mut cb_block,
-                                    false,
+                                    &mut last_y_dc,
                                     &mut last_cb_dc,
-                                    &mut quant_block,
-                                    &mut writer,
-                                );
-                                self.encode_avx2_block(
-                                    &mut cr_block,
-                                    false,
                                     &mut last_cr_dc,
                                     &mut quant_block,
                                     &mut writer,
@@ -1027,43 +1009,14 @@ impl JpegEncoder {
                             && base_x + 8 <= rect_x + rect_w
                             && base_y + 8 <= rect_y + rect_h
                         {
-                            let mut y_block =
-                                [unsafe { std::arch::x86_64::_mm256_setzero_si256() }; 8];
-                            let mut cb_block =
-                                [unsafe { std::arch::x86_64::_mm256_setzero_si256() }; 8];
-                            let mut cr_block =
-                                [unsafe { std::arch::x86_64::_mm256_setzero_si256() }; 8];
-
-                            let stride = (full_width * 4) as usize;
                             let base_offset = (base_y as usize) * stride + (base_x as usize) * 4;
-
                             unsafe {
-                                crate::protocol::jpeg_simd::avx2::extract_mcu_444_avx2(
+                                self.encode_mcu_444_avx2(
                                     full_rgba,
                                     stride,
                                     base_offset,
-                                    &mut y_block,
-                                    &mut cb_block,
-                                    &mut cr_block,
-                                );
-
-                                self.encode_avx2_block(
-                                    &mut y_block,
-                                    true,
                                     &mut last_y_dc,
-                                    &mut quant_block,
-                                    &mut writer,
-                                );
-                                self.encode_avx2_block(
-                                    &mut cb_block,
-                                    false,
                                     &mut last_cb_dc,
-                                    &mut quant_block,
-                                    &mut writer,
-                                );
-                                self.encode_avx2_block(
-                                    &mut cr_block,
-                                    false,
                                     &mut last_cr_dc,
                                     &mut quant_block,
                                     &mut writer,
@@ -1359,6 +1312,100 @@ impl JpegEncoder {
         };
         let lnz = quantize_and_zigzag(block, mult, half, quant_block);
         encode_block(quant_block, lnz, last_dc, dc_lut, ac_lut, writer);
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn encode_mcu_420_avx2(
+        &self,
+        full_rgba: &[u8],
+        stride: usize,
+        base_offset: usize,
+        last_y_dc: &mut i32,
+        last_cb_dc: &mut i32,
+        last_cr_dc: &mut i32,
+        quant_block: &mut [i16; 64],
+        writer: &mut BitWriter,
+    ) {
+        let mut y_blocks = [[std::arch::x86_64::_mm256_setzero_si256(); 8]; 4];
+        let mut cb_block = [std::arch::x86_64::_mm256_setzero_si256(); 8];
+        let mut cr_block = [std::arch::x86_64::_mm256_setzero_si256(); 8];
+        crate::protocol::jpeg_simd::avx2::extract_mcu_avx2(
+            full_rgba,
+            stride,
+            base_offset,
+            &mut y_blocks,
+            &mut cb_block,
+            &mut cr_block,
+        );
+        for y_block in &mut y_blocks {
+            self.encode_avx2_block(y_block, true, last_y_dc, quant_block, writer);
+        }
+        self.encode_avx2_block(&mut cb_block, false, last_cb_dc, quant_block, writer);
+        self.encode_avx2_block(&mut cr_block, false, last_cr_dc, quant_block, writer);
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn encode_mcu_422_avx2(
+        &self,
+        full_rgba: &[u8],
+        stride: usize,
+        base_offset: usize,
+        last_y_dc: &mut i32,
+        last_cb_dc: &mut i32,
+        last_cr_dc: &mut i32,
+        quant_block: &mut [i16; 64],
+        writer: &mut BitWriter,
+    ) {
+        let mut y_blocks = [[std::arch::x86_64::_mm256_setzero_si256(); 8]; 2];
+        let mut cb_block = [std::arch::x86_64::_mm256_setzero_si256(); 8];
+        let mut cr_block = [std::arch::x86_64::_mm256_setzero_si256(); 8];
+        crate::protocol::jpeg_simd::avx2::extract_mcu_422_avx2(
+            full_rgba,
+            stride,
+            base_offset,
+            &mut y_blocks,
+            &mut cb_block,
+            &mut cr_block,
+        );
+        for y_block in &mut y_blocks {
+            self.encode_avx2_block(y_block, true, last_y_dc, quant_block, writer);
+        }
+        self.encode_avx2_block(&mut cb_block, false, last_cb_dc, quant_block, writer);
+        self.encode_avx2_block(&mut cr_block, false, last_cr_dc, quant_block, writer);
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn encode_mcu_444_avx2(
+        &self,
+        full_rgba: &[u8],
+        stride: usize,
+        base_offset: usize,
+        last_y_dc: &mut i32,
+        last_cb_dc: &mut i32,
+        last_cr_dc: &mut i32,
+        quant_block: &mut [i16; 64],
+        writer: &mut BitWriter,
+    ) {
+        let mut y_block = [std::arch::x86_64::_mm256_setzero_si256(); 8];
+        let mut cb_block = [std::arch::x86_64::_mm256_setzero_si256(); 8];
+        let mut cr_block = [std::arch::x86_64::_mm256_setzero_si256(); 8];
+        crate::protocol::jpeg_simd::avx2::extract_mcu_444_avx2(
+            full_rgba,
+            stride,
+            base_offset,
+            &mut y_block,
+            &mut cb_block,
+            &mut cr_block,
+        );
+        self.encode_avx2_block(&mut y_block, true, last_y_dc, quant_block, writer);
+        self.encode_avx2_block(&mut cb_block, false, last_cb_dc, quant_block, writer);
+        self.encode_avx2_block(&mut cr_block, false, last_cr_dc, quant_block, writer);
     }
 
     #[cfg(target_arch = "x86_64")]

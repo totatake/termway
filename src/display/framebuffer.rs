@@ -8,7 +8,10 @@ pub struct Framebuffer {
 
 impl Framebuffer {
     pub fn new(width: u32, height: u32) -> Self {
-        let size = (width * height * 4) as usize;
+        let size = (width as usize)
+            .checked_mul(height as usize)
+            .and_then(|px| px.checked_mul(4))
+            .expect("framebuffer dimensions overflow usize");
         Self {
             width,
             height,
@@ -21,17 +24,26 @@ impl Framebuffer {
         if w == 0 || h == 0 {
             return;
         }
-        let min_len = (h as usize - 1)
-            .saturating_mul(bytes_per_line)
-            .saturating_add((w as usize) * 4);
+        let Some(row_bytes) = (w as usize).checked_mul(4) else {
+            return;
+        };
+        let Some(dst_len) = (h as usize).checked_mul(row_bytes) else {
+            return;
+        };
+        let Some(min_len) = (h as usize - 1)
+            .checked_mul(bytes_per_line)
+            .and_then(|o| o.checked_add(row_bytes))
+        else {
+            return;
+        };
         if src_data.len() < min_len {
             return;
         }
 
-        if w != self.width || h != self.height {
+        if w != self.width || h != self.height || self.pixels.len() != dst_len {
             self.width = w;
             self.height = h;
-            self.pixels.resize((w * h * 4) as usize, 0);
+            self.pixels.resize(dst_len, 0);
         }
 
         #[cfg(target_arch = "x86_64")]
@@ -64,7 +76,7 @@ impl Framebuffer {
         #[cfg(not(target_arch = "aarch64"))]
         for y in 0..h {
             let row_offset = (y as usize) * bytes_per_line;
-            let dst_row_start = (y * w * 4) as usize;
+            let dst_row_start = (y as usize) * row_bytes;
 
             for x in 0..w {
                 let src_idx = row_offset + (x as usize) * 4;
@@ -111,14 +123,12 @@ impl Framebuffer {
                 x += 8;
             }
 
-            let src_row_u32 = src_row as *const u32;
             while x < w {
-                let pixel = *src_row_u32.add(x);
-                let dst_idx = x * 4;
-                *dst_row.add(dst_idx) = ((pixel >> 16) & 0xff) as u8;
-                *dst_row.add(dst_idx + 1) = ((pixel >> 8) & 0xff) as u8;
-                *dst_row.add(dst_idx + 2) = (pixel & 0xff) as u8;
-                *dst_row.add(dst_idx + 3) = 255u8;
+                let idx = x * 4;
+                *dst_row.add(idx) = *src_row.add(idx + 2);
+                *dst_row.add(idx + 1) = *src_row.add(idx + 1);
+                *dst_row.add(idx + 2) = *src_row.add(idx);
+                *dst_row.add(idx + 3) = 255u8;
                 x += 1;
             }
         }
@@ -150,14 +160,12 @@ impl Framebuffer {
                 x += 16;
             }
 
-            let src_row_u32 = src_row as *const u32;
             while x < w {
-                let pixel = *src_row_u32.add(x);
-                let dst_idx = x * 4;
-                *dst_row.add(dst_idx) = ((pixel >> 16) & 0xff) as u8;
-                *dst_row.add(dst_idx + 1) = ((pixel >> 8) & 0xff) as u8;
-                *dst_row.add(dst_idx + 2) = (pixel & 0xff) as u8;
-                *dst_row.add(dst_idx + 3) = 255u8;
+                let idx = x * 4;
+                *dst_row.add(idx) = *src_row.add(idx + 2);
+                *dst_row.add(idx + 1) = *src_row.add(idx + 1);
+                *dst_row.add(idx + 2) = *src_row.add(idx);
+                *dst_row.add(idx + 3) = 255u8;
                 x += 1;
             }
         }
@@ -165,8 +173,25 @@ impl Framebuffer {
 
     /// Encode raw RGBA8888 pixels into a standard PNG image using `miniz_oxide`.
     pub fn encode_png(rgba: &[u8], width: u32, height: u32) -> Vec<u8> {
-        let row_bytes = (width as usize) * 4;
-        let mut raw_scanlines = Vec::with_capacity((row_bytes + 1) * (height as usize));
+        if width == 0 || height == 0 {
+            return Vec::new();
+        }
+        let Some(row_bytes) = (width as usize).checked_mul(4) else {
+            return Vec::new();
+        };
+        let Some(total_bytes) = row_bytes.checked_mul(height as usize) else {
+            return Vec::new();
+        };
+        if rgba.len() < total_bytes {
+            return Vec::new();
+        }
+        let Some(raw_cap) = row_bytes
+            .checked_add(1)
+            .and_then(|r| r.checked_mul(height as usize))
+        else {
+            return Vec::new();
+        };
+        let mut raw_scanlines = Vec::with_capacity(raw_cap);
         for y in 0..(height as usize) {
             raw_scanlines.push(0u8); // Filter type 0 (None)
             let start = y * row_bytes;

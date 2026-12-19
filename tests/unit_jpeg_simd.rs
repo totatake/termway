@@ -391,3 +391,38 @@ fn test_subsampling_auto_ui_vs_gradient() {
     assert_eq!(find_sof0_y_sampling(&out_grad), Some(0x22));
     assert_eq!(find_sof0_y_sampling(&out_ui), Some(0x11));
 }
+
+#[test]
+fn test_jpeg_encode_subimage_bounds_and_overflow_safety() {
+    let enc = JpegEncoder::with_backend_and_subsampling(
+        75,
+        JpegBackend::detect(),
+        JpegSubsampling::Yuv420,
+    );
+    let mut out = vec![1, 2, 3];
+    let buf = vec![0u8; 16 * 16 * 4];
+
+    // 1. Truncated buffer
+    enc.encode_subimage_into(&buf[..32], 16, 0, 0, 16, 16, &mut out);
+    assert!(out.is_empty());
+
+    // 2. Rectangle exceeding full_width
+    out.push(9);
+    enc.encode_subimage_into(&buf, 16, 8, 0, 16, 16, &mut out);
+    assert!(out.is_empty());
+
+    // 3. Dimension exceeding SOF0 u16 limit (65535)
+    out.push(9);
+    enc.encode_subimage_into(&buf, 16, 0, 0, 65536, 8, &mut out);
+    assert!(out.is_empty());
+
+    // 4. Zero full_width
+    out.push(9);
+    enc.encode_subimage_into(&buf, 0, 0, 0, 8, 8, &mut out);
+    assert!(out.is_empty());
+
+    // 5. Coordinate overflow (rect_x + rect_w)
+    out.push(9);
+    enc.encode_subimage_into(&buf, 16, u32::MAX - 2, 0, 16, 16, &mut out);
+    assert!(out.is_empty());
+}

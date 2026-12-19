@@ -226,6 +226,27 @@ impl DamageTracker {
         rect_w: usize,
         rect_h: usize,
     ) -> u64 {
+        if rect_w == 0 || rect_h == 0 {
+            return 0xcbf29ce484222325u64;
+        }
+        let last_row_end = rect_y
+            .checked_add(rect_h - 1)
+            .and_then(|row| row.checked_mul(stride))
+            .and_then(|row_off| {
+                rect_x
+                    .checked_mul(4)
+                    .and_then(|x_off| {
+                        rect_w
+                            .checked_mul(4)
+                            .and_then(|w_off| x_off.checked_add(w_off))
+                    })
+                    .and_then(|col_end| row_off.checked_add(col_end))
+            });
+        match last_row_end {
+            Some(end) if end <= rgba_data.len() => {}
+            _ => return 0,
+        }
+
         #[cfg(target_arch = "x86_64")]
         {
             if std::is_x86_feature_detected!("avx2") {
