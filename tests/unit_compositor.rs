@@ -3148,3 +3148,64 @@ fn test_transparent_render_clears_previous_frame() {
     assert_eq!(alpha_at(pixels, 150, 40), 0); // old title bar is gone
     assert_eq!(alpha_at(pixels, 150, 110), 255); // new title bar (y 97..120)
 }
+
+#[test]
+fn test_xauthority_encoding_permissions_and_symlink_rejection() {
+    use std::os::unix::fs::PermissionsExt;
+    use termway::compositor::env::{
+        encode_xauthority_entries, generate_xauth_cookie, write_xauthority_file,
+    };
+
+    let cookie = generate_xauth_cookie().expect("urandom cookie generation should succeed");
+    assert_ne!(cookie, [0u8; 16]);
+
+    let encoded = encode_xauthority_entries(b"testhost", 12, &cookie);
+    // Entry 1: FamilyLocal (256), addr="testhost", disp="12", name="MIT-MAGIC-COOKIE-1", 16B cookie
+    let mut pos = 0usize;
+    let family1 = u16::from_be_bytes([encoded[pos], encoded[pos + 1]]);
+    pos += 2;
+    assert_eq!(family1, 256);
+    let addr1_len = u16::from_be_bytes([encoded[pos], encoded[pos + 1]]) as usize;
+    pos += 2;
+    assert_eq!(&encoded[pos..pos + addr1_len], b"testhost");
+    pos += addr1_len;
+    let disp1_len = u16::from_be_bytes([encoded[pos], encoded[pos + 1]]) as usize;
+    pos += 2;
+    assert_eq!(&encoded[pos..pos + disp1_len], b"12");
+    pos += disp1_len;
+    let name1_len = u16::from_be_bytes([encoded[pos], encoded[pos + 1]]) as usize;
+    pos += 2;
+    assert_eq!(&encoded[pos..pos + name1_len], b"MIT-MAGIC-COOKIE-1");
+    pos += name1_len;
+    let data1_len = u16::from_be_bytes([encoded[pos], encoded[pos + 1]]) as usize;
+    pos += 2;
+    assert_eq!(data1_len, 16);
+    assert_eq!(&encoded[pos..pos + data1_len], &cookie);
+    pos += data1_len;
+
+    // Entry 2: FamilyWild (65535), empty addr, disp="12"
+    let family2 = u16::from_be_bytes([encoded[pos], encoded[pos + 1]]);
+    pos += 2;
+    assert_eq!(family2, 65535);
+    let addr2_len = u16::from_be_bytes([encoded[pos], encoded[pos + 1]]) as usize;
+    pos += 2;
+    assert_eq!(addr2_len, 0);
+    let disp2_len = u16::from_be_bytes([encoded[pos], encoded[pos + 1]]) as usize;
+    pos += 2;
+    assert_eq!(&encoded[pos..pos + disp2_len], b"12");
+
+    // write_xauthority_file creates 0o600 file and rejects symlink targets
+    let tmp = tempfile::tempdir().unwrap();
+    let xauth = tmp.path().join("Xauthority");
+    write_xauthority_file(&xauth, 12, &cookie).unwrap();
+    let mode = std::fs::metadata(&xauth).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o600);
+
+    let real_target = tmp.path().join("target");
+    std::fs::write(&real_target, b"keep").unwrap();
+    let link_path = tmp.path().join("Xauthority.link");
+    std::os::unix::fs::symlink(&real_target, &link_path).unwrap();
+    let err = write_xauthority_file(&link_path, 12, &cookie).unwrap_err();
+    assert_eq!(err.raw_os_error(), Some(libc::ELOOP));
+    assert_eq!(std::fs::read(&real_target).unwrap(), b"keep");
+}

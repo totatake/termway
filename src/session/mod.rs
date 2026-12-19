@@ -105,6 +105,15 @@ impl PolkitAgent {
         x11_display: Option<&str>,
         dbus_address: Option<&str>,
     ) -> Self {
+        Self::start_with_xauth(wayland_display, x11_display, dbus_address, None)
+    }
+
+    pub fn start_with_xauth(
+        wayland_display: Option<&str>,
+        x11_display: Option<&str>,
+        dbus_address: Option<&str>,
+        xauthority: Option<&std::path::Path>,
+    ) -> Self {
         for &candidate in KNOWN_POLKIT_AGENTS {
             // Check if binary exists or is resolvable
             let is_available = if candidate.starts_with('/') {
@@ -130,6 +139,9 @@ impl PolkitAgent {
             }
             if let Some(xdisp) = x11_display {
                 cmd.env("DISPLAY", xdisp);
+                if let Some(xauth) = xauthority {
+                    cmd.env("XAUTHORITY", xauth);
+                }
             }
             if let Some(dbus) = dbus_address {
                 cmd.env("DBUS_SESSION_BUS_ADDRESS", dbus);
@@ -137,7 +149,7 @@ impl PolkitAgent {
             if let Ok(runtime_dir) = std::env::var("XDG_RUNTIME_DIR") {
                 cmd.env("XDG_RUNTIME_DIR", runtime_dir);
             }
-            cmd.env("GDK_BACKEND", "x11,wayland");
+            cmd.env("GDK_BACKEND", "wayland,x11");
 
             let polkit_log_file = if let Ok(runtime_dir) = std::env::var("XDG_RUNTIME_DIR") {
                 let path = std::path::Path::new(&runtime_dir).join("termway_polkit.log");
@@ -679,11 +691,21 @@ impl SessionManager {
     }
 
     pub fn start_polkit(&mut self, wayland_display: Option<&str>, x11_display: Option<&str>) {
+        self.start_polkit_with_xauth(wayland_display, x11_display, None);
+    }
+
+    pub fn start_polkit_with_xauth(
+        &mut self,
+        wayland_display: Option<&str>,
+        x11_display: Option<&str>,
+        xauthority: Option<&std::path::Path>,
+    ) {
         if self.polkit.is_some() {
             return;
         }
         let dbus_addr = self.dbus_address();
-        let agent = PolkitAgent::start(wayland_display, x11_display, dbus_addr);
+        let agent =
+            PolkitAgent::start_with_xauth(wayland_display, x11_display, dbus_addr, xauthority);
         if let Some(name) = agent.agent_name() {
             crate::compositor::log_line(format!(
                 "[termway] Started Polkit Authentication Agent: {}",
@@ -719,12 +741,21 @@ impl SessionManager {
         wayland_display: Option<&str>,
         x11_display: Option<&str>,
     ) {
+        self.update_activation_environment_with_xauth(wayland_display, x11_display, None);
+    }
+
+    pub fn update_activation_environment_with_xauth(
+        &self,
+        wayland_display: Option<&str>,
+        x11_display: Option<&str>,
+        xauthority: Option<&std::path::Path>,
+    ) {
         // Only update the isolated D-Bus session if present.
         // We MUST NOT overwrite the host user session (systemd user bus) with termway's
         // temporary DISPLAY / WAYLAND_DISPLAY, which would break gnome-terminal and other
         // host desktop applications after termway exits.
         if let Some(dbus) = self.isolated_dbus.as_ref().map(|d| d.address()) {
-            Self::run_update_activation_env(dbus, false, wayland_display, x11_display);
+            Self::run_update_activation_env(dbus, false, wayland_display, x11_display, xauthority);
         }
     }
 
@@ -733,6 +764,7 @@ impl SessionManager {
         use_systemd: bool,
         wayland_display: Option<&str>,
         x11_display: Option<&str>,
+        xauthority: Option<&std::path::Path>,
     ) {
         let mut cmd = Command::new("dbus-update-activation-environment");
         if use_systemd {
@@ -746,6 +778,10 @@ impl SessionManager {
         if let Some(xd) = x11_display {
             cmd.env("DISPLAY", xd);
             cmd.arg(format!("DISPLAY={}", xd));
+            if let Some(xauth) = xauthority {
+                cmd.env("XAUTHORITY", xauth);
+                cmd.arg(format!("XAUTHORITY={}", xauth.display()));
+            }
         }
         if let Ok(rt) = std::env::var("XDG_RUNTIME_DIR") {
             cmd.env("XDG_RUNTIME_DIR", &rt);

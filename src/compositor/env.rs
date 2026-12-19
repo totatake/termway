@@ -185,6 +185,83 @@ pub fn ensure_xdg_runtime_dir() {
     }
 }
 
+/// Generates a cryptographically random 128-bit `MIT-MAGIC-COOKIE-1` token from `/dev/urandom`.
+pub fn generate_xauth_cookie() -> std::io::Result<[u8; 16]> {
+    use std::io::Read;
+    let mut cookie = [0u8; 16];
+    let mut f = std::fs::File::open("/dev/urandom")?;
+    f.read_exact(&mut cookie)?;
+    Ok(cookie)
+}
+
+/// Encodes `MIT-MAGIC-COOKIE-1` Xauthority records (big-endian Xau wire format) for
+/// `FamilyLocal` (`256`, matching `hostname`) and `FamilyWild` (`65535`, container/hostname safe).
+pub fn encode_xauthority_entries(hostname: &[u8], display_num: u32, cookie: &[u8; 16]) -> Vec<u8> {
+    fn push_entry(out: &mut Vec<u8>, family: u16, addr: &[u8], disp: &[u8], cookie: &[u8; 16]) {
+        const AUTH_NAME: &[u8] = b"MIT-MAGIC-COOKIE-1";
+        out.extend_from_slice(&family.to_be_bytes());
+        out.extend_from_slice(&(addr.len() as u16).to_be_bytes());
+        out.extend_from_slice(addr);
+        out.extend_from_slice(&(disp.len() as u16).to_be_bytes());
+        out.extend_from_slice(disp);
+        out.extend_from_slice(&(AUTH_NAME.len() as u16).to_be_bytes());
+        out.extend_from_slice(AUTH_NAME);
+        out.extend_from_slice(&(cookie.len() as u16).to_be_bytes());
+        out.extend_from_slice(cookie);
+    }
+
+    let disp_str = display_num.to_string();
+    let disp_bytes = disp_str.as_bytes();
+    let mut out = Vec::with_capacity(128);
+    if !hostname.is_empty() {
+        push_entry(&mut out, 256, hostname, disp_bytes, cookie); // FamilyLocal
+    }
+    push_entry(&mut out, 65535, b"", disp_bytes, cookie); // FamilyWild
+    out
+}
+
+/// Writes an `Xauthority` file with mode `0o600` without following symlinks (`O_NOFOLLOW`).
+pub fn write_xauthority_file(
+    path: &std::path::Path,
+    display_num: u32,
+    cookie: &[u8; 16],
+) -> std::io::Result<()> {
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+
+    let mut host_buf = [0u8; 256];
+    let hostname = if unsafe {
+        libc::gethostname(
+            host_buf.as_mut_ptr() as *mut std::ffi::c_char,
+            host_buf.len(),
+        )
+    } == 0
+    {
+        let end = host_buf
+            .iter()
+            .position(|&b| b == 0)
+            .unwrap_or(host_buf.len());
+        if end > 0 {
+            &host_buf[..end]
+        } else {
+            b"localhost"
+        }
+    } else {
+        b"localhost"
+    };
+    let data = encode_xauthority_entries(hostname, display_num, cookie);
+
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)?;
+    file.write_all(&data)?;
+    file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    Ok(())
+}
+
 /// Returns candidate X11 display numbers in `10..=64` that have neither a lock file
 /// (`/tmp/.X{d}-lock`) nor an existing socket (`/tmp/.X11-unix/X{d}` or `/mnt/wslg/.X11-unix/X{d}`).
 ///

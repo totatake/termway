@@ -593,7 +593,10 @@ impl XwmHandler for TermwayState {
     }
 
     fn allow_selection_access(&mut self, _xwm: XwmId, _selection: SelectionTarget) -> bool {
-        true
+        self.wm
+            .windows
+            .iter()
+            .any(|w| w.active && matches!(w.surface, WindowSurface::X11(_)))
     }
 
     fn send_selection(

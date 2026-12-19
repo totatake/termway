@@ -202,6 +202,8 @@ pub struct TermwayCompositor {
     spawn_time: Option<std::time::Instant>,
     xwayland_source: Option<smithay::xwayland::XWayland>,
     _xwayland_client: Option<smithay::reexports::wayland_server::Client>,
+    xauthority_path: Option<std::path::PathBuf>,
+    x11_auth_cookie: Option<[u8; 16]>,
     session: crate::session::SessionManager,
     no_polkit: bool,
     cell_size_queried: bool,
@@ -457,11 +459,14 @@ impl TermwayCompositor {
         // Check writability of /tmp/.X11-unix so X11 apps don't fail mysteriously or fall back
         crate::session::check_x11_unix_writability()?;
 
-        // 5. Try starting XWayland for legacy X11 compatibility
+        // 5. Try starting XWayland for legacy X11 compatibility with per-session Xauthority auth
         // Workaround for environments where WAYLAND_SOCKET FD gets closed (e.g. by security wrappers):
-        // We create a wrapper script that unsets WAYLAND_SOCKET and uses WAYLAND_DISPLAY instead.
+        // We create a wrapper script that unsets WAYLAND_SOCKET, uses WAYLAND_DISPLAY instead,
+        // and enforces MIT-MAGIC-COOKIE-1 authentication via `-auth` (never `-ac`).
         let mut wrap_dir_guard = None;
         let mut saved_path: Option<Option<String>> = None;
+        let mut xauthority_path: Option<std::path::PathBuf> = None;
+        let mut x11_auth_cookie: Option<[u8; 16]> = None;
         if let Some(xwayland_real) = find_xwayland_binary() {
             let wrap_parent = (!runtime_dir.is_empty()
                 && std::path::Path::new(&runtime_dir).is_dir())
@@ -473,26 +478,42 @@ impl TermwayCompositor {
                 None => tempfile::Builder::new().prefix("termway_wrap_").tempdir(),
             };
             if let Ok(temp_dir) = temp_res {
-                let shell_q = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
-                let wrapper_path = temp_dir.path().join("Xwayland");
-                let wrapper_script = format!(
-                    "#!/bin/bash\nunset WAYLAND_SOCKET\nexport WAYLAND_DISPLAY={}\nARGS=()\nfor arg in \"$@\"; do\n    if [ \"$arg\" != \"-terminate\" ]; then\n        ARGS+=(\"$arg\")\n    fi\ndone\nexec {} \"${{ARGS[@]}}\" -ac\n",
-                    shell_q(&socket_name),
-                    shell_q(&xwayland_real.to_string_lossy())
-                );
-                if std::fs::write(&wrapper_path, wrapper_script).is_ok() {
-                    let _ = std::fs::set_permissions(
-                        &wrapper_path,
-                        std::os::unix::fs::PermissionsExt::from_mode(0o700),
-                    );
-                    let prev_path = std::env::var("PATH").ok();
-                    let new_path = match &prev_path {
-                        Some(p) if !p.is_empty() => format!("{}:{}", temp_dir.path().display(), p),
-                        _ => temp_dir.path().display().to_string(),
-                    };
-                    std::env::set_var("PATH", new_path);
-                    saved_path = Some(prev_path);
-                    wrap_dir_guard = Some(temp_dir);
+                match env::generate_xauth_cookie() {
+                    Ok(cookie) => {
+                        let xauth_file = temp_dir.path().join("Xauthority");
+                        let shell_q = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
+                        let wrapper_path = temp_dir.path().join("Xwayland");
+                        let wrapper_script = format!(
+                            "#!/bin/bash\nunset WAYLAND_SOCKET\nexport WAYLAND_DISPLAY={}\nARGS=()\nfor arg in \"$@\"; do\n    if [ \"$arg\" != \"-terminate\" ]; then\n        ARGS+=(\"$arg\")\n    fi\ndone\nexec {} \"${{ARGS[@]}}\" -auth {}\n",
+                            shell_q(&socket_name),
+                            shell_q(&xwayland_real.to_string_lossy()),
+                            shell_q(&xauth_file.to_string_lossy())
+                        );
+                        if std::fs::write(&wrapper_path, wrapper_script).is_ok() {
+                            let _ = std::fs::set_permissions(
+                                &wrapper_path,
+                                std::os::unix::fs::PermissionsExt::from_mode(0o700),
+                            );
+                            let prev_path = std::env::var("PATH").ok();
+                            let new_path = match &prev_path {
+                                Some(p) if !p.is_empty() => {
+                                    format!("{}:{}", temp_dir.path().display(), p)
+                                }
+                                _ => temp_dir.path().display().to_string(),
+                            };
+                            std::env::set_var("PATH", new_path);
+                            saved_path = Some(prev_path);
+                            xauthority_path = Some(xauth_file);
+                            x11_auth_cookie = Some(cookie);
+                            wrap_dir_guard = Some(temp_dir);
+                        }
+                    }
+                    Err(e) => {
+                        log_line(format!(
+                            "[termway] Failed to generate Xauthority cookie: {}; skipping XWayland.",
+                            e
+                        ));
+                    }
                 }
             }
         }
@@ -506,24 +527,38 @@ impl TermwayCompositor {
             std::io::ErrorKind::AddrInUse,
             "No free X11 display slot in 10..=64",
         ));
-        for disp_candidate in Self::free_x11_display_candidates() {
-            match smithay::xwayland::XWayland::spawn(
-                &dh,
-                Some(disp_candidate),
-                std::iter::empty::<(std::ffi::OsString, std::ffi::OsString)>(),
-                true,
-                std::process::Stdio::null(),
-                std::process::Stdio::null(),
-                |_| (),
-            ) {
-                Ok(res) => {
-                    xwayland_res = Ok(res);
-                    break;
+        if xauthority_path.is_some() {
+            for disp_candidate in Self::free_x11_display_candidates() {
+                if let (Some(ref xauth_file), Some(cookie)) = (&xauthority_path, x11_auth_cookie) {
+                    if let Err(e) = env::write_xauthority_file(xauth_file, disp_candidate, &cookie)
+                    {
+                        xwayland_res = Err(e);
+                        break;
+                    }
                 }
-                Err(e) => {
-                    xwayland_res = Err(e);
+                match smithay::xwayland::XWayland::spawn(
+                    &dh,
+                    Some(disp_candidate),
+                    std::iter::empty::<(std::ffi::OsString, std::ffi::OsString)>(),
+                    true,
+                    std::process::Stdio::null(),
+                    std::process::Stdio::null(),
+                    |_| (),
+                ) {
+                    Ok(res) => {
+                        xwayland_res = Ok(res);
+                        break;
+                    }
+                    Err(e) => {
+                        xwayland_res = Err(e);
+                    }
                 }
             }
+        } else {
+            xwayland_res = Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "Xauthority setup unavailable",
+            ));
         }
 
         if let Some(prev_path) = saved_path {
@@ -538,7 +573,7 @@ impl TermwayCompositor {
                 let disp_num = xwayland.display_number();
                 let disp_str = format!(":{}", disp_num);
                 log_line(format!(
-                    "[termway] XWayland initialized on DISPLAY={}",
+                    "[termway] XWayland initialized on DISPLAY={} (Xauthority enabled)",
                     disp_str
                 ));
                 std::env::set_var("DISPLAY", &disp_str);
@@ -547,6 +582,8 @@ impl TermwayCompositor {
             Err(e) => {
                 log_line(format!("[termway] XWayland not available: {}.", e));
                 state.xwayland_error = Some(format!("XWayland server could not be started: {}", e));
+                xauthority_path = None;
+                x11_auth_cookie = None;
                 (None, None)
             }
         };
@@ -611,6 +648,8 @@ impl TermwayCompositor {
             pending_command,
             xwayland_source,
             _xwayland_client,
+            xauthority_path,
+            x11_auth_cookie,
             socket_name,
             x11_display,
             session,
@@ -687,6 +726,7 @@ impl TermwayCompositor {
             (self.xwayland_source.take(), self._xwayland_client.clone())
         {
             let handle = loop_handle.clone();
+            let auth_cookie = self.x11_auth_cookie;
             if let Ok(token) =
                 loop_handle.insert_source(xwayland, move |event, _, state| match event {
                     smithay::xwayland::XWaylandEvent::Ready {
@@ -706,8 +746,8 @@ impl TermwayCompositor {
                             state.xwm = Some(wm);
                             state.xwayland_ready = true;
                             log_line("[termway] XWM started successfully.");
-                            match x11rb::rust_connection::RustConnection::connect(Some(&disp_str)) {
-                                Ok((conn, _)) => state.x11_shape_conn = Some(conn),
+                            match connect_x11_with_cookie(display_number, auth_cookie) {
+                                Ok(conn) => state.x11_shape_conn = Some(conn),
                                 Err(e) => log_line(format!(
                                     "[termway] X11 shape connection failed: {}",
                                     e
@@ -781,12 +821,16 @@ impl TermwayCompositor {
             if loop_count >= 5 && xwayland_is_ready {
                 // Start Polkit Authentication Agent once Wayland and XWayland are fully ready
                 if !self.no_polkit && !self.session.is_polkit_initialized() {
-                    self.session.update_activation_environment(
+                    self.session.update_activation_environment_with_xauth(
                         Some(&self.socket_name),
                         self.x11_display.as_deref(),
+                        self.xauthority_path.as_deref(),
                     );
-                    self.session
-                        .start_polkit(Some(&self.socket_name), self.x11_display.as_deref());
+                    self.session.start_polkit_with_xauth(
+                        Some(&self.socket_name),
+                        self.x11_display.as_deref(),
+                        self.xauthority_path.as_deref(),
+                    );
                     // Allow the agent to register with D-Bus and polkitd only if an agent was actually found and started
                     if self.session.is_polkit_running() {
                         std::thread::sleep(std::time::Duration::from_millis(300));
@@ -817,8 +861,12 @@ impl TermwayCompositor {
                     }
                     if let Some(ref disp) = self.x11_display {
                         cmd.env("DISPLAY", disp);
+                        if let Some(ref xauth) = self.xauthority_path {
+                            cmd.env("XAUTHORITY", xauth);
+                        }
                     } else {
                         cmd.env_remove("DISPLAY");
+                        cmd.env_remove("XAUTHORITY");
                     }
                     if let Some(dbus) = self.session.dbus_address_for_client(&cmd_args[0]) {
                         cmd.env("DBUS_SESSION_BUS_ADDRESS", dbus);
@@ -1970,4 +2018,20 @@ impl Drop for TermwayCompositor {
         // TempDir is automatically deleted on drop
         self.wrap_dir.take();
     }
+}
+
+fn connect_x11_with_cookie(
+    display_number: u32,
+    cookie: Option<[u8; 16]>,
+) -> std::result::Result<x11rb::rust_connection::RustConnection, x11rb::errors::ConnectError> {
+    let sock_path = format!("/tmp/.X11-unix/X{}", display_number);
+    let unix = std::os::unix::net::UnixStream::connect(sock_path)?;
+    let (stream, _) = x11rb::rust_connection::DefaultStream::from_unix_stream(unix)?;
+    let (auth_name, auth_data) = match cookie {
+        Some(c) => (b"MIT-MAGIC-COOKIE-1".to_vec(), c.to_vec()),
+        None => (Vec::new(), Vec::new()),
+    };
+    x11rb::rust_connection::RustConnection::connect_to_stream_with_auth_info(
+        stream, 0, auth_name, auth_data,
+    )
 }
