@@ -9,7 +9,7 @@
 //!
 //! Protocol handler trait implementations live in `compositor::handlers`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 use smithay::{
     desktop::PopupManager,
@@ -79,7 +79,15 @@ impl ClientData for ClientState {
     fn disconnected(&self, _client_id: ClientId, _reason: DisconnectReason) {}
 }
 
-use super::gpu::{linear_dmabuf_formats, readback_linear_dmabuf, DmabufReadbackFrame, GpuBackend};
+use super::gpu::{
+    linear_dmabuf_formats, prune_dmabuf_readback_map, readback_linear_dmabuf, DmabufReadbackFrame,
+    GpuBackend,
+};
+
+/// Upper bound on total cached CPU dmabuf readback bytes (256 MiB).
+pub const MAX_DMABUF_READBACK_BYTES: usize = 256 * 1024 * 1024;
+/// Upper bound on cached CPU dmabuf readback surfaces.
+pub const MAX_DMABUF_READBACK_ENTRIES: usize = 64;
 use super::window::{ManagedWindow, WindowSurface};
 use super::window_manager::WindowManager;
 
@@ -96,6 +104,7 @@ pub struct TermwayState {
     pub gpu_status: Option<String>,
     /// Pre-allocated per-surface CPU RGBA8888 frames read back from committed dmabufs.
     pub dmabuf_readbacks: HashMap<ObjectId, DmabufReadbackFrame>,
+    dmabuf_readback_order: VecDeque<ObjectId>,
     pub popups: PopupManager,
     pub seat_state: SeatState<Self>,
     pub seat: Seat<Self>,
@@ -267,6 +276,7 @@ impl TermwayState {
             gpu_backend: None,
             gpu_status: None,
             dmabuf_readbacks: HashMap::new(),
+            dmabuf_readback_order: VecDeque::new(),
             popups: PopupManager::default(),
             fractional_scale_manager_state,
             viewporter_state,
@@ -410,6 +420,13 @@ impl TermwayState {
         }
     }
 
+    /// Removes a surface's cached dmabuf readback frame and its LRU tracking entry.
+    pub fn remove_dmabuf_readback(&mut self, sid: &ObjectId) {
+        self.dmabuf_readbacks.remove(sid);
+        self.dmabuf_readback_order
+            .retain(|existing| existing != sid);
+    }
+
     /// Reads back a committed dmabuf into `self.dmabuf_readbacks` (reusing buffer capacity),
     /// or clears any cached entry if the surface switched back to SHM / unmapped.
     pub fn refresh_dmabuf_readback(&mut self, surface: &WlSurface) {
@@ -423,7 +440,7 @@ impl TermwayState {
 
         let sid = surface.id();
         let Some(dmabuf) = maybe_dmabuf else {
-            self.dmabuf_readbacks.remove(&sid);
+            self.remove_dmabuf_readback(&sid);
             return;
         };
 
@@ -434,7 +451,7 @@ impl TermwayState {
             || dmabuf.y_inverted()
             || dmabuf.num_planes() > 1;
         if !needs_readback {
-            self.dmabuf_readbacks.remove(&sid);
+            self.remove_dmabuf_readback(&sid);
             return;
         }
 
@@ -464,9 +481,16 @@ impl TermwayState {
             Ok((w, h)) => {
                 frame.width = w;
                 frame.height = h;
+                prune_dmabuf_readback_map(
+                    &mut self.dmabuf_readbacks,
+                    &mut self.dmabuf_readback_order,
+                    Some(&sid),
+                    MAX_DMABUF_READBACK_BYTES,
+                    MAX_DMABUF_READBACK_ENTRIES,
+                );
             }
             Err(err) => {
-                self.dmabuf_readbacks.remove(&sid);
+                self.remove_dmabuf_readback(&sid);
                 super::env::log_line(format!("[gpu] dmabuf readback failed: {}", err));
             }
         }

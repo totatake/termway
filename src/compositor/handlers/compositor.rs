@@ -2,7 +2,7 @@
 //! `wl_shm` and `wl_output`.
 
 use smithay::{
-    backend::allocator::{dmabuf::Dmabuf, Buffer as _},
+    backend::allocator::dmabuf::Dmabuf,
     reexports::wayland_server::{
         protocol::{wl_buffer, wl_surface::WlSurface},
         Client,
@@ -17,7 +17,6 @@ use smithay::{
     },
 };
 
-use crate::compositor::gpu::LINEAR_DMABUF_FOURCCS;
 use crate::compositor::state::{ClientState, TermwayState};
 use crate::compositor::window::{
     ManagedWindow, ResizeEdge, WindowDragState, WindowSurface, BORDER_WIDTH, TITLEBAR_HEIGHT,
@@ -40,7 +39,7 @@ impl CompositorHandler for TermwayState {
 
     fn destroyed(&mut self, surface: &WlSurface) {
         use smithay::reexports::wayland_server::Resource;
-        self.dmabuf_readbacks.remove(&surface.id());
+        self.remove_dmabuf_readback(&surface.id());
     }
 
     fn commit(&mut self, surface: &WlSurface) {
@@ -339,9 +338,9 @@ impl DmabufHandler for TermwayState {
         dmabuf: Dmabuf,
         notifier: ImportNotifier,
     ) {
-        let format_ok = LINEAR_DMABUF_FOURCCS.contains(&dmabuf.format().code);
-        let can_accept = format_ok
-            && (self.gpu_backend.is_some() || (!dmabuf.has_modifier() && dmabuf.num_planes() == 1));
+        let can_accept =
+            crate::compositor::gpu::validate_dmabuf_params(&dmabuf, self.gpu_backend.is_some())
+                .is_ok();
         if can_accept {
             let _ = notifier.successful::<Self>();
         } else {

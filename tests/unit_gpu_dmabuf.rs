@@ -9,8 +9,8 @@ use smithay::backend::allocator::{
 use smithay::reexports::wayland_server::Display;
 
 use termway::compositor::gpu::{
-    linear_dmabuf_formats, probe_gpu_capability, readback_linear_dmabuf, DmabufReadbackFrame,
-    GpuBackend, LINEAR_DMABUF_FOURCCS,
+    linear_dmabuf_formats, probe_gpu_capability, prune_dmabuf_readback_map, readback_linear_dmabuf,
+    validate_dmabuf_params, DmabufReadbackFrame, GpuBackend, LINEAR_DMABUF_FOURCCS,
 };
 use termway::compositor::renderer::TermwayRenderer;
 use termway::compositor::state::TermwayState;
@@ -246,4 +246,113 @@ gpu_device = "/dev/dri/renderD129"
         from_cli.config.gpu_device.as_deref(),
         Some("/dev/dri/renderD128")
     );
+}
+
+#[test]
+fn test_linear_dmabuf_truncated_memfd_returns_err_without_sigbus() {
+    let make_memfd_dmabuf = |backing_len: usize, width: i32, height: i32, stride: u32| -> Dmabuf {
+        let fd = unsafe { libc::memfd_create(c"termway-dmabuf-trunc".as_ptr(), libc::MFD_CLOEXEC) };
+        assert!(fd >= 0);
+        let owned = unsafe { OwnedFd::from_raw_fd(fd) };
+        let rc = unsafe { libc::ftruncate(owned.as_raw_fd(), backing_len as libc::off_t) };
+        assert_eq!(rc, 0);
+        let mut builder = Dmabuf::builder(
+            (width, height),
+            Fourcc::Abgr8888,
+            Modifier::Linear,
+            DmabufFlags::empty(),
+        );
+        assert!(builder.add_plane(owned, 0, 0, stride));
+        builder.build().expect("Dmabuf::builder failed")
+    };
+
+    let mut rgba = Vec::new();
+    // 0-byte backing fd must return Err without SIGBUS.
+    let empty_buf = make_memfd_dmabuf(0, 4, 4, 16);
+    assert!(readback_linear_dmabuf(&empty_buf, &mut rgba).is_err());
+
+    // Mid-row truncated backing fd (only 10 bytes for a 16-byte row) must return Err.
+    let partial_buf = make_memfd_dmabuf(10, 4, 4, 16);
+    assert!(readback_linear_dmabuf(&partial_buf, &mut rgba).is_err());
+}
+
+#[test]
+fn test_gpu_open_rejects_non_drm_regular_file_and_fifo() {
+    use std::ffi::CString;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let regular_path = tmp.path().join("not-a-drm-node");
+    std::fs::write(&regular_path, b"hello").unwrap();
+    let err = GpuBackend::open(Some(regular_path.to_str().unwrap()))
+        .expect_err("regular file must be rejected");
+    assert!(err.to_string().contains("not a character device"));
+
+    let fifo_path = tmp.path().join("not-a-drm-fifo");
+    let c_fifo = CString::new(fifo_path.to_str().unwrap()).unwrap();
+    assert_eq!(unsafe { libc::mkfifo(c_fifo.as_ptr(), 0o600) }, 0);
+    let err_fifo = GpuBackend::open(Some(fifo_path.to_str().unwrap()))
+        .expect_err("FIFO must be rejected without blocking");
+    assert!(err_fifo.to_string().contains("not a character device"));
+}
+
+#[test]
+fn test_validate_dmabuf_params_rejects_overflow_and_negative_i32_cast() {
+    let make_dmabuf = |w: i32, h: i32, offset: u32, stride: u32| -> Dmabuf {
+        let fd = unsafe { libc::memfd_create(c"termway-dmabuf-val".as_ptr(), libc::MFD_CLOEXEC) };
+        assert!(fd >= 0);
+        let owned = unsafe { OwnedFd::from_raw_fd(fd) };
+        let mut builder = Dmabuf::builder(
+            (w, h),
+            Fourcc::Abgr8888,
+            Modifier::Linear,
+            DmabufFlags::empty(),
+        );
+        assert!(builder.add_plane(owned, 0, offset, stride));
+        builder.build().expect("Dmabuf::builder failed")
+    };
+
+    let bad_stride_i32 = make_dmabuf(4, 4, 0, (i32::MAX as u32) + 1);
+    assert!(validate_dmabuf_params(&bad_stride_i32, true).is_err());
+
+    let bad_offset_i32 = make_dmabuf(4, 4, (i32::MAX as u32) + 1, 16);
+    assert!(validate_dmabuf_params(&bad_offset_i32, true).is_err());
+
+    let short_stride = make_dmabuf(8, 4, 0, 16);
+    assert!(validate_dmabuf_params(&short_stride, false).is_err());
+
+    let valid = make_dmabuf(4, 4, 0, 16);
+    assert!(validate_dmabuf_params(&valid, false).is_ok());
+}
+
+#[test]
+fn test_dmabuf_readback_cache_lru_eviction() {
+    use std::collections::{HashMap, VecDeque};
+
+    let mut map = HashMap::new();
+    let mut order = VecDeque::new();
+    let frame = |len: usize| DmabufReadbackFrame {
+        width: 1,
+        height: 1,
+        rgba: vec![0u8; len],
+    };
+
+    // Enforce max_entries = 2 in LRU order.
+    map.insert(1u32, frame(10));
+    prune_dmabuf_readback_map(&mut map, &mut order, Some(&1), 100, 2);
+    map.insert(2u32, frame(10));
+    prune_dmabuf_readback_map(&mut map, &mut order, Some(&2), 100, 2);
+    // Touch 1 so 2 becomes oldest.
+    prune_dmabuf_readback_map(&mut map, &mut order, Some(&1), 100, 2);
+    map.insert(3u32, frame(10));
+    prune_dmabuf_readback_map(&mut map, &mut order, Some(&3), 100, 2);
+    assert!(!map.contains_key(&2), "LRU entry 2 should be evicted");
+    assert!(map.contains_key(&1));
+    assert!(map.contains_key(&3));
+
+    // Enforce max_bytes = 50: inserting 40 bytes evicts oldest entry 1.
+    map.insert(4u32, frame(40));
+    prune_dmabuf_readback_map(&mut map, &mut order, Some(&4), 50, 10);
+    assert!(!map.contains_key(&1), "entry 1 should be evicted for bytes");
+    assert!(map.contains_key(&3));
+    assert!(map.contains_key(&4));
 }

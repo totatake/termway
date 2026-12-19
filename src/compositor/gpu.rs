@@ -8,8 +8,9 @@
 //! (requiring zero compile-time C GPU headers or extra crates) and exposes
 //! `zwp_linux_dmabuf_v1`.
 
+use std::collections::{HashMap, VecDeque};
 use std::ffi::{c_char, c_int, c_uint, c_void, CStr, CString};
-use std::fs::OpenOptions;
+use std::hash::Hash;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::path::{Path, PathBuf};
 
@@ -57,6 +58,194 @@ pub fn linear_dmabuf_formats() -> Vec<Format> {
         .collect()
 }
 
+/// Linux DRM character device major number (`/dev/dri/renderD*`).
+const DRM_CHAR_MAJOR: u32 = 226;
+
+/// Verifies that an opened file descriptor refers to a DRM character device (major 226)
+/// and returns its `st_rdev`. Prevents hanging on FIFOs or misusing arbitrary files.
+fn validate_drm_render_node_fd(fd: RawFd, path: &Path) -> Result<libc::dev_t> {
+    let mut stat_buf = std::mem::MaybeUninit::<libc::stat>::uninit();
+    if unsafe { libc::fstat(fd, stat_buf.as_mut_ptr()) } != 0 {
+        return Err(TermwayError::Renderer(format!(
+            "fstat failed on {}: {}",
+            path.display(),
+            std::io::Error::last_os_error()
+        )));
+    }
+    let st = unsafe { stat_buf.assume_init() };
+    if (st.st_mode & libc::S_IFMT) != libc::S_IFCHR {
+        return Err(TermwayError::Renderer(format!(
+            "{} is not a character device",
+            path.display()
+        )));
+    }
+    let major = libc::major(st.st_rdev);
+    if major != DRM_CHAR_MAJOR {
+        return Err(TermwayError::Renderer(format!(
+            "{} is not a DRM device (major={})",
+            path.display(),
+            major
+        )));
+    }
+    Ok(st.st_rdev)
+}
+
+fn open_drm_node_nonblocking(path: &Path) -> Result<OwnedFd> {
+    let c_path = CString::new(path.to_string_lossy().as_bytes())
+        .map_err(|_| TermwayError::Renderer("invalid render node path".into()))?;
+    let raw_fd = unsafe {
+        libc::open(
+            c_path.as_ptr(),
+            libc::O_RDWR | libc::O_CLOEXEC | libc::O_NONBLOCK,
+        )
+    };
+    if raw_fd < 0 {
+        return Err(TermwayError::Renderer(format!(
+            "failed to open {}: {}",
+            path.display(),
+            std::io::Error::last_os_error()
+        )));
+    }
+    Ok(unsafe { OwnedFd::from_raw_fd(raw_fd) })
+}
+
+/// Validates dmabuf format, dimensions, plane count, and checked `i32` offset/stride ranges
+/// before importing into EGL/FFI or performing CPU readback.
+pub fn validate_dmabuf_params(dmabuf: &Dmabuf, allow_modifiers: bool) -> Result<()> {
+    let code = dmabuf.format().code;
+    if !LINEAR_DMABUF_FOURCCS.contains(&code) {
+        return Err(TermwayError::Renderer(format!(
+            "unsupported dmabuf format: {:?}",
+            code
+        )));
+    }
+
+    let size = dmabuf.size();
+    if size.w <= 0
+        || size.h <= 0
+        || (size.w as u32) > MAX_DISPLAY_WIDTH
+        || (size.h as u32) > MAX_DISPLAY_HEIGHT
+    {
+        return Err(TermwayError::Renderer(format!(
+            "dmabuf dimensions out of bounds: {}x{}",
+            size.w, size.h
+        )));
+    }
+
+    let num_planes = dmabuf.num_planes();
+    if num_planes == 0 || num_planes > 4 {
+        return Err(TermwayError::Renderer(format!(
+            "unsupported dmabuf plane count: {}",
+            num_planes
+        )));
+    }
+
+    if !allow_modifiers && (dmabuf.has_modifier() || num_planes != 1) {
+        return Err(TermwayError::Renderer(format!(
+            "linear single-plane dmabuf required (modifier={:?}, planes={})",
+            dmabuf.format().modifier,
+            num_planes
+        )));
+    }
+
+    let mut plane_count = 0usize;
+    for (offset, stride) in dmabuf.offsets().zip(dmabuf.strides()) {
+        if i32::try_from(offset).is_err() {
+            return Err(TermwayError::Renderer(format!(
+                "dmabuf plane {} offset exceeds i32::MAX: {}",
+                plane_count, offset
+            )));
+        }
+        if stride == 0 || i32::try_from(stride).is_err() {
+            return Err(TermwayError::Renderer(format!(
+                "dmabuf plane {} stride out of range: {}",
+                plane_count, stride
+            )));
+        }
+        plane_count += 1;
+    }
+    if plane_count != num_planes {
+        return Err(TermwayError::Renderer(
+            "dmabuf plane metadata mismatch".into(),
+        ));
+    }
+
+    if !dmabuf.has_modifier() && num_planes == 1 {
+        let width = size.w as usize;
+        let height = size.h as usize;
+        let row_bytes = width
+            .checked_mul(4)
+            .ok_or_else(|| TermwayError::Renderer("dmabuf row byte size overflow".into()))?;
+        let offset = dmabuf
+            .offsets()
+            .next()
+            .ok_or_else(|| TermwayError::Renderer("dmabuf missing plane 0 offset".into()))?
+            as usize;
+        let stride = dmabuf
+            .strides()
+            .next()
+            .ok_or_else(|| TermwayError::Renderer("dmabuf missing plane 0 stride".into()))?
+            as usize;
+        if stride < row_bytes {
+            return Err(TermwayError::Renderer(format!(
+                "dmabuf stride {} smaller than row bytes {}",
+                stride, row_bytes
+            )));
+        }
+        let plane_span = stride
+            .checked_mul(height)
+            .ok_or_else(|| TermwayError::Renderer("dmabuf plane size overflow".into()))?;
+        offset
+            .checked_add(plane_span)
+            .ok_or_else(|| TermwayError::Renderer("dmabuf offset + plane size overflow".into()))?;
+    }
+
+    Ok(())
+}
+
+/// Inserts/touches `keep` as most-recently-used and evicts oldest entries until both
+/// `max_entries` and total `rgba.len() <= max_bytes` are satisfied.
+pub fn prune_dmabuf_readback_map<K: Eq + Hash + Clone>(
+    map: &mut HashMap<K, DmabufReadbackFrame>,
+    order: &mut VecDeque<K>,
+    keep: Option<&K>,
+    max_bytes: usize,
+    max_entries: usize,
+) {
+    order.retain(|k| map.contains_key(k));
+    if let Some(k) = keep {
+        if map.contains_key(k) {
+            order.retain(|existing| existing != k);
+            order.push_back(k.clone());
+        }
+    }
+
+    let mut total_bytes: usize = map
+        .values()
+        .fold(0usize, |acc, f| acc.saturating_add(f.rgba.len()));
+
+    while map.len() > max_entries || total_bytes > max_bytes {
+        let Some(pos) = order.iter().position(|k| keep != Some(k)) else {
+            break;
+        };
+        let Some(evict_key) = order.remove(pos) else {
+            break;
+        };
+        if let Some(removed) = map.remove(&evict_key) {
+            total_bytes = total_bytes.saturating_sub(removed.rgba.len());
+        }
+    }
+
+    if total_bytes > max_bytes {
+        if let Some(k) = keep {
+            if let Some(removed) = map.remove(k) {
+                order.retain(|existing| existing != k);
+                let _ = removed;
+            }
+        }
+    }
+}
+
 /// Discovers an accessible DRM render node (`/dev/dri/renderD*`) or returns
 /// the caller-specified override path.
 pub fn discover_render_node(override_path: Option<&str>) -> Option<PathBuf> {
@@ -77,9 +266,11 @@ pub fn discover_render_node(override_path: Option<&str>) -> Option<PathBuf> {
         .collect();
     candidates.sort();
 
-    candidates
-        .into_iter()
-        .find(|path| OpenOptions::new().read(true).write(true).open(path).is_ok())
+    candidates.into_iter().find(|path| {
+        open_drm_node_nonblocking(path)
+            .and_then(|fd| validate_drm_render_node_fd(fd.as_raw_fd(), path))
+            .is_ok()
+    })
 }
 
 // ============================================================================
@@ -367,27 +558,8 @@ impl GpuBackend {
             }
         })?;
 
-        let c_path = CString::new(device_path.to_string_lossy().as_bytes())
-            .map_err(|_| TermwayError::Renderer("invalid render node path".into()))?;
-        let raw_fd = unsafe { libc::open(c_path.as_ptr(), libc::O_RDWR | libc::O_CLOEXEC) };
-        if raw_fd < 0 {
-            return Err(TermwayError::Renderer(format!(
-                "failed to open {}: {}",
-                device_path.display(),
-                std::io::Error::last_os_error()
-            )));
-        }
-        let drm_fd = unsafe { OwnedFd::from_raw_fd(raw_fd) };
-
-        let mut stat_buf = std::mem::MaybeUninit::<libc::stat>::uninit();
-        if unsafe { libc::fstat(drm_fd.as_raw_fd(), stat_buf.as_mut_ptr()) } != 0 {
-            return Err(TermwayError::Renderer(format!(
-                "fstat failed on {}: {}",
-                device_path.display(),
-                std::io::Error::last_os_error()
-            )));
-        }
-        let render_node_dev_t = unsafe { stat_buf.assume_init() }.st_rdev;
+        let drm_fd = open_drm_node_nonblocking(&device_path)?;
+        let render_node_dev_t = validate_drm_render_node_fd(drm_fd.as_raw_fd(), &device_path)?;
 
         let lib_gbm = DynLib::open(&["libgbm.so.1", "libgbm.so"])?;
         let lib_egl = DynLib::open(&["libEGL.so.1", "libEGL.so"])?;
@@ -779,26 +951,10 @@ impl GpuBackend {
         dmabuf: &Dmabuf,
         out_rgba: &mut Vec<u8>,
     ) -> Result<(u32, u32)> {
+        validate_dmabuf_params(dmabuf, true)?;
         let size = dmabuf.size();
-        if size.w <= 0
-            || size.h <= 0
-            || (size.w as u32) > MAX_DISPLAY_WIDTH
-            || (size.h as u32) > MAX_DISPLAY_HEIGHT
-        {
-            return Err(TermwayError::Renderer(format!(
-                "dmabuf dimensions out of bounds: {}x{}",
-                size.w, size.h
-            )));
-        }
         let width = size.w as u32;
         let height = size.h as u32;
-        let num_planes = dmabuf.num_planes();
-        if num_planes == 0 || num_planes > 4 {
-            return Err(TermwayError::Renderer(format!(
-                "unsupported dmabuf plane count: {}",
-                num_planes
-            )));
-        }
 
         if unsafe {
             (self.egl.make_current)(
@@ -866,14 +1022,20 @@ impl GpuBackend {
             .zip(dmabuf.strides())
             .enumerate()
         {
+            let offset_i32 = i32::try_from(offset).map_err(|_| {
+                TermwayError::Renderer(format!("dmabuf plane {} offset exceeds i32::MAX", idx))
+            })?;
+            let stride_i32 = i32::try_from(stride).map_err(|_| {
+                TermwayError::Renderer(format!("dmabuf plane {} stride exceeds i32::MAX", idx))
+            })?;
             let (fd_k, off_k, pitch_k, mod_lo_k, mod_hi_k) = PLANE_ATTRS[idx];
             attrs.extend_from_slice(&[
                 fd_k,
                 fd.as_raw_fd(),
                 off_k,
-                offset as EglInt,
+                offset_i32,
                 pitch_k,
-                stride as EglInt,
+                stride_i32,
             ]);
             if has_modifier {
                 attrs.extend_from_slice(&[
@@ -905,7 +1067,10 @@ impl GpuBackend {
             )));
         }
 
-        let required_len = (width as usize) * (height as usize) * 4;
+        let required_len = (width as usize)
+            .checked_mul(height as usize)
+            .and_then(|px| px.checked_mul(4))
+            .ok_or_else(|| TermwayError::Renderer("dmabuf output buffer size overflow".into()))?;
         if out_rgba.len() != required_len {
             out_rgba.resize(required_len, 0);
         }
@@ -999,118 +1164,176 @@ fn force_opaque_alpha(rgba: &mut [u8]) {
     }
 }
 
+fn convert_linear_row(code: Fourcc, src_row: &[u8], dst_row: &mut [u8]) {
+    match code {
+        Fourcc::Abgr8888 => dst_row.copy_from_slice(src_row),
+        Fourcc::Xbgr8888 => {
+            dst_row.copy_from_slice(src_row);
+            force_opaque_alpha(dst_row);
+        }
+        Fourcc::Argb8888 => {
+            let (src_px, _) = src_row.as_chunks::<4>();
+            let (dst_px, _) = dst_row.as_chunks_mut::<4>();
+            for (s, d) in src_px.iter().zip(dst_px.iter_mut()) {
+                // Little-endian Argb8888 is [B, G, R, A] -> output [R, G, B, A].
+                *d = [s[2], s[1], s[0], s[3]];
+            }
+        }
+        Fourcc::Xrgb8888 => {
+            let (src_px, _) = src_row.as_chunks::<4>();
+            let (dst_px, _) = dst_row.as_chunks_mut::<4>();
+            for (s, d) in src_px.iter().zip(dst_px.iter_mut()) {
+                // Little-endian Xrgb8888 is [B, G, R, X] -> output [R, G, B, 0xFF].
+                *d = [s[2], s[1], s[0], 0xFF];
+            }
+        }
+        _ => {}
+    }
+}
+
+fn pread_exact_at(fd: RawFd, mut offset: u64, mut dst: &mut [u8]) -> Result<()> {
+    while !dst.is_empty() {
+        let off = libc::off_t::try_from(offset)
+            .map_err(|_| TermwayError::Renderer("dmabuf read offset overflow".into()))?;
+        let rc = unsafe { libc::pread(fd, dst.as_mut_ptr() as *mut c_void, dst.len(), off) };
+        if rc < 0 {
+            let err = std::io::Error::last_os_error();
+            if err.kind() == std::io::ErrorKind::Interrupted {
+                continue;
+            }
+            return Err(TermwayError::Renderer(format!(
+                "dmabuf plane pread failed: {}",
+                err
+            )));
+        }
+        if rc == 0 {
+            return Err(TermwayError::Renderer(
+                "dmabuf plane truncated or unreadable".into(),
+            ));
+        }
+        let n = rc as usize;
+        offset = offset
+            .checked_add(n as u64)
+            .ok_or_else(|| TermwayError::Renderer("dmabuf read offset overflow".into()))?;
+        dst = &mut dst[n..];
+    }
+    Ok(())
+}
+
 /// Pure-CPU fallback readback for single-plane linear dmabuf buffers.
 ///
-/// Works without an EGL context (and with `memfd`-backed linear buffers in tests)
-/// by `mmap`ping plane 0, issuing best-effort `DMA_BUF_IOCTL_SYNC`, and converting
-/// 32-bit DRM formats into packed RGBA8888 (`Fourcc::Abgr8888`).
+/// For real kernel `dma-buf` descriptors (where `DMA_BUF_IOCTL_SYNC` succeeds and
+/// the backing size is immutable), maps plane 0 after verifying the fd size.
+/// For non-dmabuf descriptors such as `memfd` or regular files (which return
+/// `ENOTTY` on sync and can be shrunk by a malicious client), reads rows via
+/// `pread` instead of `mmap` so truncation returns `Err` rather than raising
+/// `SIGBUS` and bypassing `RawModeGuard`.
 pub fn readback_linear_dmabuf(dmabuf: &Dmabuf, out_rgba: &mut Vec<u8>) -> Result<(u32, u32)> {
-    if dmabuf.has_modifier() {
-        return Err(TermwayError::Renderer(format!(
-            "cannot CPU-readback non-linear dmabuf modifier {:?}",
-            dmabuf.format().modifier
-        )));
-    }
-    if dmabuf.num_planes() != 1 {
-        return Err(TermwayError::Renderer(format!(
-            "cannot CPU-readback multi-plane dmabuf (planes={})",
-            dmabuf.num_planes()
-        )));
-    }
+    validate_dmabuf_params(dmabuf, false)?;
 
     let size = dmabuf.size();
-    if size.w <= 0
-        || size.h <= 0
-        || (size.w as u32) > MAX_DISPLAY_WIDTH
-        || (size.h as u32) > MAX_DISPLAY_HEIGHT
-    {
-        return Err(TermwayError::Renderer(format!(
-            "dmabuf dimensions out of bounds: {}x{}",
-            size.w, size.h
-        )));
-    }
-
     let width = size.w as usize;
     let height = size.h as usize;
-    let row_bytes = width * 4;
+    let row_bytes = width
+        .checked_mul(4)
+        .ok_or_else(|| TermwayError::Renderer("dmabuf row byte size overflow".into()))?;
+    let plane_offset = dmabuf
+        .offsets()
+        .next()
+        .ok_or_else(|| TermwayError::Renderer("dmabuf missing plane 0 offset".into()))?
+        as u64;
     let stride = dmabuf
         .strides()
         .next()
         .ok_or_else(|| TermwayError::Renderer("dmabuf missing plane 0 stride".into()))?
         as usize;
-    if stride < row_bytes {
-        return Err(TermwayError::Renderer(format!(
-            "dmabuf stride {} smaller than row bytes {}",
-            stride, row_bytes
-        )));
-    }
-
+    let required_map_len = stride
+        .checked_mul(height)
+        .ok_or_else(|| TermwayError::Renderer("dmabuf plane size overflow".into()))?;
+    let required_end = plane_offset
+        .checked_add(required_map_len as u64)
+        .ok_or_else(|| TermwayError::Renderer("dmabuf offset + plane size overflow".into()))?;
+    let dst_len = row_bytes
+        .checked_mul(height)
+        .ok_or_else(|| TermwayError::Renderer("dmabuf output buffer size overflow".into()))?;
     let code = dmabuf.format().code;
-    if !LINEAR_DMABUF_FOURCCS.contains(&code) {
-        return Err(TermwayError::Renderer(format!(
-            "unsupported linear dmabuf format: {:?}",
-            code
-        )));
+    let y_inverted = dmabuf.y_inverted();
+    let fd = dmabuf
+        .handles()
+        .next()
+        .ok_or_else(|| TermwayError::Renderer("dmabuf missing plane 0 fd".into()))?
+        .as_raw_fd();
+
+    if dmabuf
+        .sync_plane(0, DmabufSyncFlags::START | DmabufSyncFlags::READ)
+        .is_ok()
+    {
+        // Guard against underflow inside Smithay's `Dmabuf::map_plane` (`size - plane.offset`).
+        let fd_size = unsafe { libc::lseek(fd, 0, libc::SEEK_END) };
+        let _ = unsafe { libc::lseek(fd, 0, libc::SEEK_SET) };
+        if fd_size < 0 || (fd_size as u64) < required_end {
+            let _ = dmabuf.sync_plane(0, DmabufSyncFlags::END | DmabufSyncFlags::READ);
+            return Err(TermwayError::Renderer(format!(
+                "dmabuf backing size {} smaller than required {}",
+                fd_size, required_end
+            )));
+        }
+
+        let mapping = dmabuf.map_plane(0, DmabufMappingMode::READ).map_err(|e| {
+            let _ = dmabuf.sync_plane(0, DmabufSyncFlags::END | DmabufSyncFlags::READ);
+            TermwayError::Renderer(format!("dmabuf map_plane failed: {}", e))
+        })?;
+        if mapping.length() < required_map_len {
+            let _ = dmabuf.sync_plane(0, DmabufSyncFlags::END | DmabufSyncFlags::READ);
+            return Err(TermwayError::Renderer(format!(
+                "dmabuf plane mapping too short: {} < {}",
+                mapping.length(),
+                required_map_len
+            )));
+        }
+
+        let src_bytes =
+            unsafe { std::slice::from_raw_parts(mapping.ptr() as *const u8, mapping.length()) };
+        if out_rgba.len() != dst_len {
+            out_rgba.resize(dst_len, 0);
+        }
+
+        for dst_y in 0..height {
+            let src_y = if y_inverted {
+                height - 1 - dst_y
+            } else {
+                dst_y
+            };
+            let src_start = src_y * stride;
+            let src_row = &src_bytes[src_start..src_start + row_bytes];
+            let dst_row = &mut out_rgba[dst_y * row_bytes..(dst_y + 1) * row_bytes];
+            convert_linear_row(code, src_row, dst_row);
+        }
+
+        let _ = dmabuf.sync_plane(0, DmabufSyncFlags::END | DmabufSyncFlags::READ);
+        return Ok((width as u32, height as u32));
     }
 
-    let mapping = dmabuf
-        .map_plane(0, DmabufMappingMode::READ)
-        .map_err(|e| TermwayError::Renderer(format!("dmabuf map_plane failed: {}", e)))?;
-    let required_map_len = stride * height;
-    if mapping.length() < required_map_len {
-        return Err(TermwayError::Renderer(format!(
-            "dmabuf plane mapping too short: {} < {}",
-            mapping.length(),
-            required_map_len
-        )));
-    }
-
-    // Best-effort sync; memfd-backed test dmabufs return ENOTTY which is harmless.
-    let _ = dmabuf.sync_plane(0, DmabufSyncFlags::START | DmabufSyncFlags::READ);
-
-    let src_bytes =
-        unsafe { std::slice::from_raw_parts(mapping.ptr() as *const u8, mapping.length()) };
-    let dst_len = row_bytes * height;
+    // Non-kernel-dmabuf backing (e.g. memfd or regular file): read safely via pread
+    // so client-side ftruncate yields Err instead of SIGBUS.
+    let mut row_buf = vec![0u8; row_bytes];
     if out_rgba.len() != dst_len {
         out_rgba.resize(dst_len, 0);
     }
-
-    let y_inverted = dmabuf.y_inverted();
     for dst_y in 0..height {
         let src_y = if y_inverted {
             height - 1 - dst_y
         } else {
             dst_y
         };
-        let src_row = &src_bytes[src_y * stride..src_y * stride + row_bytes];
+        let row_offset = plane_offset
+            .checked_add((src_y * stride) as u64)
+            .ok_or_else(|| TermwayError::Renderer("dmabuf row offset overflow".into()))?;
+        pread_exact_at(fd, row_offset, &mut row_buf)?;
         let dst_row = &mut out_rgba[dst_y * row_bytes..(dst_y + 1) * row_bytes];
-        match code {
-            Fourcc::Abgr8888 => dst_row.copy_from_slice(src_row),
-            Fourcc::Xbgr8888 => {
-                dst_row.copy_from_slice(src_row);
-                force_opaque_alpha(dst_row);
-            }
-            Fourcc::Argb8888 => {
-                let (src_px, _) = src_row.as_chunks::<4>();
-                let (dst_px, _) = dst_row.as_chunks_mut::<4>();
-                for (s, d) in src_px.iter().zip(dst_px.iter_mut()) {
-                    // Little-endian Argb8888 is [B, G, R, A] -> output [R, G, B, A].
-                    *d = [s[2], s[1], s[0], s[3]];
-                }
-            }
-            Fourcc::Xrgb8888 => {
-                let (src_px, _) = src_row.as_chunks::<4>();
-                let (dst_px, _) = dst_row.as_chunks_mut::<4>();
-                for (s, d) in src_px.iter().zip(dst_px.iter_mut()) {
-                    // Little-endian Xrgb8888 is [B, G, R, X] -> output [R, G, B, 0xFF].
-                    *d = [s[2], s[1], s[0], 0xFF];
-                }
-            }
-            _ => {}
-        }
+        convert_linear_row(code, &row_buf, dst_row);
     }
 
-    let _ = dmabuf.sync_plane(0, DmabufSyncFlags::END | DmabufSyncFlags::READ);
     Ok((width as u32, height as u32))
 }
 
