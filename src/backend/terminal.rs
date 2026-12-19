@@ -2,6 +2,7 @@ use crate::backend::vectored::{writev_all_cancellable, WritevStats, DEFAULT_WRIT
 use crate::display::DamageRect;
 use crate::protocol::{KittyStreamEncoder, SixelStreamEncoder};
 use crate::terminal::TerminalSize;
+use std::collections::VecDeque;
 use std::io::{self, IoSlice, Write};
 use std::os::unix::io::RawFd;
 
@@ -217,17 +218,92 @@ impl EncodedFrame {
     }
 }
 
+const MAX_CONTROL_QUEUE_LEN: usize = 64;
+
 struct WriteHandoff {
     ready: Option<Box<EncodedFrame>>,
     #[allow(clippy::vec_box)]
     free: Vec<Box<EncodedFrame>>,
+    control_queue: VecDeque<Vec<u8>>,
     shutdown: bool,
 }
 
 struct AsyncRenderState {
     pending_job: Option<RenderJob>,
     spare_buffer: Option<Vec<u8>>,
+    control_queue: VecDeque<Vec<u8>>,
     shutdown: bool,
+}
+
+#[derive(Clone)]
+enum ControlTarget {
+    Pipeline(Arc<(Mutex<WriteHandoff>, Condvar)>),
+    Serial(Arc<(Mutex<AsyncRenderState>, Condvar)>),
+}
+
+/// Cloneable sender for queuing out-of-band terminal control sequences (OSC 2/22/52)
+/// so they are written exclusively by the backend worker thread to `output_fd`.
+#[derive(Clone)]
+pub struct TerminalControlSender {
+    target: ControlTarget,
+}
+
+impl TerminalControlSender {
+    pub fn send(&self, seq: Vec<u8>) {
+        if seq.is_empty() {
+            return;
+        }
+        match &self.target {
+            ControlTarget::Pipeline(state) => {
+                let (lock, cvar) = &**state;
+                let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+                if guard.shutdown {
+                    return;
+                }
+                if guard.control_queue.len() >= MAX_CONTROL_QUEUE_LEN {
+                    guard.control_queue.pop_front();
+                }
+                guard.control_queue.push_back(seq);
+                cvar.notify_all();
+            }
+            ControlTarget::Serial(state) => {
+                let (lock, cvar) = &**state;
+                let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+                if guard.shutdown {
+                    return;
+                }
+                if guard.control_queue.len() >= MAX_CONTROL_QUEUE_LEN {
+                    guard.control_queue.pop_front();
+                }
+                guard.control_queue.push_back(seq);
+                cvar.notify_one();
+            }
+        }
+    }
+}
+
+struct WriteExitGuard {
+    state: Arc<(Mutex<WriteHandoff>, Condvar)>,
+}
+
+impl Drop for WriteExitGuard {
+    fn drop(&mut self) {
+        let (w_lock, w_cvar) = &*self.state;
+        let mut w_guard = w_lock.lock().unwrap_or_else(|e| e.into_inner());
+        w_guard.shutdown = true;
+        w_cvar.notify_all();
+    }
+}
+
+fn write_control_sequence(
+    output_fd: RawFd,
+    stdout: &io::Stdout,
+    seq: &[u8],
+    timeout_ms: u64,
+    cancel: &AtomicBool,
+) {
+    let mut slices = [IoSlice::new(seq)];
+    let _ = write_frame_vectored(output_fd, stdout, &mut slices, timeout_ms, cancel);
 }
 
 pub struct TerminalBackend {
@@ -345,6 +421,7 @@ impl TerminalBackend {
             Mutex::new(AsyncRenderState {
                 pending_job: None,
                 spare_buffer: None,
+                control_queue: VecDeque::new(),
                 shutdown: false,
             }),
             Condvar::new(),
@@ -429,16 +506,37 @@ impl TerminalBackend {
                     let mut prev_hud_shown = false;
 
                     let (lock, cvar) = &*state_clone;
+                    let mut pending_controls = Vec::new();
                     loop {
                         let job = {
-                            let mut guard = lock.lock().unwrap();
-                            while guard.pending_job.is_none() && !guard.shutdown {
-                                guard = cvar.wait(guard).unwrap();
+                            let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+                            while guard.pending_job.is_none()
+                                && guard.control_queue.is_empty()
+                                && !guard.shutdown
+                            {
+                                guard = cvar.wait(guard).unwrap_or_else(|e| e.into_inner());
+                            }
+                            if !guard.control_queue.is_empty() {
+                                pending_controls.extend(guard.control_queue.drain(..));
+                                drop(guard);
+                                for seq in pending_controls.drain(..) {
+                                    write_control_sequence(
+                                        output_fd,
+                                        &stdout,
+                                        &seq,
+                                        serial_timeout_ms.load(Ordering::Relaxed),
+                                        &serial_cancel,
+                                    );
+                                }
+                                continue;
                             }
                             if guard.shutdown && guard.pending_job.is_none() {
                                 break;
                             }
-                            guard.pending_job.take().unwrap()
+                            let Some(job) = guard.pending_job.take() else {
+                                continue;
+                            };
+                            job
                         };
 
                         let delay = mock_enc_delay.load(Ordering::Relaxed);
@@ -724,7 +822,7 @@ impl TerminalBackend {
                             }
                         }
 
-                        let mut guard = lock.lock().unwrap();
+                        let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
                         guard.spare_buffer = Some(job.pixels);
                     }
                 })
@@ -765,6 +863,7 @@ impl TerminalBackend {
             Mutex::new(WriteHandoff {
                 ready: None,
                 free: vec![Box::new(EncodedFrame::new()), Box::new(EncodedFrame::new())],
+                control_queue: VecDeque::new(),
                 shutdown: false,
             }),
             Condvar::new(),
@@ -810,14 +909,17 @@ impl TerminalBackend {
                 let (lock, cvar) = &*state_clone;
                 loop {
                     let job = {
-                        let mut guard = lock.lock().unwrap();
+                        let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
                         while guard.pending_job.is_none() && !guard.shutdown {
-                            guard = cvar.wait(guard).unwrap();
+                            guard = cvar.wait(guard).unwrap_or_else(|e| e.into_inner());
                         }
                         if guard.shutdown && guard.pending_job.is_none() {
                             break;
                         }
-                        guard.pending_job.take().unwrap()
+                        let Some(job) = guard.pending_job.take() else {
+                            continue;
+                        };
+                        job
                     };
 
                     // Acquire a free buffer slot (ping-pong double-buffering)
@@ -829,14 +931,17 @@ impl TerminalBackend {
                     };
                     let mut slot = {
                         let (w_lock, w_cvar) = &*write_state_encode;
-                        let mut w_guard = w_lock.lock().unwrap();
+                        let mut w_guard = w_lock.lock().unwrap_or_else(|e| e.into_inner());
                         while w_guard.free.is_empty() && !w_guard.shutdown {
-                            w_guard = w_cvar.wait(w_guard).unwrap();
+                            w_guard = w_cvar.wait(w_guard).unwrap_or_else(|e| e.into_inner());
                         }
-                        if w_guard.shutdown && w_guard.free.is_empty() {
+                        if w_guard.shutdown {
                             break;
                         }
-                        w_guard.free.pop().unwrap()
+                        let Some(slot) = w_guard.free.pop() else {
+                            continue;
+                        };
+                        slot
                     };
                     let slot_stall_us = slot_wait_start.elapsed().as_micros() as u64;
                     if slot_stall_us > 100 {
@@ -1086,7 +1191,7 @@ impl TerminalBackend {
 
                     // Return pixel buffer to main thread for recycling
                     {
-                        let mut guard = lock.lock().unwrap();
+                        let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
                         guard.spare_buffer = Some(job.pixels);
                     }
 
@@ -1097,11 +1202,11 @@ impl TerminalBackend {
                     } else {
                         0
                     };
-                    {
+                    let write_shutdown = {
                         let (w_lock, w_cvar) = &*write_state_encode;
-                        let mut w_guard = w_lock.lock().unwrap();
+                        let mut w_guard = w_lock.lock().unwrap_or_else(|e| e.into_inner());
                         while w_guard.ready.is_some() && !w_guard.shutdown {
-                            w_guard = w_cvar.wait(w_guard).unwrap();
+                            w_guard = w_cvar.wait(w_guard).unwrap_or_else(|e| e.into_inner());
                         }
                         let r_stall_us = r_wait_start.elapsed().as_micros() as u64;
                         if r_stall_us > 100 {
@@ -1124,15 +1229,25 @@ impl TerminalBackend {
                                 );
                             }
                         }
-                        w_guard.ready = Some(slot);
-                        w_cvar.notify_all();
+                        if w_guard.shutdown {
+                            w_guard.free.push(slot);
+                            w_cvar.notify_all();
+                            true
+                        } else {
+                            w_guard.ready = Some(slot);
+                            w_cvar.notify_all();
+                            false
+                        }
+                    };
+                    if write_shutdown {
+                        break;
                     }
                 }
 
                 // Signal Write thread on shutdown
                 {
                     let (w_lock, w_cvar) = &*write_state_encode;
-                    let mut w_guard = w_lock.lock().unwrap();
+                    let mut w_guard = w_lock.lock().unwrap_or_else(|e| e.into_inner());
                     w_guard.shutdown = true;
                     w_cvar.notify_all();
                 }
@@ -1142,8 +1257,12 @@ impl TerminalBackend {
         let write_handle = std::thread::Builder::new()
             .name("termway-async-write".into())
             .spawn(move || {
+                let _exit_guard = WriteExitGuard {
+                    state: Arc::clone(&write_state_worker),
+                };
                 let stdout = io::stdout();
                 let (w_lock, w_cvar) = &*write_state_worker;
+                let mut pending_controls = Vec::new();
 
                 loop {
                     let idle_start = std::time::Instant::now();
@@ -1153,14 +1272,33 @@ impl TerminalBackend {
                         0
                     };
                     let slot = {
-                        let mut w_guard = w_lock.lock().unwrap();
-                        while w_guard.ready.is_none() && !w_guard.shutdown {
-                            w_guard = w_cvar.wait(w_guard).unwrap();
+                        let mut w_guard = w_lock.lock().unwrap_or_else(|e| e.into_inner());
+                        while w_guard.ready.is_none()
+                            && w_guard.control_queue.is_empty()
+                            && !w_guard.shutdown
+                        {
+                            w_guard = w_cvar.wait(w_guard).unwrap_or_else(|e| e.into_inner());
+                        }
+                        if !w_guard.control_queue.is_empty() {
+                            pending_controls.extend(w_guard.control_queue.drain(..));
+                            drop(w_guard);
+                            for seq in pending_controls.drain(..) {
+                                write_control_sequence(
+                                    output_fd,
+                                    &stdout,
+                                    &seq,
+                                    write_timeout_worker.load(Ordering::Relaxed),
+                                    &write_cancel_worker,
+                                );
+                            }
+                            continue;
                         }
                         if w_guard.ready.is_none() && w_guard.shutdown {
                             break;
                         }
-                        let s = w_guard.ready.take().unwrap();
+                        let Some(s) = w_guard.ready.take() else {
+                            continue;
+                        };
                         w_cvar.notify_all(); // Notify encode thread that ready is now None
                         s
                     };
@@ -1245,13 +1383,20 @@ impl TerminalBackend {
 
                     // Return slot to free pool
                     {
-                        let mut w_guard = w_lock.lock().unwrap();
+                        let mut w_guard = w_lock.lock().unwrap_or_else(|e| e.into_inner());
                         w_guard.free.push(slot);
                         w_cvar.notify_all(); // Notify encode thread that a free slot is available!
                     }
                 }
             })
             .ok();
+
+        if write_handle.is_none() {
+            let (w_lock, w_cvar) = &*write_state;
+            let mut w_guard = w_lock.lock().unwrap_or_else(|e| e.into_inner());
+            w_guard.shutdown = true;
+            w_cvar.notify_all();
+        }
 
         Self {
             term_size,
@@ -1284,6 +1429,47 @@ impl TerminalBackend {
 
     pub fn cancel_writes(&self) {
         self.write_cancel.store(true, Ordering::Relaxed);
+    }
+
+    /// Returns a cloneable sender that routes OSC control sequences through the backend worker
+    /// so the main thread and clipboard threads never contend on `stdout.lock()` during `writev`.
+    pub fn control_sender(&self) -> TerminalControlSender {
+        let target = match &self.write_state {
+            Some(ws) => ControlTarget::Pipeline(Arc::clone(ws)),
+            None => ControlTarget::Serial(Arc::clone(&self.async_state)),
+        };
+        TerminalControlSender { target }
+    }
+
+    /// Flushes queued frames/control sequences and joins worker threads idempotently (INV-5).
+    /// Safe to call explicitly before `RawModeGuard` restoration; also invoked by `Drop`.
+    pub fn shutdown(&mut self) {
+        if crate::compositor::env::EXIT_REQUESTED.load(Ordering::Relaxed) {
+            self.write_cancel.store(true, Ordering::Relaxed);
+        }
+        // 1. Signal Encode thread to shutdown
+        {
+            let (lock, cvar) = &*self.async_state;
+            let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+            guard.shutdown = true;
+            cvar.notify_all();
+        }
+        // 2. Join Encode thread (it drains pending_job and notifies Write thread).
+        // If Write exited early or failed to spawn, WriteExitGuard / spawn check
+        // already set `write_state.shutdown = true`, preventing deadlock.
+        if let Some(handle) = self.encode_handle.take() {
+            let _ = handle.join();
+        }
+        // 3. For pipeline mode: signal write_state and join Write thread
+        if let Some(ref write_state) = self.write_state {
+            let (w_lock, w_cvar) = &**write_state;
+            let mut w_guard = w_lock.lock().unwrap_or_else(|e| e.into_inner());
+            w_guard.shutdown = true;
+            w_cvar.notify_all();
+        }
+        if let Some(handle) = self.write_handle.take() {
+            let _ = handle.join();
+        }
     }
 
     #[doc(hidden)]
@@ -1419,7 +1605,7 @@ impl TerminalBackend {
             0
         };
         let (lock, cvar) = &*self.async_state;
-        let mut guard = lock.lock().unwrap();
+        let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
 
         let needs_clear = self.needs_clear;
         self.needs_clear = false;
@@ -1498,29 +1684,6 @@ impl TerminalBackend {
 
 impl Drop for TerminalBackend {
     fn drop(&mut self) {
-        if crate::compositor::env::EXIT_REQUESTED.load(Ordering::Relaxed) {
-            self.write_cancel.store(true, Ordering::Relaxed);
-        }
-        // 1. Signal Encode thread to shutdown
-        {
-            let (lock, cvar) = &*self.async_state;
-            let mut guard = lock.lock().unwrap();
-            guard.shutdown = true;
-            cvar.notify_one();
-        }
-        // 2. Join Encode thread (it drains pending_job and notifies Write thread)
-        if let Some(handle) = self.encode_handle.take() {
-            let _ = handle.join();
-        }
-        // 3. For pipeline mode: signal write_state and join Write thread
-        if let Some(ref write_state) = self.write_state {
-            let (w_lock, w_cvar) = &**write_state;
-            let mut w_guard = w_lock.lock().unwrap();
-            w_guard.shutdown = true;
-            w_cvar.notify_all();
-        }
-        if let Some(handle) = self.write_handle.take() {
-            let _ = handle.join();
-        }
+        self.shutdown();
     }
 }

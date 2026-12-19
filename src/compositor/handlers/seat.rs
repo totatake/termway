@@ -342,10 +342,11 @@ impl TermwayState {
 
                 if req_ok {
                     let osc_target = osc_target.to_string();
+                    let control_tx = self.terminal_control.clone();
                     std::thread::spawn(move || {
                         let _reader_guard = _guard;
                         use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
-                        use std::io::{Read, Write};
+                        use std::io::Read;
                         // Limit clipboard reading to 1MB and 1000ms timeout to prevent OOM, pipe blocking, or PTY flooding
                         const MAX_CLIPBOARD_BYTES: usize = 1024 * 1024;
                         let mut file = std::fs::File::from(read_fd);
@@ -396,8 +397,11 @@ impl TermwayState {
                                     text.len(),
                                     label
                                 ));
-                                print!("\x1b]52;{};{}\x07", osc_target, b64);
-                                let _ = std::io::stdout().flush();
+                                if let Some(ref tx) = control_tx {
+                                    tx.send(
+                                        format!("\x1b]52;{};{}\x07", osc_target, b64).into_bytes(),
+                                    );
+                                }
                             }
                         }
                     });

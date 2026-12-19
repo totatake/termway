@@ -407,3 +407,77 @@ fn test_kitty_transparent_needs_clear_does_not_delete_images() {
         ALL_TILES.collect::<Vec<_>>()
     );
 }
+
+#[test]
+fn test_p0_6_control_queue_emits_osc_to_output_fd() {
+    let (pipe_write, reader_handle) = create_test_pipe_draining();
+    let mut backend = TerminalBackend::with_output_fd(
+        dummy_term_size(),
+        false,
+        false,
+        75,
+        pipe_write.as_raw_fd(),
+    );
+    let tx = backend.control_sender();
+    tx.send(b"\x1b]2;termway: Test\x07".to_vec());
+    tx.send(b"\x1b]22;pointer\x07".to_vec());
+    tx.send(b"\x1b]52;c;aGVsbG8=\x07".to_vec());
+
+    // Give the worker thread a moment to flush the queued OSC sequences before shutdown.
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    backend.shutdown();
+
+    // Sends after shutdown must be dropped cleanly without panicking or writing.
+    tx.send(b"\x1b]2;should-be-dropped\x07".to_vec());
+    drop(backend);
+    drop(pipe_write);
+
+    let output = String::from_utf8_lossy(&reader_handle.join().expect("reader join")).into_owned();
+    assert!(
+        output.contains("\x1b]2;termway: Test\x07"),
+        "missing OSC 2 in output: {:?}",
+        output
+    );
+    assert!(
+        output.contains("\x1b]22;pointer\x07"),
+        "missing OSC 22 in output: {:?}",
+        output
+    );
+    assert!(
+        output.contains("\x1b]52;c;aGVsbG8=\x07"),
+        "missing OSC 52 in output: {:?}",
+        output
+    );
+    assert!(
+        !output.contains("should-be-dropped"),
+        "post-shutdown control sequence must be dropped"
+    );
+}
+
+#[test]
+fn test_p0_6_shutdown_is_idempotent_and_safe() {
+    let (pipe_write, reader_handle) = create_test_pipe_draining();
+    let mut backend = TerminalBackend::with_output_fd(
+        dummy_term_size(),
+        false,
+        false,
+        75,
+        pipe_write.as_raw_fd(),
+    );
+    let tx = backend.control_sender();
+    tx.send(b"\x1b]2;shutdown-test\x07".to_vec());
+    let pixels = vec![128u8; 80 * 40 * 4];
+    backend
+        .render_pixels_with_damage_and_id(&pixels, 80, 40, None, None, 1)
+        .expect("enqueue frame");
+
+    backend.shutdown();
+    backend.shutdown();
+    drop(backend);
+    drop(pipe_write);
+
+    let output = String::from_utf8_lossy(&reader_handle.join().expect("reader join")).into_owned();
+    assert!(output.contains("\x1b]2;shutdown-test\x07"));
+    assert!(output.contains("\x1b[?2026h"));
+    assert!(output.contains("\x1b[?2026l"));
+}

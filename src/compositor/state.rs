@@ -10,7 +10,6 @@
 //! Protocol handler trait implementations live in `compositor::handlers`.
 
 use std::collections::HashMap;
-use std::io::Write;
 
 use smithay::{
     desktop::PopupManager,
@@ -175,6 +174,9 @@ pub struct TermwayState {
     /// Selection reads `(is_primary, mime)` deferred until after client dispatch: smithay calls
     /// `new_selection` before storing the new source, so reading inside it gets the old one.
     pub pending_selection_reads: Vec<(bool, String)>,
+    /// Optional handle routing OSC 2/22/52 sequences through `TerminalBackend`'s worker thread
+    /// so the main thread and clipboard reader threads never block on `stdout.lock()` during `writev`.
+    pub terminal_control: Option<crate::backend::TerminalControlSender>,
 }
 
 impl TermwayState {
@@ -332,6 +334,7 @@ impl TermwayState {
             enable_cursor_shape: std::env::var("TERMWAY_NO_CURSOR_SHAPE").is_err(),
             enable_osc52: std::env::var("TERMWAY_NO_OSC52").is_err(),
             pending_selection_reads: Vec::new(),
+            terminal_control: None,
         };
         state.init_unicode_keymap_cache();
         state
@@ -478,9 +481,9 @@ impl TermwayState {
         let safe_shape = crate::terminal::sanitize_terminal_text(shape);
         if self.current_cursor_shape != safe_shape {
             self.current_cursor_shape = safe_shape.clone();
-            let mut stdout = std::io::stdout();
-            let _ = write!(stdout, "\x1b]22;{}\x07", safe_shape);
-            let _ = stdout.flush();
+            if let Some(ref tx) = self.terminal_control {
+                tx.send(format!("\x1b]22;{}\x07", safe_shape).into_bytes());
+            }
         }
     }
 
@@ -507,9 +510,9 @@ impl TermwayState {
 
         if self.current_terminal_title != new_title {
             self.current_terminal_title = new_title;
-            let mut stdout = std::io::stdout();
-            let _ = write!(stdout, "\x1b]2;{}\x07", self.current_terminal_title);
-            let _ = stdout.flush();
+            if let Some(ref tx) = self.terminal_control {
+                tx.send(format!("\x1b]2;{}\x07", self.current_terminal_title).into_bytes());
+            }
         }
     }
 

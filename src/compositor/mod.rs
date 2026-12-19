@@ -532,6 +532,7 @@ impl TermwayCompositor {
             }
         };
         let mut backend = TerminalBackend::new(term_size, config.use_sixel, use_jpeg, jpeg_quality);
+        state.terminal_control = Some(backend.control_sender());
         backend.set_kitty_shm(use_shm);
         backend.set_kitty_no_compress(no_compress);
         backend.set_kitty_transparent(transparent);
@@ -1507,6 +1508,11 @@ impl TermwayCompositor {
                 }
             }
         }
+
+        // Join encode/write threads and restore the terminal before printing profile summaries
+        // so background writes never race with `RawModeGuard` restoration (INV-5).
+        self.backend.shutdown();
+        drop(_guard);
 
         if self.profile_enabled {
             let adaptive_json = self.adaptive.as_ref().map(|c| c.history_json());
