@@ -149,7 +149,10 @@ impl PolkitAgent {
             if let Ok(runtime_dir) = std::env::var("XDG_RUNTIME_DIR") {
                 cmd.env("XDG_RUNTIME_DIR", runtime_dir);
             }
-            cmd.env("GDK_BACKEND", "wayland,x11");
+            // Prefer X11 over Wayland for Polkit agents: Ubuntu's policykit-1-gnome cancels/closes
+            // its authentication dialog immediately under Wayland, and XWayland is now protected by
+            // per-session 0o600 Xauthority MIT-MAGIC-COOKIE-1 auth (no `-ac`).
+            cmd.env("GDK_BACKEND", "x11,wayland");
 
             let polkit_log_file = if let Ok(runtime_dir) = std::env::var("XDG_RUNTIME_DIR") {
                 let path = std::path::Path::new(&runtime_dir).join("termway_polkit.log");
@@ -187,8 +190,9 @@ impl PolkitAgent {
 
             match cmd.spawn() {
                 Ok(mut child) => {
-                    // Give the agent a moment to initialize and verify it didn't immediately crash
-                    std::thread::sleep(std::time::Duration::from_millis(200));
+                    // Do not sleep here: this runs on the Wayland compositor event-loop thread,
+                    // so blocking freezes `wl_display_roundtrip()` for Wayland-native Polkit agents.
+                    // The caller (`TermwayCompositor::run`) waits non-blockingly while dispatching.
                     if let Ok(Some(status)) = child.try_wait() {
                         crate::compositor::log_line(format!(
                             "[termway] Warning: Polkit agent {} exited immediately with {}",

@@ -760,6 +760,7 @@ impl TermwayCompositor {
         }
 
         let mut loop_count = 0;
+        let mut polkit_started_at: Option<std::time::Instant> = None;
         let mut all_windows_closed_time: Option<std::time::Instant> = None;
         let mut last_render_time = std::time::Instant::now()
             .checked_sub(self.target_frame_duration)
@@ -816,75 +817,82 @@ impl TermwayCompositor {
                         self.x11_display.as_deref(),
                         self.xauthority_path.as_deref(),
                     );
-                    // Allow the agent to register with D-Bus and polkitd only if an agent was actually found and started
+                    // Do not sleep on the compositor thread: Wayland-native Polkit agents need the
+                    // event loop running to complete `wl_display_roundtrip()` and register with polkitd.
                     if self.session.is_polkit_running() {
-                        std::thread::sleep(std::time::Duration::from_millis(300));
+                        polkit_started_at = Some(std::time::Instant::now());
                     }
                 }
 
-                if let Some(cmd_args) = self.pending_command.take() {
-                    let mut cmd = Command::new(&cmd_args[0]);
-                    if cmd_args.len() > 1 {
-                        cmd.args(&cmd_args[1..]);
-                    }
-                    if let Ok(runtime_dir) = std::env::var("XDG_RUNTIME_DIR") {
-                        cmd.env("XDG_RUNTIME_DIR", runtime_dir);
-                    }
-                    cmd.env("WAYLAND_DISPLAY", &self.socket_name);
-                    cmd.env("GDK_BACKEND", "wayland,x11");
-                    cmd.env("QT_QPA_PLATFORM", "wayland;xcb");
-                    cmd.env("CLUTTER_BACKEND", "wayland");
-                    cmd.env("SDL_VIDEODRIVER", "wayland,x11");
-                    cmd.env("MOZ_ENABLE_WAYLAND", "1");
-                    cmd.env_remove("GTK_IM_MODULE");
-                    cmd.env_remove("QT_IM_MODULE");
-                    cmd.env_remove("SDL_IM_MODULE");
-                    cmd.env_remove("XMODIFIERS");
-                    if self.state.enable_wm {
-                        cmd.env("GTK_CSD", "0");
-                        cmd.env("QT_WAYLAND_DISABLE_WINDOWDECORATION", "1");
-                    }
-                    if let Some(ref disp) = self.x11_display {
-                        cmd.env("DISPLAY", disp);
-                        if let Some(ref xauth) = self.xauthority_path {
-                            cmd.env("XAUTHORITY", xauth);
+                let polkit_ready = match polkit_started_at {
+                    Some(started) => started.elapsed() >= std::time::Duration::from_millis(500),
+                    None => true,
+                };
+                if polkit_ready {
+                    if let Some(cmd_args) = self.pending_command.take() {
+                        let mut cmd = Command::new(&cmd_args[0]);
+                        if cmd_args.len() > 1 {
+                            cmd.args(&cmd_args[1..]);
                         }
-                    } else {
-                        cmd.env_remove("DISPLAY");
-                        cmd.env_remove("XAUTHORITY");
-                    }
-                    if let Some(dbus) = self.session.dbus_address_for_client(&cmd_args[0]) {
-                        cmd.env("DBUS_SESSION_BUS_ADDRESS", dbus);
-                    }
-                    let log_temp = tempfile::Builder::new()
-                        .prefix("termway_client_")
-                        .suffix(".log")
-                        .tempfile()
-                        .ok();
-                    if let Some(ref file) = log_temp {
-                        if let Ok(out_file) = file.reopen() {
-                            if let Ok(err_file) = out_file.try_clone() {
-                                cmd.stdout(out_file);
-                                cmd.stderr(err_file);
+                        if let Ok(runtime_dir) = std::env::var("XDG_RUNTIME_DIR") {
+                            cmd.env("XDG_RUNTIME_DIR", runtime_dir);
+                        }
+                        cmd.env("WAYLAND_DISPLAY", &self.socket_name);
+                        cmd.env("GDK_BACKEND", "wayland,x11");
+                        cmd.env("QT_QPA_PLATFORM", "wayland;xcb");
+                        cmd.env("CLUTTER_BACKEND", "wayland");
+                        cmd.env("SDL_VIDEODRIVER", "wayland,x11");
+                        cmd.env("MOZ_ENABLE_WAYLAND", "1");
+                        cmd.env_remove("GTK_IM_MODULE");
+                        cmd.env_remove("QT_IM_MODULE");
+                        cmd.env_remove("SDL_IM_MODULE");
+                        cmd.env_remove("XMODIFIERS");
+                        if self.state.enable_wm {
+                            cmd.env("GTK_CSD", "0");
+                            cmd.env("QT_WAYLAND_DISABLE_WINDOWDECORATION", "1");
+                        }
+                        if let Some(ref disp) = self.x11_display {
+                            cmd.env("DISPLAY", disp);
+                            if let Some(ref xauth) = self.xauthority_path {
+                                cmd.env("XAUTHORITY", xauth);
+                            }
+                        } else {
+                            cmd.env_remove("DISPLAY");
+                            cmd.env_remove("XAUTHORITY");
+                        }
+                        if let Some(dbus) = self.session.dbus_address_for_client(&cmd_args[0]) {
+                            cmd.env("DBUS_SESSION_BUS_ADDRESS", dbus);
+                        }
+                        let log_temp = tempfile::Builder::new()
+                            .prefix("termway_client_")
+                            .suffix(".log")
+                            .tempfile()
+                            .ok();
+                        if let Some(ref file) = log_temp {
+                            if let Ok(out_file) = file.reopen() {
+                                if let Ok(err_file) = out_file.try_clone() {
+                                    cmd.stdout(out_file);
+                                    cmd.stderr(err_file);
+                                }
                             }
                         }
-                    }
-                    self.client_log_file = log_temp;
-                    match cmd.spawn() {
-                        Ok(child) => {
-                            log_line(format!("[termway] Spawned client: {:?}", cmd_args));
-                            self.client_child = Some(child);
-                            self.spawn_time = Some(std::time::Instant::now());
-                        }
-                        Err(e) => {
-                            log_line(format!(
-                                "[termway] Failed to spawn client {:?}: {}",
-                                cmd_args, e
-                            ));
-                            return Err(TermwayError::ClientSpawn {
-                                command: cmd_args[0].clone(),
-                                source: e,
-                            });
+                        self.client_log_file = log_temp;
+                        match cmd.spawn() {
+                            Ok(child) => {
+                                log_line(format!("[termway] Spawned client: {:?}", cmd_args));
+                                self.client_child = Some(child);
+                                self.spawn_time = Some(std::time::Instant::now());
+                            }
+                            Err(e) => {
+                                log_line(format!(
+                                    "[termway] Failed to spawn client {:?}: {}",
+                                    cmd_args, e
+                                ));
+                                return Err(TermwayError::ClientSpawn {
+                                    command: cmd_args[0].clone(),
+                                    source: e,
+                                });
+                            }
                         }
                     }
                 }
@@ -946,7 +954,27 @@ impl TermwayCompositor {
                 .wm
                 .windows
                 .iter()
-                .filter(|w| !w.is_polkit(polkit_pid))
+                .filter(|w| {
+                    if w.is_polkit(polkit_pid) {
+                        return false;
+                    }
+                    // Also match Wayland Polkit windows by client PID so localized titles
+                    // (e.g. "認証") are never miscounted as the main client window.
+                    if let (Some(ppid), WindowSurface::Wayland(t)) = (polkit_pid, &w.surface) {
+                        use smithay::reexports::wayland_server::Resource;
+                        let is_polkit_wl = self
+                            .state
+                            .dh
+                            .get_client(t.wl_surface().id())
+                            .ok()
+                            .and_then(|c| c.get_credentials(&self.state.dh).ok())
+                            .is_some_and(|cred| cred.pid as u32 == ppid);
+                        if is_polkit_wl {
+                            return false;
+                        }
+                    }
+                    true
+                })
                 .count()
                 + self
                     .state
