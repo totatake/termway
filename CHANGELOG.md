@@ -5,6 +5,22 @@ All notable changes to **termway** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.31.1] - 2026-12-19
+
+### Security
+- **XWayland `Xauthority` Authentication (`-ac` Removal)**: Removed `-ac` from the Xwayland wrapper in [`src/compositor/mod.rs`](src/compositor/mod.rs) and enforced per-session 128-bit `MIT-MAGIC-COOKIE-1` authentication (`FamilyLocal` + `FamilyWild`, written `0o600` with `O_NOFOLLOW`) via `-auth` and `connect_to_stream_with_auth_info` for `x11rb`. Propagated `XAUTHORITY` to spawned clients, Polkit, and D-Bus activation env, restricted `allow_selection_access` to active (focused) X11 windows in [`src/compositor/xwayland.rs`](src/compositor/xwayland.rs), and switched `PolkitAgent` to `GDK_BACKEND=wayland,x11`.
+- **`XDG_RUNTIME_DIR` TOCTOU Hardening & Private `0o600` Default Outputs**: Replaced `exists()` + `create_dir_all()` in [`src/compositor/env.rs`](src/compositor/env.rs) with race-free `O_DIRECTORY | O_NOFOLLOW` + `fstat` validation (`validate_runtime_dir`) and atomic `DirBuilder::mode(0o700)` creation with randomized `tempdir` fallback. Routed default trace (`$XDG_RUNTIME_DIR/termway_trace-<pid>.json`), GUI state, profile, screenshot, debug log, and Polkit log outputs through `open_private_write` / `write_private_file` (`0o600` + `O_NOFOLLOW`).
+- **Stale Shim Directory Guards**: Required `pid > 0`, non-symlink, and `is_dir()` in `remove_stale_shim_dirs` ([`src/session/mod.rs`](src/session/mod.rs)).
+
+### Fixed
+- **Public Safe API UB Fixes**: Added `usize` `checked_mul` / `checked_add` bounds checks and byte-wise tail loads (removing unaligned `*const u32` casts) in [`src/display/framebuffer.rs`](src/display/framebuffer.rs) and [`src/display/damage.rs`](src/display/damage.rs). Added `sanitize_jpeg_backend`, upfront `<= 65535` / buffer-length validation, and moved all three AVX2 MCU paths (4:2:0 / 4:2:2 / 4:4:4) into `#[target_feature(enable = "avx2")]` helper methods in [`src/protocol/jpeg.rs`](src/protocol/jpeg.rs).
+- **Multithreaded Env Mutation & `TERMWAY_*=0` Precedence**: Reordered `TermwayCompositor::new` and `SessionManager::with_options` so `ensure_xdg_runtime_dir`, `init_log_path` (`OnceLock`), test-hook snapshotting, `XWayland::spawn` (temporary `PATH` wrapper), and `import_host_current_desktop` finish strictly while single-threaded before spawning relay or encode/write threads. Dropped `set_var("DISPLAY")` and in-loop `remove_var("TERMWAY_TEST_*_NOW")`, retained `runtime_dir` for `Drop`, exposed `pub(crate) parse_env_bool_flag` in [`src/config.rs`](src/config.rs) so `TERMWAY_TRACE=0` / `TERMWAY_PROFILE=0` / `TERMWAY_NO_*=0` evaluate to `false`, and trusted resolved `EngineConfig` fields as the single source of truth.
+
+### Changed
+- Updated `rustix` from `1.1.5` to `1.1.6` in `Cargo.lock`.
+- Added commit message rationale guidelines (`## 5. Git Commit Message Rules`) to [`AGENTS.md`](AGENTS.md).
+- Bumped version to `0.31.1` and verified all 245 active tests (+ 1 ignored benchmark) across 20 Rust test suites.
+
 ## [0.31.0] - 2026-12-16
 
 ### Added
@@ -204,4 +220,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [0.1.0] - [0.15.0] - 2026-10-08 to 2026-11-01
 
 ### Added
-- Built Smithay headless Wayland compositor + XWayland backend (replacing legacy Xvfb engine), Kitty & Sixel graphics encoders with partial placement and dirty-band caching, AVX2/NEON damage tracking, hybrid D-Bus session routing, Polkit integration, OSC 52 / Primary Selection clipboard sync, OSC 2 title sync, OSC 22 cursor shapes, SGR-Pixels (`1016h`), `zlib-ng` SIMD compression, and Kitty `f=101` JPEG support.
+- Built Smithay headless Wayland compositor + XWayland backend (replacing legacy Xvfb engine), Kitty & Sixel graphics encoders with partial placement and dirty-band caching, AVX2/NEON damage tracking, fractional scaling (`--scale`), hybrid D-Bus session routing, Polkit integration, OSC 52 / Primary Selection clipboard sync, OSC 2 title sync, OSC 22 cursor shapes, SGR-Pixels (`1016h`), `zlib-ng` SIMD compression, and Kitty `f=101` JPEG support.

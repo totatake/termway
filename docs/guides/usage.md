@@ -72,7 +72,7 @@ termway --cell-size 10x22 -- gvim
 | `--gpu` / `--no-gpu` | `TERMWAY_GPU=1` | 実験的 EGL/GBM + `zwp_linux_dmabuf_v1` リードバック有効化（オプトイン） | 無効（CPU Pixman） |
 | `--gpu-device <PATH>` | `TERMWAY_GPU_DEVICE` | DRM レンダーノードの明示指定（例: `/dev/dri/renderD128`） | 自動検出 |
 | `--trace` | `TERMWAY_TRACE=1` | Perfetto 互換タイムライントレース有効化 | 無効 |
-| `--trace-file <PATH>` | `TERMWAY_TRACE_FILE` | 出力先（`.gz` 対応） | `/tmp/termway_trace.json` |
+| `--trace-file <PATH>` | `TERMWAY_TRACE_FILE` | 出力先（`.gz` 対応、`0o600` / `O_NOFOLLOW`） | `$XDG_RUNTIME_DIR/termway_trace-<pid>.json` |
 | `--trace-buffer <N>` | `TERMWAY_TRACE_BUFFER` | スレッド毎リング容量（例: `64k`） | `65536` |
 | `--trace-flush-secs <N>` | `TERMWAY_TRACE_FLUSH_SECS` | 連番スナップショット出力間隔（秒） | `0` (無効) |
 | `--trace-no-input` | `TERMWAY_TRACE_NO_INPUT=1` | 入力イベント記録を抑制 | 無効 |

@@ -67,18 +67,18 @@ flowchart LR
         T_Kitty["unit_kitty_encoder<br/>(単体テスト: 28件)"]
         T_KittyOverlays["unit_kitty_partial_overlays<br/>(単体テスト: 27件)"]
         T_Term["unit_terminal<br/>(単体テスト: 7件)"]
-        T_Damage["unit_damage_tracker<br/>(単体テスト: 9件)"]
+        T_Damage["unit_damage_tracker<br/>(単体テスト: 10件)"]
         T_Key["unit_keyboard<br/>(単体テスト: 9件)"]
-        T_Comp["unit_compositor<br/>(単体テスト: 57件)"]
+        T_Comp["unit_compositor<br/>(単体テスト: 60件)"]
         T_Sess["unit_session<br/>(単体テスト: 9件)"]
         T_Secret["unit_secret_bridge<br/>(単体テスト: 8件)"]
         T_Sixel["unit_sixel_encoder<br/>(単体テスト: 9件)"]
-        T_Trace["unit_trace<br/>(単体テスト: 9件)"]
+        T_Trace["unit_trace<br/>(単体テスト: 10件)"]
         T_Vectored["unit_vectored<br/>(単体テスト: 6件)"]
-        T_JpegSimd["unit_jpeg_simd<br/>(単体テスト: 8件)"]
+        T_JpegSimd["unit_jpeg_simd<br/>(単体テスト: 9件)"]
         T_Pipeline["unit_pipeline<br/>(単体テスト: 7件)"]
         T_Perf["perf_pipeline<br/>(性能ベンチマーク: 3件)"]
-        T_Config["unit_config<br/>(単体テスト: 7件)"]
+        T_Config["unit_config<br/>(単体テスト: 8件)"]
     end
 
     FR1 --> T_Kitty
@@ -140,22 +140,22 @@ flowchart LR
 | テストターゲット | テスト数 | 検証内容 |
 | :--- | :---: | :--- |
 | `src/lib.rs` | 8 | 純粋 Rust Baseline JPEG (YCbCr 4:2:0) エンコーダ（SOF0, DQT, DHT, SOS）、任意ストライド部分矩形抽出、奇数解像度、1x1〜1080p 色再現性・高解像度ベンチマーク、固定小数点逆数乗算テーブル、端末テキストサニタイズ、CJK 文字カラム幅計算 |
-| `tests/unit_compositor.rs` | 57 | `TermwayState` / `WindowManager` ドメイン操作、SSD/CSD 装飾、最大化・80%中央復元・最小化、8方向リサイズ（4辺・4隅）・安全画面外ドラッグ移動、動的リサイズ (`SIGWINCH`)、OSC 52 クリップボード送信と選択解除時クリア、`--no-wm` ホバー・最小化ガード、ネスト Xwayland ラッパー除外 (`find_xwayland_in_path`)、WM 操作時の不要な全画面クリア回避、マウスホイール（上下・左右ディスパッチ、Wayland ポインタフレーム分離、冗長 `pointer.motion` 抑止）、`--virtual-size` 仮想デスクトップパン＆座標変換・タスクバーパン操作・エッジインジケータ、`zwp_text_input_v3` IME Preedit HUD＆タスクバー表示、`zwp_pointer_constraints_v1` / `zwp_relative_pointer_v1` 相対モーション＆コンファイン境界クランプ、スプラッシュ描画・消去、JSON 状態ダンプ、UTF-8 日本語入力、Fractional Scale / Viewporter / HiDPI スケールレンダリング、OSC 22 カーソル形状同期 (`wp_cursor_shape_v1`)、`xdg_output_v1`、`xdg_activation_v1`（タスクバー urgency 表示と raise 時解除）、`wp_presentation` プレゼンテーション同期＆`--adaptive` 適応制御ループ、SHM `ABGR8888` / `XBGR8888` 広告、Wayland Primary Selection、OSC 2 端末タブタイトル同期、SGR-Pixels (1016h) 1px 精度マウスディスパッチ、`TERMWAY_NO_CURSOR_SHAPE` オプトアウト、`TERMWAY_FPS`、`LatencyHistogram` p95/p99 レイテンシ検証、`--transparent` 透過モードのアルファ 0 背景クリア＆SSD 装飾の不透明維持・乗算済み → 非乗算 RGBA インプレース変換（全組合せの丸め一致・往復量子化誤差）・サーフェスなしウィンドウによる下層ウィンドウ打ち抜き防止・フレーム間の全画面クリア |
-| `tests/unit_config.rs` | 7 | `config.toml` 純粋 Rust サブセット構文解析・厳格バリデーション（セクション・範囲・型検証）・XDG/HOME 既定パス・CLI > Env > File > Default 優先順位階層・`virtual_size` 解決検証、`transparent` の CLI > File > Default 優先順位・参照元・型検証、`kitty_placement_id` の `TERMWAY_KITTY_PLACEMENT_ID` > File > Default (`"auto"`) 優先順位・型検証 |
+| `tests/unit_compositor.rs` | 60 | `TermwayState` / `WindowManager` ドメイン操作、SSD/CSD 装飾、最大化・80%中央復元・最小化、8方向リサイズ（4辺・4隅）・安全画面外ドラッグ移動、動的リサイズ (`SIGWINCH`)、OSC 52 クリップボード送信と選択解除時クリア、`--no-wm` ホバー・最小化ガード、ネスト Xwayland ラッパー除外 (`find_xwayland_in_path`)、Xauthority エンコード・`0o600` 作成・symlink 拒否、`ensure_secure_runtime_dir_in` の symlink/緩権限拒否、`open_private_write` の `0o600`/symlink 拒否、WM 操作時の不要な全画面クリア回避、マウスホイール（上下・左右ディスパッチ、Wayland ポインタフレーム分離、冗長 `pointer.motion` 抑止）、`--virtual-size` 仮想デスクトップパン＆座標変換・タスクバーパン操作・エッジインジケータ、`zwp_text_input_v3` IME Preedit HUD＆タスクバー表示、`zwp_pointer_constraints_v1` / `zwp_relative_pointer_v1` 相対モーション＆コンファイン境界クランプ、スプラッシュ描画・消去、JSON 状態ダンプ、UTF-8 日本語入力、Fractional Scale / Viewporter / HiDPI スケールレンダリング、OSC 22 カーソル形状同期 (`wp_cursor_shape_v1`)、`xdg_output_v1`、`xdg_activation_v1`（タスクバー urgency 表示と raise 時解除）、`wp_presentation` プレゼンテーション同期＆`--adaptive` 適応制御ループ、SHM `ABGR8888` / `XBGR8888` 広告、Wayland Primary Selection、OSC 2 端末タブタイトル同期、SGR-Pixels (1016h) 1px 精度マウスディスパッチ、`TERMWAY_NO_CURSOR_SHAPE` オプトアウト、`TERMWAY_FPS`、`LatencyHistogram` p95/p99 レイテンシ検証、`--transparent` 透過モードのアルファ 0 背景クリア＆SSD 装飾の不透明維持・乗算済み → 非乗算 RGBA インプレース変換（全組合せの丸め一致・往復量子化誤差）・サーフェスなしウィンドウによる下層ウィンドウ打ち抜き防止・フレーム間の全画面クリア |
+| `tests/unit_config.rs` | 8 | `config.toml` 純粋 Rust サブセット構文解析・厳格バリデーション（セクション・範囲・型検証）・XDG/HOME 既定パス・CLI > Env > File > Default 優先順位階層・`virtual_size` 解決検証、`transparent` の CLI > File > Default 優先順位・参照元・型検証、`kitty_placement_id` の `TERMWAY_KITTY_PLACEMENT_ID` > File > Default (`"auto"`) 優先順位・型検証、`TERMWAY_*=0` ブール環境変数パース回帰検証 |
 | `tests/unit_session.rs` | 9 | ハイブリッド D-Bus セッション起動、Snap コマンド判定（ELF ヘッダ除外・4KB 先頭読込上限）・PATH シムルーティング、Polkit エージェント検出、コマンド存在性検証、`/tmp/.X11-unix` 自動生成 (`0o1777`)・書込検査 |
 | `tests/unit_kitty_partial_overlays.rs` | 27 (+1 ignored) | ミニ Kitty デコーダ（`KittyScreen`）および WezTerm セルモデル（`WezCells`）による画面再構成検証：複数オーバーレイ部分転送（ADR-0006）の 8 シナリオ（実解像度 2570x1334）と 600 フレームのランダムダメージでの残像ゼロ検証、画像 ID 付きコマンドの `q=2`・同一 z のオーバーレイ非重複・`a=d` / `a=f` 不使用検査、同形疎ダメージでのリベース非発生、スロット非再利用、JPEG 単一オーバーレイ維持、および WezTerm の `p=1` 倍増再現と `p=` 省略時の非複製検証。`bench_kitty_partial_scenarios`（`--ignored --nocapture`）はシナリオ別の bytes/frame・リベース数・エンコード時間を出力。透過モードのタイル転送（ADR-0010）：`KittyScreen` の非乗算アルファ「over」合成（3 種類の端末背景、`ESC[2J` が画像を消す／消さない 2 モデル）による 8 シナリオのアルファ版の完全一致（zlib・`--no-compress`）、タイルの画像 ID（`16+n`）・位置・`z`・サイズ、ダメージに触れたタイルのみの再送、全タイル再送の契機（`damage: None`・`needs_clear`・`reset()`・ジオメトリ変更）、グリッド外タイルの透明ダミー無効化、SHM・JPEG・非整列・1024 タイル超での全画面フレーム維持、全画面フレームとの相互切替（`i=1`・オーバーレイの無効化）、`p=` 省略時の WezTerm セルあたり 1 画像、アルファ 0 のタイル、不透明オーバーレイ比の帯域上限の検証。同ベンチマークはタイルサイズ別（16x4 / 8x4 / 16x2 / 8x2）の不透明オーバーレイ・全画面フレームとの bytes/frame・エンコード時間の比較も出力 |
 | `tests/unit_kitty_encoder.rs` | 28 | Kitty フルスクリーン RFC 1950 zlib 圧縮 (`o=z`)・4096B チャンク分割・ラウンドトリップ解凍検証、複数オーバーレイ部分矩形プレースメント転送・デコード検証、`XTVERSION` / Secondary DA バリア / `p=1` 省略・`TERMWAY_KITTY_PLACEMENT_ID` 環境変数・SSH 越し Kitty 信頼判定分岐検証、ローカル POSIX 共有メモリ転送 (`t=s`) ＆ `Drop` 時自動アンリンク・SSH ガード、`--no-compress` 無圧縮 `f=32` 検証、大面積更新時フルフレームフォールバック、定点動画の無制限連続部分転送、解像度変更ガード、端末合成シミュレータによるピクセルレベル残像完全ゼロ検証、Kitty-JPEG (`f=101`) フルスクリーン/部分プレースメント/透過ダミー保護検証、品質設定検証、1080x720 パフォーマンス検証 |
 | `tests/unit_sixel_encoder.rs` | 9 | Sixel AVX2 / ARM NEON SIMD 減色・6行バンド走査・単色バンド高速パス・RLE 圧縮・非8倍数幅エッジケース、6行バンド差分キャッシュ (`SixelStreamEncoder`)、適応 256 色 Median-Cut パレット (`--sixel-palette adaptive`) による MSE 低減とヒステリシス制御検証、1080x720 パフォーマンス検証 |
-| `tests/unit_damage_tracker.rs` | 9 | 32x32 タイル FNV-1a ハッシュ比較、AVX2 / ARM NEON SIMD 端数タイル一致検証、RGB565 量子化マスクノイズ除去検証、リセット・リサイズ検証、2D 隣接タイル結合 & 50% 閾値、SIMD タイルハッシュ拡散強化検証 |
+| `tests/unit_damage_tracker.rs` | 10 | 32x32 タイル FNV-1a ハッシュ比較、AVX2 / ARM NEON SIMD 端数タイル一致検証、RGB565 量子化マスクノイズ除去検証、リセット・リサイズ検証、2D 隣接タイル結合 & 50% 閾値、SIMD タイルハッシュ拡散強化検証、`Framebuffer` 非整列/オーバーフロー/短縮バッファ耐性・`compute_tile_hash_at` 境界検証 |
 | `tests/unit_sgr_mouse.rs` | 7 | SGR 1006 クリック・ドラッグ・リリース・垂直/水平ホイール（Up/Down/Left/Right）・修飾キー・高値座標パース・不正シーケンス耐性検証 |
 | `tests/integration_pipeline.rs` | 13 | Framebuffer → DamageTracker → Kitty エンコード結合検証、マウス座標変換、プロトコル自動検出、Kitty-JPEG 自動プローブおよびフォールバック検証、SGR-Pixels (1016h) 端末サポート検出、`--version` / `-V` 検証、CLI 引数バリデーション検証、`--query` 診断レポート ＆ `--config` 有効設定・参照元ダンプ出力検証、`--transparent` の Sixel・JPEG 併用時の標準エラー警告検証 |
 | `tests/unit_keyboard.rs` | 9 | UTF-8 文字、矢印キー、Ctrl 制御文字、Shift/Ctrl 修飾キー付きカーソル・選択キー、Alt/Super 修飾キー（CSI u・CSI 1;N・CSI N;M ~・レガシー Alt・不完全 CSI ガード）、日本語 UTF-8 複数バイト解析、不正 UTF-8/中断 CSI リカバリ＆誤 DA シーケンス無視、Kitty Keyboard Protocol (CSI u) 解析検証 |
 | `tests/unit_secret_bridge.rs` | 8 | D-Bus Secret Service (`org.freedesktop.secrets`) メッセージエンディアン解析・境界安全性・Allow-list ポリシー・双方向リレー・接続/呼出タイムアウト検証 |
 | `tests/unit_terminal.rs` | 7 | 端末サイズフォールバック、セル→ピクセル変換、厳格 `16t`/`14t` サイズ応答パーサ検証、TerminalBackend モード名検証、`RawModeGuard` RAII 安全性検証、シグナル終了フラグ & 生端末復元検証 |
-| `tests/unit_trace.rs` | 9 | 32B 固定長構造体検証 (TRC-001)、リングバッファ overflow & drop-oldest 順序検証 (TRC-001)、1-based Perfetto `tid` マッピング・Chrome Trace Event JSON および `.gz` 圧縮出力（`--no-default-features` 用 pure-Rust RFC 1952 GZIP フレーミング含む）(TRC-001)、`frame_id` 跨スレッド非同期フロー & `BackendDrop` 原因追跡 (TRC-002)、高頻度マウスインプレース共結成 & `--trace-no-input` ゲート (TRC-003)、連番スナップショットローテーション & CLI パース (TRC-004)、WM 状態遷移カウンタトラック (`win_{id}_state`: 1→2→0→1) およびライフサイクルイベント (TRC-005) |
+| `tests/unit_trace.rs` | 10 | 32B 固定長構造体検証 (TRC-001)、リングバッファ overflow & drop-oldest 順序検証 (TRC-001)、1-based Perfetto `tid` マッピング・Chrome Trace Event JSON および `.gz` 圧縮出力（`--no-default-features` 用 pure-Rust RFC 1952 GZIP フレーミング・`0o600`/symlink 拒否含む）(TRC-001)、`frame_id` 跨スレッド非同期フロー & `BackendDrop` 原因追跡 (TRC-002)、高頻度マウスインプレース共結成 & `--trace-no-input` ゲート (TRC-003)、連番スナップショットローテーション & CLI パース (TRC-004)、WM 状態遷移カウンタトラック (`win_{id}_state`: 1→2→0→1) およびライフサイクルイベント (TRC-005) |
 | `tests/system_e2e_gui.rs` | 2 | Smithay コンポジタ描画 → DamageTracker → Kitty エンコード → SIMD BGRX 変換 E2E パイプライン検証、テストドライバ JSON ダンプ検証 |
 | `tests/unit_vectored.rs` | 6 | `writev_all` / `writev_all_cancellable` によるゼロコピー scatter-gather 出力検証 (PIP-001): 複数スライス結合完全性、空/単一スライス、1MB 超大容量ペイロード、ノンブロッキング `EAGAIN` リカバリ・タイムアウト上限・キャンセルフラグ即応検証 |
-| `tests/unit_jpeg_simd.rs` | 8 | SIMD JPEG ビット完全一致差分検証 (PIP-002 / INV-4): 4:2:0 / 4:2:2 / 4:4:4 / auto サブサンプリング・多解像度 (1x1 〜 1080p)・任意部分矩形・全品質 (1..100)・10,000 ランダムブロック単体での 2D FDCT & 量子化一致、`TERMWAY_JPEG_SIMD=0` 環境変数検証 |
+| `tests/unit_jpeg_simd.rs` | 9 | SIMD JPEG ビット完全一致差分検証 (PIP-002 / INV-4): 4:2:0 / 4:2:2 / 4:4:4 / auto サブサンプリング・多解像度 (1x1 〜 1080p)・任意部分矩形・全品質 (1..100)・10,000 ランダムブロック単体での 2D FDCT & 量子化一致、`TERMWAY_JPEG_SIMD=0` 環境変数検証、`encode_subimage_into` 境界・オーバーフロー・`65535` 上限検証 |
 | `tests/unit_pipeline.rs` | 7 | Double-Buffering パイプライン検証 (PIP-003〜005): 順序保証・エンコード後非欠落 (INV-1)、人工遅延下でのパイプライン並列性 (PIP-004)、シャットダウン安全性・同期描画ブラケット `?2026` 整合性 (INV-5)、書込タイムアウト時の `write_errors` 計上・終了保証、`TERMWAY_PIPELINE=serial` フォールバック、`set_kitty_transparent` による部分オーバーレイ無効化とタイル転送（ADR-0010：整列フレームは画像 ID 16 以上のタイルのみで、小さな更新は触れたタイルだけ。非整列フレームは `i=1` のみ。直列パイプラインも同じ）、透過モードの `needs_clear` 接頭辞が `a=d` を含まず全タイルを再送することの検証 |
 | `tests/unit_gpu_dmabuf.rs` | 5 | GPU/dmabuf 機能プローブ安全性、線形 `Argb8888`/`Xrgb8888`/`Abgr8888` + `Y_INVERT` dmabuf リードバック＆バッファ容量再利用、既定 CPU モード時の `DmabufGlobal` 非公開および `--gpu` オプトイン・フォールバック、CLI > Env > `config.toml` 優先順位検証 |
 | `tests/perf_pipeline.rs` | 3 | パイプライン段別ベンチマーク検証、JPEG 1080p スカラー vs AVX2/NEON SIMD 速度比ベンチマーク、Kitty 1080p ローカル転送 (`o=z` vs `f=32` vs `t=s` SHM) 比較ベンチマーク |
