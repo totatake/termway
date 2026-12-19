@@ -47,3 +47,9 @@ cargo test --test unit_compositor --test unit_trace --test unit_pipeline --test 
 - Keep `README.md` and `README.ja.md` as 1:1 structural twins.
 - Keep `docs/` in Japanese (by default) and lowercase `kebab-case` (except `README.md` hubs).
 - Record architectural trade-offs under `docs/adr/NNNN-<title>.md` + update `docs/adr/README.md`; place major subsystem packs under `docs/design/<feature>/`; place benchmarks/reports under `docs/reports/`; place media under `docs/assets/`.
+
+## 5. Git Commit Message Rules
+
+- Use a concise Conventional Commits subject line (`<type>(<scope>): <summary>`).
+- Always include a commit body separated by a blank line explaining **why** the change is needed (root cause, threat/invariant addressed, or design motivation), key changes (**what**), and verification performed when non-trivial.
+- Keep commits focused (one logical change per commit), and never reference untracked local analysis or scratch files in commit messages.
