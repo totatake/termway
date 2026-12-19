@@ -5,6 +5,18 @@ All notable changes to **termway** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.31.2] - 2026-12-19
+
+### Security
+- **`--no-host-keyring` Isolation & `secret_bridge` Hardening**: Omitted capturing `ambient_dbus_address` when `--no-host-keyring` is set in [`src/session/mod.rs`](src/session/mod.rs), disabling both `LauncherShims` generation and `dbus_address_for_client()` ambient fallback. Enforced explicit deny-by-default path and `(interface, member)` allow-list in `is_allowed_secret_call` plus `is_allowed_secret_signal` in [`src/session/secret_bridge.rs`](src/session/secret_bridge.rs), added checked `parse_fixed_header` arithmetic, resilient oversized-message draining (up to 64 MiB) / malformed-message skipping (`Message::read_from_resilient`), and 30s TTL eviction on `PendingReplies`.
+- **`--gpu` Linear `dmabuf` `SIGBUS` Prevention, LRU Cache Bound & DRM Node Validation**: Added `open_drm_node_nonblocking` (`O_NONBLOCK`) and `validate_drm_render_node_fd` (`S_IFCHR`, DRM major 226) in [`src/compositor/gpu.rs`](src/compositor/gpu.rs), enforced `validate_dmabuf_params` (fourcc, dimensions, `1..=4` planes, `i32::try_from` offsets/strides, checked span math) across `dmabuf_imported` ([`src/compositor/handlers/compositor.rs`](src/compositor/handlers/compositor.rs)), `readback_dmabuf`, and `readback_linear_dmabuf`. Restricted `mmap` in `readback_linear_dmabuf` to real kernel `dma-buf` fds (with upfront size verification) and routed non-dmabuf backings (`memfd`/files) through `EINTR`-safe `pread` so `ftruncate` returns `Err` instead of raising `SIGBUS`. Bounded `TermwayState::dmabuf_readbacks` ([`src/compositor/state.rs`](src/compositor/state.rs)) with LRU eviction (256 MiB / 64 entries).
+
+### Fixed
+- **Non-Blocking OSC Control Queue & `TerminalBackend` Shutdown Safety (`INV-1` / `INV-5`)**: Added bounded `control_queue` and `TerminalControlSender` in [`src/backend/terminal.rs`](src/backend/terminal.rs) to route OSC 2/22 ([`src/compositor/state.rs`](src/compositor/state.rs)) and OSC 52 ([`src/compositor/handlers/seat.rs`](src/compositor/handlers/seat.rs)) through the backend worker thread to `output_fd`, eliminating main-thread `stdout.lock()` stalls during `writev()`. Replaced all `.lock().unwrap()` / `cvar.wait().unwrap()` in `TerminalBackend` with poison-safe recovery, added `WriteExitGuard` and spawn-failure signaling to prevent shutdown deadlocks, avoided overwriting `w_guard.ready` during shutdown (`INV-1`), and called idempotent `TerminalBackend::shutdown()` + `drop(_guard)` before profile summary output in [`src/compositor/mod.rs`](src/compositor/mod.rs).
+
+### Changed
+- Bumped version to `0.31.2` and verified all 254 active tests (+ 1 ignored benchmark) across 20 Rust test suites.
+
 ## [0.31.1] - 2026-12-19
 
 ### Security

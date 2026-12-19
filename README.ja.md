@@ -193,7 +193,7 @@ PKG_CONFIG_ALLOW_CROSS=1 PKG_CONFIG_PATH=/usr/lib/aarch64-linux-gnu/pkgconfig \
 ### ディストロ配布パッケージ ＆ musl スタティックビルド
 
 - **自己完結 `x86_64-unknown-linux-musl` バイナリ**: Alpine の `pixman-static` + `libxkbcommon-static` を静的リンクした musl バイナリを `./scripts/build_musl_static.sh`（[`packaging/musl/Dockerfile`](packaging/musl/Dockerfile)）で生成できます。
-- **Debian / Ubuntu (`.deb`)**: `./scripts/package_deb.sh target/release/termway v0.31.1 amd64 dist/` で `.deb` パッケージを生成できます（GitHub Releases でも配布）。
+- **Debian / Ubuntu (`.deb`)**: `./scripts/package_deb.sh target/release/termway v0.31.2 amd64 dist/` で `.deb` パッケージを生成できます（GitHub Releases でも配布）。
 - **Fedora / RHEL (`.rpm`) ・ Arch Linux (AUR)**: [`packaging/rpm/termway.spec`](packaging/rpm/termway.spec) および [`packaging/aur/PKGBUILD`](packaging/aur/PKGBUILD) を収録しています（詳細は [`packaging/README.md`](packaging/README.md)）。
 
 ---
@@ -404,7 +404,7 @@ TERMWAY_TRACE_FILE=/tmp/termway_trace.json.gz \
 | `--no-compress` | - | Kitty PTY で無圧縮生 RGBA（`f=32`）を転送（`TERMWAY_NO_COMPRESS=1` でも可） | 無効 |
 | `--pixel-mouse` | - | SGR-Pixels (DEC 1016h) 1px 精度マウストラッキングを明示的に有効化 | 自動検出 |
 | `--no-pixel-mouse` | - | SGR-Pixels を無効化（標準セル単位モードを強制） | 自動検出 |
-| `--no-host-keyring` | - | ホストの `org.freedesktop.secrets` キーリング中継を無効化（`TERMWAY_NO_HOST_KEYRING=1` でも可） | 有効（Allow-list制限あり） |
+| `--no-host-keyring` | - | ホストの `org.freedesktop.secrets` キーリング中継およびホスト Ambient D-Bus / Snap ランチャーシムのルーティングを無効化（`TERMWAY_NO_HOST_KEYRING=1` でも可） | 有効（Allow-list制限あり） |
 | `--no-osc52` | - | OSC 52 によるホストクリップボード同期を無効化（`TERMWAY_NO_OSC52=1` でも可） | 有効 |
 | `--no-wm` | - | 内蔵ウィンドウマネージャを無効化（装飾・タスクバーなし。`sway` 等のネストコンポジタ向けに全画面配置し、Kitty モード時は最下行も画像描画に使用） | 有効 |
 | `--transparent` / `--no-transparent` | - | ウィンドウのアルファ値を Kitty へ渡し、ウィンドウが透明な部分（例: `background-color: rgba(...)` の GTK テーマ）に端末の背景を表示。Kitty のみ：部分オーバーレイと JPEG を無効化。PTY 転送では変化に触れた 16x4 セルのタイルだけを再送し、SHM 転送やセルグリッドに整列しないフレームでは全画面を再送。Sixel では無視 | 無効 |
@@ -457,7 +457,7 @@ command = "mount -o remount,rw /tmp/.X11-unix"
 本プロジェクトは要求仕様からシステム受入テストまでの厳密なトレーサビリティを確保して開発されており、単体テスト・結合テスト・ベンチマークテスト・E2Eシステムテストが整備されています。
 
 ```bash
-# 全テスト (単体・結合・ベンチマーク・E2E: 計245テスト + 無視指定のエンコーダベンチマーク 1 件) の実行
+# 全テスト (単体・結合・ベンチマーク・E2E: 計254テスト + 無視指定のエンコーダベンチマーク 1 件) の実行
 cargo test --release
 ```
 
