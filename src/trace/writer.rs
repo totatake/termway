@@ -223,10 +223,21 @@ pub fn compress_gzip_rfc1952(data: &[u8]) -> Vec<u8> {
     out
 }
 
+/// Returns the default trace output path inside a validated `$XDG_RUNTIME_DIR`
+/// (or `std::env::temp_dir()` when unavailable), scoped with the current PID.
+pub fn default_trace_file_path() -> String {
+    crate::compositor::env::default_runtime_output_path(&format!(
+        "termway_trace-{}.json",
+        std::process::id()
+    ))
+}
+
 /// Dumps all drained trace events into the specified file path (supporting .gz via flate2 or miniz_oxide).
+/// Files are created/opened with mode `0o600` and `O_NOFOLLOW`.
 pub fn dump_to_file(path: &str) -> io::Result<()> {
     let (events, total_overflow) = super::ring::drain_all();
     let json = build_json_string(&events, total_overflow);
+    let out_path = std::path::Path::new(path);
 
     if path.ends_with(".gz") {
         #[cfg(feature = "zlib-ng")]
@@ -234,7 +245,7 @@ pub fn dump_to_file(path: &str) -> io::Result<()> {
             use flate2::write::GzEncoder;
             use flate2::Compression;
             use std::io::Write;
-            let file = std::fs::File::create(path)?;
+            let file = crate::compositor::env::open_private_write(out_path, false)?;
             let mut encoder = GzEncoder::new(file, Compression::default());
             encoder.write_all(json.as_bytes())?;
             encoder.finish()?;
@@ -242,10 +253,10 @@ pub fn dump_to_file(path: &str) -> io::Result<()> {
         #[cfg(not(feature = "zlib-ng"))]
         {
             let gz = compress_gzip_rfc1952(json.as_bytes());
-            std::fs::write(path, gz)?;
+            crate::compositor::env::write_private_file(out_path, &gz)?;
         }
     } else {
-        std::fs::write(path, json)?;
+        crate::compositor::env::write_private_file(out_path, json.as_bytes())?;
     }
 
     Ok(())

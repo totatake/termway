@@ -213,7 +213,10 @@ impl CompositorMetrics {
             } else if let Ok(t_path) = std::env::var("TERMWAY_TRACE_FILE") {
                 format!(r#","trace_file":{:?}"#, t_path)
             } else if crate::trace::enabled() {
-                String::from(r#","trace_file":"/tmp/termway_trace.json""#)
+                format!(
+                    r#","trace_file":{:?}"#,
+                    crate::trace::writer::default_trace_file_path()
+                )
             } else {
                 String::new()
             };
@@ -255,14 +258,17 @@ impl CompositorMetrics {
                 trace_file_entry,
                 adaptive_entry,
             );
-            let _ = std::fs::write(path, report);
+            let _ = crate::compositor::env::write_private_file(
+                std::path::Path::new(&path),
+                report.as_bytes(),
+            );
         }
 
         // If trace is enabled, dump trace events
         if crate::trace::enabled() {
             let trace_path = crate::trace::trace_file_path()
                 .or_else(|| std::env::var("TERMWAY_TRACE_FILE").ok())
-                .unwrap_or_else(|| "/tmp/termway_trace.json".to_string());
+                .unwrap_or_else(crate::trace::writer::default_trace_file_path);
             let _ = crate::trace::writer::dump_to_file(&trace_path);
         }
     }

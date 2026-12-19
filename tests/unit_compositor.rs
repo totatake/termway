@@ -3209,3 +3209,79 @@ fn test_xauthority_encoding_permissions_and_symlink_rejection() {
     assert_eq!(err.raw_os_error(), Some(libc::ELOOP));
     assert_eq!(std::fs::read(&real_target).unwrap(), b"keep");
 }
+
+#[test]
+fn test_ensure_secure_runtime_dir_rejects_symlink_and_permissive_mode() {
+    use std::os::unix::fs::PermissionsExt;
+    use termway::compositor::env::ensure_secure_runtime_dir_in;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let uid = nix::unistd::getuid().as_raw();
+
+    // 1. Existing valid 0o700 dir is accepted
+    let good = tmp.path().join("good_rt");
+    std::fs::create_dir(&good).unwrap();
+    std::fs::set_permissions(&good, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let chosen = ensure_secure_runtime_dir_in(tmp.path(), Some(good.to_str().unwrap())).unwrap();
+    assert_eq!(chosen, good);
+
+    // 2. Permissive (0o755) existing dir is rejected -> creates secure 0o700 fallback
+    let bad_mode = tmp.path().join("bad_mode");
+    std::fs::create_dir(&bad_mode).unwrap();
+    std::fs::set_permissions(&bad_mode, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let chosen2 =
+        ensure_secure_runtime_dir_in(tmp.path(), Some(bad_mode.to_str().unwrap())).unwrap();
+    assert_ne!(chosen2, bad_mode);
+    let m2 = std::fs::metadata(&chosen2).unwrap().permissions().mode() & 0o777;
+    assert_eq!(m2, 0o700);
+
+    // 3. Symlink existing dir is rejected
+    let link = tmp.path().join("link_rt");
+    std::os::unix::fs::symlink(&good, &link).unwrap();
+    let chosen3 = ensure_secure_runtime_dir_in(tmp.path(), Some(link.to_str().unwrap())).unwrap();
+    assert_ne!(chosen3, link);
+
+    // 4. Pre-planted symlink at predictable fallback path triggers randomized 0o700 tempdir
+    let base2 = tmp.path().join("base2");
+    std::fs::create_dir(&base2).unwrap();
+    let predictable = base2.join(format!("termway-runtime-{}", uid));
+    std::os::unix::fs::symlink(&good, &predictable).unwrap();
+    let chosen4 = ensure_secure_runtime_dir_in(&base2, None).unwrap();
+    assert_ne!(chosen4, predictable);
+    assert!(chosen4.starts_with(&base2));
+    let m4 = std::fs::metadata(&chosen4).unwrap().permissions().mode() & 0o777;
+    assert_eq!(m4, 0o700);
+}
+
+#[test]
+fn test_open_private_write_mode_0600_and_rejects_symlink() {
+    use std::io::Write;
+    use std::os::unix::fs::PermissionsExt;
+    use termway::compositor::env::open_private_write;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let target = tmp.path().join("secret.txt");
+    let mut f = open_private_write(&target, false).unwrap();
+    f.write_all(b"private").unwrap();
+    drop(f);
+    assert_eq!(
+        std::fs::metadata(&target).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+
+    // Existing world-readable file owned by us gets tightened to 0o600
+    std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let mut f2 = open_private_write(&target, true).unwrap();
+    f2.write_all(b"!").unwrap();
+    drop(f2);
+    assert_eq!(
+        std::fs::metadata(&target).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+
+    // Symlink must be refused with ELOOP
+    let link = tmp.path().join("secret.link");
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+    let err = open_private_write(&link, false).unwrap_err();
+    assert_eq!(err.raw_os_error(), Some(libc::ELOOP));
+}

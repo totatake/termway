@@ -17,11 +17,11 @@ pub fn save_screenshot(renderer: &mut TermwayRenderer, state: &TermwayState) {
             .as_millis();
         let png_bytes = crate::display::Framebuffer::encode_png(pixels, w, h);
         let path = format!("{}/termway_screenshot_{}.png", dump_dir, ts);
-        if std::fs::write(&path, &png_bytes).is_ok() {
+        if super::env::write_private_file(std::path::Path::new(&path), &png_bytes).is_ok() {
             eprintln!("[termway] Screenshot saved: {}", path);
             log_line(format!("[termway] Screenshot saved: {}", path));
         }
         let latest_path = format!("{}/termway_screenshot_latest.png", dump_dir);
-        let _ = std::fs::write(&latest_path, &png_bytes);
+        let _ = super::env::write_private_file(std::path::Path::new(&latest_path), &png_bytes);
     }
 }

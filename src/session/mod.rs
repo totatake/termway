@@ -153,11 +153,7 @@ impl PolkitAgent {
 
             let polkit_log_file = if let Ok(runtime_dir) = std::env::var("XDG_RUNTIME_DIR") {
                 let path = std::path::Path::new(&runtime_dir).join("termway_polkit.log");
-                std::fs::OpenOptions::new()
-                    .create(true)
-                    .append(true)
-                    .open(path)
-                    .ok()
+                crate::compositor::env::open_private_write(&path, true).ok()
             } else {
                 tempfile::Builder::new()
                     .prefix("termway_polkit_")

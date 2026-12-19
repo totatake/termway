@@ -248,7 +248,7 @@ impl TermwayCompositor {
             .or_else(|| std::env::var("TERMWAY_TRACE_FILE").ok())
             .or_else(|| {
                 if trace_enabled {
-                    Some("/tmp/termway_trace.json".to_string())
+                    Some(crate::trace::writer::default_trace_file_path())
                 } else {
                     None
                 }
@@ -1442,10 +1442,8 @@ impl TermwayCompositor {
                 }
                 screenshot::save_screenshot(&mut self.renderer, &self.state);
                 if crate::trace::enabled() {
-                    let base_path = self
-                        .trace_file
-                        .as_deref()
-                        .unwrap_or("/tmp/termway_trace.json");
+                    let default_path = crate::trace::writer::default_trace_file_path();
+                    let base_path = self.trace_file.as_deref().unwrap_or(&default_path);
                     let _ = crate::trace::writer::dump_snapshot(base_path);
                 }
             }
@@ -1454,16 +1452,18 @@ impl TermwayCompositor {
                 if std::env::var("TERMWAY_TEST_STATE_NOW").is_ok() {
                     std::env::remove_var("TERMWAY_TEST_STATE_NOW");
                 }
-                let state_file = std::env::var("TERMWAY_TEST_STATE_FILE")
-                    .unwrap_or_else(|_| "/tmp/termway_gui_state.json".into());
+                let state_file = std::env::var("TERMWAY_TEST_STATE_FILE").unwrap_or_else(|_| {
+                    env::default_runtime_output_path(&format!(
+                        "termway_gui_state-{}.json",
+                        std::process::id()
+                    ))
+                });
                 let json = self.state.dump_state_json();
-                let _ = std::fs::write(&state_file, json);
+                let _ = env::write_private_file(std::path::Path::new(&state_file), json.as_bytes());
                 log_line(format!("[test] Dumped GUI state to {}", state_file));
                 if crate::trace::enabled() {
-                    let base_path = self
-                        .trace_file
-                        .as_deref()
-                        .unwrap_or("/tmp/termway_trace.json");
+                    let default_path = crate::trace::writer::default_trace_file_path();
+                    let base_path = self.trace_file.as_deref().unwrap_or(&default_path);
                     let _ = crate::trace::writer::dump_snapshot(base_path);
                 }
             }
@@ -1514,10 +1514,8 @@ impl TermwayCompositor {
                 let now = std::time::Instant::now();
                 if let Some(last) = self.last_trace_flush {
                     if now.duration_since(last).as_secs() >= self.trace_flush_secs {
-                        let base_path = self
-                            .trace_file
-                            .as_deref()
-                            .unwrap_or("/tmp/termway_trace.json");
+                        let default_path = crate::trace::writer::default_trace_file_path();
+                        let base_path = self.trace_file.as_deref().unwrap_or(&default_path);
                         let _ = crate::trace::writer::dump_snapshot(base_path);
                         self.last_trace_flush = Some(now);
                     }
@@ -1535,10 +1533,8 @@ impl TermwayCompositor {
                 adaptive_json.as_deref(),
             );
         } else if crate::trace::enabled() {
-            let trace_path = self
-                .trace_file
-                .as_deref()
-                .unwrap_or("/tmp/termway_trace.json");
+            let default_path = crate::trace::writer::default_trace_file_path();
+            let trace_path = self.trace_file.as_deref().unwrap_or(&default_path);
             let _ = crate::trace::writer::dump_to_file(trace_path);
         }
 

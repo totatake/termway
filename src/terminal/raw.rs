@@ -72,7 +72,7 @@ impl RawModeGuard {
                     PANIC_TRACE_DUMP.call_once(|| {
                         let path = crate::trace::trace_file_path()
                             .or_else(|| std::env::var("TERMWAY_TRACE_FILE").ok())
-                            .unwrap_or_else(|| "/tmp/termway_trace.json".to_string());
+                            .unwrap_or_else(crate::trace::writer::default_trace_file_path);
                         let _ = crate::trace::writer::dump_to_file(&path);
                     });
                 }

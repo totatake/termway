@@ -67,6 +67,113 @@ pub fn find_xwayland_binary() -> Option<std::path::PathBuf> {
     None
 }
 
+/// Opens `path` for writing with mode `0o600` without following symlinks (`O_NOFOLLOW`),
+/// tightening permissions on existing regular files owned by the current user.
+pub fn open_private_write(path: &std::path::Path, append: bool) -> std::io::Result<std::fs::File> {
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .append(append)
+        .truncate(!append)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "refusing to write to non-regular file",
+        ));
+    }
+    file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    Ok(file)
+}
+
+/// Atomically opens `path` with `0o600` / `O_NOFOLLOW` and writes all bytes.
+pub fn write_private_file(path: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
+    let mut file = open_private_write(path, false)?;
+    file.write_all(data)
+}
+
+/// Returns a default output path inside a validated `XDG_RUNTIME_DIR` (preferred),
+/// falling back to `std::env::temp_dir()`.
+pub fn default_runtime_output_path(filename: &str) -> String {
+    let uid = nix::unistd::getuid().as_raw();
+    if let Ok(dir) = std::env::var("XDG_RUNTIME_DIR") {
+        let path = std::path::Path::new(&dir);
+        if validate_runtime_dir(path, uid) {
+            return path.join(filename).to_string_lossy().into_owned();
+        }
+    }
+    std::env::temp_dir()
+        .join(filename)
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// Race-free validation of a runtime directory using `O_DIRECTORY | O_NOFOLLOW` + `fstat`.
+/// Requires owner == `expected_uid`, no group/other permissions (`mode & 0o077 == 0`), and writability.
+pub fn validate_runtime_dir(path: &std::path::Path, expected_uid: u32) -> bool {
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+
+    let Ok(dir_file) = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+        .open(path)
+    else {
+        return false;
+    };
+    let Ok(meta) = dir_file.metadata() else {
+        return false;
+    };
+    if !meta.is_dir() || meta.uid() != expected_uid || (meta.mode() & 0o077) != 0 {
+        return false;
+    }
+    tempfile::Builder::new()
+        .prefix(".termway_rt_")
+        .tempfile_in(path)
+        .is_ok()
+}
+
+/// Selects or atomically creates a secure `0o700` runtime directory under `base_tmp`.
+/// Rejects symlinks, foreign ownership, and group/world-accessible directories without TOCTOU races.
+pub fn ensure_secure_runtime_dir_in(
+    base_tmp: &std::path::Path,
+    existing: Option<&str>,
+) -> std::io::Result<std::path::PathBuf> {
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+
+    let uid = nix::unistd::getuid().as_raw();
+    if let Some(dir) = existing {
+        let p = std::path::Path::new(dir);
+        if validate_runtime_dir(p, uid) {
+            return Ok(p.to_path_buf());
+        }
+    }
+
+    let fallback = base_tmp.join(format!("termway-runtime-{}", uid));
+    let created = match std::fs::DirBuilder::new().mode(0o700).create(&fallback) {
+        Ok(()) => true,
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => false,
+        Err(_) => false,
+    };
+    if created {
+        let _ = std::fs::set_permissions(&fallback, std::fs::Permissions::from_mode(0o700));
+    }
+    if validate_runtime_dir(&fallback, uid) {
+        return Ok(fallback);
+    }
+
+    // Pre-planted unsafe path (e.g. symlink / wrong owner / permissive mode): use randomized 0o700 dir.
+    let tmp_dir = tempfile::Builder::new()
+        .prefix(&format!("termway-runtime-{}-", uid))
+        .tempdir_in(base_tmp)?;
+    let safe_path = tmp_dir.keep();
+    std::fs::set_permissions(&safe_path, std::fs::Permissions::from_mode(0o700))?;
+    Ok(safe_path)
+}
+
 /// In raw mode, `\n` alone does not return to line beginning, so log with CRLF.
 pub fn log_line(msg: impl AsRef<str>) {
     let log_path = if let Ok(path) = std::env::var("TERMWAY_DEBUG_LOG") {
@@ -78,11 +185,7 @@ pub fn log_line(msg: impl AsRef<str>) {
     };
 
     if let Some(path) = log_path {
-        if let Ok(mut file) = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(path)
-        {
+        if let Ok(mut file) = open_private_write(&path, true) {
             let _ = writeln!(file, "{}", msg.as_ref());
         }
     }
@@ -91,72 +194,12 @@ pub fn log_line(msg: impl AsRef<str>) {
 /// Ensures that `XDG_RUNTIME_DIR` is set to an existing, writable directory with 0700 permissions.
 /// When running under `sudo` or minimal container environments, `XDG_RUNTIME_DIR` is often unset or invalid.
 pub fn ensure_xdg_runtime_dir() {
-    use std::os::unix::fs::PermissionsExt;
-
-    let needs_fallback = match std::env::var("XDG_RUNTIME_DIR") {
-        Ok(dir) => {
-            let path = std::path::Path::new(&dir);
-            if !path.is_dir() {
-                true
-            } else {
-                // Check if writable by creating/checking a test file
-                let test_file = path.join(".termway_runtime_test");
-                match std::fs::OpenOptions::new()
-                    .create(true)
-                    .truncate(true)
-                    .write(true)
-                    .open(&test_file)
-                {
-                    Ok(_) => {
-                        let _ = std::fs::remove_file(test_file);
-                        false
-                    }
-                    Err(_) => true,
-                }
-            }
-        }
-        Err(_) => true,
-    };
-
-    if needs_fallback {
-        let uid = nix::unistd::getuid().as_raw();
-        let fallback_dir = format!("/tmp/termway-runtime-{}", uid);
-        let path = std::path::Path::new(&fallback_dir);
-
-        // Check if existing path is safe (not a symlink, owned by current user)
-        let is_safe = if path.exists() {
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::MetadataExt;
-                if let Ok(meta) = std::fs::symlink_metadata(path) {
-                    meta.is_dir() && meta.uid() == uid && !meta.file_type().is_symlink()
-                } else {
-                    false
-                }
-            }
-            #[cfg(not(unix))]
-            {
-                path.is_dir()
-            }
-        } else {
-            std::fs::create_dir_all(path).is_ok()
-        };
-
-        if is_safe {
-            // Secure permissions to 0700 (owner read/write/execute only, required by Wayland specs)
-            let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700));
-            std::env::set_var("XDG_RUNTIME_DIR", &fallback_dir);
-            log_line(format!(
-                "[termway] Using fallback XDG_RUNTIME_DIR={}",
-                fallback_dir
-            ));
-        } else if let Ok(tmp_dir) = tempfile::Builder::new()
-            .prefix(&format!("termway-runtime-{}-", uid))
-            .tempdir()
-        {
-            let safe_path = tmp_dir.keep();
-            let _ = std::fs::set_permissions(&safe_path, std::fs::Permissions::from_mode(0o700));
-            let path_str = safe_path.to_string_lossy().to_string();
+    let existing = std::env::var("XDG_RUNTIME_DIR").ok();
+    if let Ok(safe_path) =
+        ensure_secure_runtime_dir_in(std::path::Path::new("/tmp"), existing.as_deref())
+    {
+        let path_str = safe_path.to_string_lossy().to_string();
+        if existing.as_deref() != Some(path_str.as_str()) {
             std::env::set_var("XDG_RUNTIME_DIR", &path_str);
             log_line(format!(
                 "[termway] Using secure fallback XDG_RUNTIME_DIR={}",
@@ -226,8 +269,6 @@ pub fn write_xauthority_file(
     display_num: u32,
     cookie: &[u8; 16],
 ) -> std::io::Result<()> {
-    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-
     let mut host_buf = [0u8; 256];
     let hostname = if unsafe {
         libc::gethostname(
@@ -249,17 +290,7 @@ pub fn write_xauthority_file(
         b"localhost"
     };
     let data = encode_xauthority_entries(hostname, display_num, cookie);
-
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(path)?;
-    file.write_all(&data)?;
-    file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
-    Ok(())
+    write_private_file(path, &data)
 }
 
 /// Returns candidate X11 display numbers in `10..=64` that have neither a lock file

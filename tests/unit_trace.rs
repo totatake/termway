@@ -589,3 +589,37 @@ fn test_gzip_rfc1952_fallback_framing_and_decompress() {
 
     ring::reset_rings();
 }
+
+#[test]
+fn test_dump_to_file_private_permissions_and_symlink_rejection() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let _lock = TRACE_TEST_MUTEX.lock().unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let out_path = tmp.path().join("trace.json");
+
+    trace::init(true, true, 16);
+    trace::slice(
+        ThreadRole::Main,
+        EventId::Render,
+        trace::now_us(),
+        10,
+        1,
+        1,
+        320,
+        240,
+    );
+    dump_to_file(out_path.to_str().unwrap()).unwrap();
+    let mode = std::fs::metadata(&out_path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o600);
+
+    let real_file = tmp.path().join("keep.txt");
+    std::fs::write(&real_file, b"untouched").unwrap();
+    let link_path = tmp.path().join("trace.link.json");
+    std::os::unix::fs::symlink(&real_file, &link_path).unwrap();
+    let err = dump_to_file(link_path.to_str().unwrap()).unwrap_err();
+    assert_eq!(err.raw_os_error(), Some(libc::ELOOP));
+    assert_eq!(std::fs::read(&real_file).unwrap(), b"untouched");
+
+    ring::reset_rings();
+}

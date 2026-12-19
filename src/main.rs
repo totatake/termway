@@ -49,7 +49,7 @@ OPTIONS:
     --no-gpu                  Disable GPU/dmabuf mode (keep default CPU Pixman renderer)
     --gpu-device <PATH>       Override DRM render node path (e.g. /dev/dri/renderD128)
     --trace                   Enable zero-allocation timeline tracing (Chrome Trace JSON)
-    --trace-file <PATH>       Output path for trace JSON (supports .gz; default: /tmp/termway_trace.json)
+    --trace-file <PATH>       Output path for trace JSON (supports .gz; default: $XDG_RUNTIME_DIR/termway_trace-<pid>.json)
     --trace-buffer <N>        Per-thread trace ring capacity (e.g. 64k, 256k, 1m; default: 65536)
     --trace-flush-secs <N>    Rotate trace snapshots every N seconds (default: 0 = disabled)
     --trace-no-input          Disable input event tracing to prevent buffer overflow
