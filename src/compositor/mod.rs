@@ -53,15 +53,6 @@ pub const MAX_DISPLAY_HEIGHT: u32 = 4320;
 /// Maximum buffered bytes while waiting for a Bracketed Paste closing sequence (`\x1b[201~`).
 const MAX_PASTE_BUFFER_BYTES: usize = 1024 * 1024;
 
-/// Writes the cell-size query. The write thread holds the same stdout lock for a whole
-/// frame, so the query lands between two frames, never inside a kitty APC.
-fn send_cell_size_query() {
-    use std::io::Write;
-    let mut out = io::stdout().lock();
-    let _ = out.write_all(crate::terminal::CELL_SIZE_QUERY);
-    let _ = out.flush();
-}
-
 /// The frame for a terminal of `requested` size: the pixel size clamped to the cell grid and
 /// the display limits, over the image rows `backend` draws (`TerminalBackend::image_rows`),
 /// or the frame stops matching the cell grid. `None` when the applied grid and physical
@@ -827,8 +818,12 @@ impl TermwayCompositor {
                     self.cell_query.on_winch(std::time::Instant::now());
                 }
             }
+            // The write thread drains the control queue between two frames, so the query
+            // never lands inside a kitty APC and the main loop never waits on stdout.
             if self.cell_query.poll(std::time::Instant::now()) {
-                send_cell_size_query();
+                self.backend
+                    .control_sender()
+                    .send(crate::terminal::CELL_SIZE_QUERY.to_vec());
             }
 
             if let Some(ref err) = self.state.xwayland_error {
