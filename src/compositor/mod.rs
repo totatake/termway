@@ -63,9 +63,9 @@ fn send_cell_size_query() {
 }
 
 /// The frame for a terminal of `requested` size: the pixel size clamped to the cell grid and
-/// the display limits, over the image rows `backend` draws (`reserve_bottom_row`), or the
-/// frame stops matching the cell grid. `None` when the applied grid and physical pixels, and
-/// the cell `backend` draws, all match: a cell change alone is a new frame.
+/// the display limits, over the image rows `backend` draws (`TerminalBackend::image_rows`),
+/// or the frame stops matching the cell grid. `None` when the applied grid and physical
+/// pixels, and the cell `backend` draws, all match: a cell change alone is a new frame.
 pub fn next_frame_size(
     backend: &TerminalBackend,
     (cols, rows): (u16, u16),
@@ -86,8 +86,7 @@ pub fn next_frame_size(
             .min(max_grid_w)
             .clamp(320, MAX_DISPLAY_WIDTH)) as u16;
     }
-    let image_rows =
-        crate::backend::terminal::compute_image_rows(requested.rows, backend.reserve_bottom_row);
+    let image_rows = backend.image_rows(requested.rows);
     let raw_h = (image_rows as u32).saturating_mul(requested.cell_height_px as u32);
     let height = if backend.is_sixel() {
         raw_h / 6 * 6
