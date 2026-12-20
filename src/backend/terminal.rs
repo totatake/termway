@@ -27,7 +27,7 @@ struct RenderJob {
 }
 
 #[inline]
-fn compute_image_rows(term_rows: u16, reserve_bottom_row: bool) -> u16 {
+pub(crate) fn compute_image_rows(term_rows: u16, reserve_bottom_row: bool) -> u16 {
     if reserve_bottom_row {
         term_rows.saturating_sub(1).max(1)
     } else {
@@ -1541,6 +1541,12 @@ impl TerminalBackend {
 
     pub fn term_size(&self) -> TerminalSize {
         self.term_size
+    }
+
+    /// Number of terminal rows the backend draws into a frame, after reserving the bottom row
+    /// when configured.
+    pub fn image_rows(&self, term_rows: u16) -> u16 {
+        compute_image_rows(term_rows, self.reserve_bottom_row)
     }
 
     pub fn output_fd(&self) -> RawFd {

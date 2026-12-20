@@ -272,11 +272,10 @@ impl TermwayCompositor {
             .clamp(320, MAX_DISPLAY_WIDTH);
         // The bottom row is kept for the taskbar (and, with Sixel, to avoid scrolling);
         // without the WM and with Kitty graphics (C=1, cursor never moves) it is usable too.
-        let avail_rows = if config.enable_wm || config.use_sixel || config.virtual_size.is_some() {
-            term_size.rows.saturating_sub(1).max(1)
-        } else {
-            term_size.rows.max(1)
-        };
+        let reserve_bottom_row =
+            config.enable_wm || config.use_sixel || config.virtual_size.is_some();
+        let avail_rows =
+            crate::backend::terminal::compute_image_rows(term_size.rows, reserve_bottom_row);
         let raw_h = avail_rows as u32 * term_size.cell_height_px as u32;
         let height = if let Some(h) = config.height {
             h.clamp(240, MAX_DISPLAY_HEIGHT)
@@ -552,8 +551,7 @@ impl TermwayCompositor {
         }
         backend.set_jpeg_subsampling(config.jpeg_subsampling);
         backend.set_sixel_palette_mode(config.sixel_palette);
-        backend.reserve_bottom_row =
-            config.enable_wm || config.use_sixel || config.virtual_size.is_some();
+        backend.reserve_bottom_row = reserve_bottom_row;
         if config.hud {
             backend.set_hud_enabled(true);
         }
@@ -1565,12 +1563,7 @@ impl TermwayCompositor {
                 .min(max_grid_w)
                 .clamp(320, MAX_DISPLAY_WIDTH)) as u16;
         }
-        let avail_rows =
-            if self.state.enable_wm || self.backend.is_sixel() || self.state.is_virtual_panning() {
-                new_size.rows.saturating_sub(1).max(1)
-            } else {
-                new_size.rows.max(1)
-            };
+        let avail_rows = self.backend.image_rows(new_size.rows);
         let raw_h = (avail_rows as u32).saturating_mul(new_size.cell_height_px as u32);
         if self.backend.is_sixel() {
             new_size.height_px = ((raw_h / 6 * 6).clamp(240, MAX_DISPLAY_HEIGHT)) as u16;
@@ -1890,12 +1883,7 @@ impl TermwayCompositor {
     }
 
     fn dispatch_mouse_event(&mut self, ev: &crate::protocol::MouseEvent) {
-        let avail_rows =
-            if self.state.enable_wm || self.backend.is_sixel() || self.state.is_virtual_panning() {
-                self.term_rows.saturating_sub(1).max(1)
-            } else {
-                self.term_rows.max(1)
-            };
+        let avail_rows = self.backend.image_rows(self.term_rows);
         let cell_w = self.renderer.width() as f64 / self.term_cols.max(1) as f64;
 
         let (taskbar_col, is_bottom_row) = if self.state.pixel_mouse {

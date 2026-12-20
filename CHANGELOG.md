@@ -5,6 +5,11 @@ All notable changes to **termway** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- **Mouse Y Offset With `--virtual-size` (Cell Mouse)**: With `--virtual-size` that did not exceed the viewport (or after the terminal grew past it), without `--wm` and using Kitty graphics with cell mouse tracking, the backend reserved the bottom terminal row (`reserve_bottom_row`) but the frame height on resize and the cell mouse conversion reserved it only while `is_virtual_panning()` was true, so the mouse used a shorter cell than the frame and the pointer landed higher than the clicked row, by up to almost a cell near the bottom. Both now use the same image rows as the backend (`TerminalBackend::image_rows`) in [`src/compositor/mod.rs`](src/compositor/mod.rs); covered by [`tests/unit_compositor.rs`](tests/unit_compositor.rs).
+
 ## [0.31.3] - 2026-12-19
 
 ### Fixed
