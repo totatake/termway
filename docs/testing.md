@@ -165,3 +165,24 @@ flowchart LR
 | `tests/unit_pipeline.rs` | 10 | Double-Buffering パイプライン検証 (PIP-003〜005): 順序保証・エンコード後非欠落 (INV-1)、人工遅延下でのパイプライン並列性 (PIP-004)、シャットダウン安全性・冪等 `shutdown()`・同期描画ブラケット `?2026` 整合性 (INV-5)、制御キュー (`TerminalControlSender`) による OSC 2/22/52 出力、書込タイムアウト時の `write_errors` 計上・終了保証、`TERMWAY_PIPELINE=serial` フォールバック、`set_kitty_transparent` による部分オーバーレイ無効化とタイル転送（ADR-0010：整列フレームは画像 ID 16 以上のタイルのみで、小さな更新は触れたタイルだけ。非整列フレームは `i=1` のみ。直列パイプラインも同じ）、透過モードの `needs_clear` 接頭辞が `a=d` を含まず全タイルを再送することの検証、セルサイズだけの変更（フォント変更、FR-48）で全タイルを再送し各タイルが新しいセルにちょうど一致することの検証 |
 | `tests/unit_gpu_dmabuf.rs` | 9 | GPU/dmabuf 機能プローブ安全性、線形 `Argb8888`/`Xrgb8888`/`Abgr8888` + `Y_INVERT` dmabuf リードバック＆バッファ容量再利用、`memfd` 切り詰め時の非 `SIGBUS` エラー、非 DRM 通常ファイル/FIFO の即時拒否、`i32`/オーバーフロー境界検証、LRU キャッシュ上限追い出し、既定 CPU モード時の `DmabufGlobal` 非公開および `--gpu` オプトイン・フォールバック、CLI > Env > `config.toml` 優先順位検証 |
 | `tests/perf_pipeline.rs` | 3 | パイプライン段別ベンチマーク検証、JPEG 1080p スカラー vs AVX2/NEON SIMD 速度比ベンチマーク、Kitty 1080p ローカル転送 (`o=z` vs `f=32` vs `t=s` SHM) 比較ベンチマーク |
+| `tests/perf_terminal_profiles.rs` | 2 | 端末プロファイル（Local Kitty SHM / SSH Kitty zlib / SSH WezTerm `p=` 省略 / Kitty 透過タイル / SSH Kitty JPEG / Sixel rgb332 / Sixel adaptive）× 実利用ワークロード（IDE 入力＋ステータスバー / ブラウザスクロール / ウィンドウ内動画 / 全画面再描画）の Damage・Encode 平均/p95/p99・KB/frame・30fps 換算 Mbps 計測マトリクス（決定論的アサーション: WezTerm の `p=` 非送出・疎更新 ≪ 全画面・SHM < zlib・動画で JPEG < zlib・透過タイルの差分再送）、および実 `TerminalBackend`（Encode + Write スレッド・`writev`）を無制限／帯域制限（20〜50 Mbps）パイプへ流す E2E 計測（`?2026h`/`l` 整合 INV-5・書込エラー 0・描画＋ドロップ＝投入フレーム数） |
+
+### 3.1 端末プロファイル別性能計測の実行方法
+
+```bash
+# 表形式の計測結果を表示（CI でもフレークしない決定論的アサーションのみで合否判定）
+cargo test --release --test perf_terminal_profiles -- --nocapture
+
+# 解像度・反復回数の変更と JSON 保存（前後比較用）
+TERMWAY_BENCH_RES=1920x1080 TERMWAY_BENCH_ITERS=10 \
+TERMWAY_BENCH_JSON=/tmp/perf.json \
+  cargo test --release --test perf_terminal_profiles -- --nocapture
+# → /tmp/perf.json（エンコードマトリクス）と /tmp/perf.json.pipeline（バックエンドパイプライン）
+
+# ローカルにインストール済みの実端末（kitty / wezterm / ghostty / foot / xterm）を順に起動して
+# `termway --profile` を集計（GUI セッション必須。CI では実行しない）
+scripts/bench_terminals.sh --duration 12 --client glxgears
+
+# 今いる端末（例: Windows の WezTerm から SSH 接続した先）だけを計測。ホストにディスプレイ不要
+scripts/bench_terminals.sh --here --label wezterm-ssh --client xeyes
+```

@@ -5,6 +5,12 @@ All notable changes to **termway** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **Terminal-profile performance matrix** ([`tests/perf_terminal_profiles.rs`](tests/perf_terminal_profiles.rs)): benchmarks 7 terminal profiles (Local Kitty SHM, SSH Kitty zlib, SSH WezTerm without `p=`, Kitty transparent tiles, SSH Kitty JPEG, Sixel rgb332/adaptive) against 4 workloads (IDE typing, browser scroll, video in window, fullscreen redraw) and runs the real `TerminalBackend` over an unlimited or bandwidth-limited pipe. Prints Damage/Encode mean/p95/p99, KB/frame and Mbps@30fps; asserts only deterministic properties; `TERMWAY_BENCH_RES`, `TERMWAY_BENCH_ITERS` and `TERMWAY_BENCH_JSON` control resolution, iterations and JSON output.
+- [`scripts/bench_terminals.sh`](scripts/bench_terminals.sh): launches each locally installed terminal (kitty, wezterm, ghostty, foot, xterm) or runs in `--here` mode for SSH/headless hosts, running `termway --profile` in the foreground TTY process group (falling back to `./termway-bench/<timestamp>` when run outside the repo) and aggregating the profile JSON into a comparison table.
+
 ## [0.31.4] - 2026-12-21
 
 ### Fixed
