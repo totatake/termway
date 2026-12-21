@@ -5,11 +5,14 @@ All notable changes to **termway** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.31.4] - 2026-12-21
 
 ### Fixed
 - **Mouse Y Offset With `--virtual-size` (Cell Mouse)**: With `--virtual-size` that did not exceed the viewport (or after the terminal grew past it), without `--wm` and using Kitty graphics with cell mouse tracking, the backend reserved the bottom terminal row (`reserve_bottom_row`) but the frame height on resize and the cell mouse conversion reserved it only while `is_virtual_panning()` was true, so the mouse used a shorter cell than the frame and the pointer landed higher than the clicked row, by up to almost a cell near the bottom. Both now use the same image rows as the backend (`TerminalBackend::image_rows`) in [`src/compositor/mod.rs`](src/compositor/mod.rs); covered by [`tests/unit_compositor.rs`](tests/unit_compositor.rs).
 - **Cell Size Re-Query After SIGWINCH (Font Changes)**: After a font change in the host terminal (e.g. Ctrl+Shift+= in kitty) termway kept the old cell size, so the frame no longer matched the cell grid and the terminal scaled every `--transparent` tile on its own (seams between tiles, mostly inside Zellij). On SIGWINCH termway now applies the new grid with the current cell; once the SIGWINCHs stop for 150 ms (one query per window drag) it sends `\x1b[16t` again (not `\x1b[14t`, which reports the whole host window inside Zellij) between two frames through the backend's control queue (`TerminalControlSender`, so the main loop never waits on the stdout lock held by a slow frame write), and applies the reported cell to the frame, the damage tracker and the tile grid. One query at a time: while a cell reply is awaited (startup included, up to 5 s) the next re-query waits for the reply or the timeout; after a resize only the cell reply is accepted, and the first one closes the window. A cell forced with `--cell-size`, `TERMWAY_CELL_SIZE` or `config.toml` is never re-queried nor replaced. Known limits: a font change that keeps the same rows and columns sends no SIGWINCH and is applied on the next resize; a reply carries no query id, so a reply that arrives more than 5 s late is taken as the reply to the next query, and the cell stays old until the next SIGWINCH. Covered by [`tests/unit_terminal.rs`](tests/unit_terminal.rs), [`tests/unit_compositor.rs`](tests/unit_compositor.rs) and [`tests/unit_pipeline.rs`](tests/unit_pipeline.rs).
+
+### Changed
+- Bumped version to `0.31.4` and verified all 270 active tests (+ 1 ignored benchmark) across 20 Rust test suites.
 
 ## [0.31.3] - 2026-12-19
 

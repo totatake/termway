@@ -1,5 +1,5 @@
 Name:           termway
-Version:        0.31.3
+Version:        0.31.4
 Release:        1%{?dist}
 Summary:        In-terminal Wayland and X11 GUI bridge powered by Smithay
 
@@ -47,6 +47,9 @@ install -Dm0644 README.ja.md %{buildroot}%{_docdir}/%{name}/README.ja.md
 %{_bindir}/termway
 
 %changelog
+* Mon Dec 21 2026 termway developers <noreply@github.com> - 0.31.4-1
+- Align resize frame height and cell mouse Y coordinates with TerminalBackend::image_rows under --virtual-size, and re-query terminal cell size (\x1b[16t) via TerminalControlSender after debounced SIGWINCH for host font changes (v0.31.4)
+
 * Sat Dec 19 2026 termway developers <noreply@github.com> - 0.31.3-1
 - Restore X11-first Polkit authentication agent under Xauthority protection (fixing gparted/pkexec dialog cancellation on Ubuntu), replace blocking startup sleeps with non-blocking 500ms event-loop dispatch, and match Wayland Polkit windows by client PID (v0.31.3)
 

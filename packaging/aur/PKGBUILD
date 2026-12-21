@@ -1,6 +1,6 @@
 # Maintainer: termway developers <noreply@github.com>
 pkgname=termway
-pkgver=0.31.3
+pkgver=0.31.4
 pkgrel=1
 pkgdesc='In-terminal Wayland and X11 GUI bridge powered by Smithay'
 arch=('x86_64' 'aarch64')

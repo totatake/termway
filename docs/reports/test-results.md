@@ -6,33 +6,33 @@
 
 | 項目 | 値 |
 | :--- | :--- |
-| 対象バージョン | `v0.31.3` |
-| 実行日 | `2026-12-19` |
+| 対象バージョン | `v0.31.4` |
+| 実行日 | `2026-12-21` |
 | 実行コマンド | `cargo test --release --locked` |
-| 合計 | **254 passed / 0 failed / 1 ignored** |
+| 合計 | **270 passed / 0 failed / 1 ignored** |
 
 ## テストスイート別実行結果
 
 | テストターゲット | 通過 (Passed) | 失敗 (Failed) | 除外 (Ignored) | 所要時間 |
 | :--- | :---: | :---: | :---: | :---: |
-| `src/lib.rs` (unittests) | 8 | 0 | 0 | 0.02s |
+| `src/lib.rs` (unittests) | 8 | 0 | 0 | 0.01s |
 | `tests/integration_pipeline.rs` | 13 | 0 | 0 | 0.09s |
-| `tests/perf_pipeline.rs` | 3 | 0 | 0 | 0.43s |
-| `tests/system_e2e_gui.rs` | 2 | 0 | 0 | 0.01s |
-| `tests/unit_compositor.rs` | 60 | 0 | 0 | 0.04s |
+| `tests/perf_pipeline.rs` | 3 | 0 | 0 | 0.45s |
+| `tests/system_e2e_gui.rs` | 2 | 0 | 0 | 0.03s |
+| `tests/unit_compositor.rs` | 63 | 0 | 0 | 0.04s |
 | `tests/unit_config.rs` | 8 | 0 | 0 | 0.00s |
-| `tests/unit_damage_tracker.rs` | 10 | 0 | 0 | 0.00s |
+| `tests/unit_damage_tracker.rs` | 10 | 0 | 0 | 0.01s |
 | `tests/unit_gpu_dmabuf.rs` | 9 | 0 | 0 | 0.01s |
 | `tests/unit_jpeg_simd.rs` | 9 | 0 | 0 | 0.16s |
 | `tests/unit_keyboard.rs` | 9 | 0 | 0 | 0.00s |
 | `tests/unit_kitty_encoder.rs` | 28 | 0 | 0 | 0.07s |
-| `tests/unit_kitty_partial_overlays.rs` | 27 | 0 | 1 | 44.44s |
-| `tests/unit_pipeline.rs` | 9 | 0 | 0 | 0.32s |
-| `tests/unit_secret_bridge.rs` | 10 | 0 | 0 | 0.60s |
-| `tests/unit_session.rs` | 10 | 0 | 0 | 0.01s |
+| `tests/unit_kitty_partial_overlays.rs` | 27 | 0 | 1 | 44.34s |
+| `tests/unit_pipeline.rs` | 10 | 0 | 0 | 0.33s |
+| `tests/unit_secret_bridge.rs` | 10 | 0 | 0 | 0.61s |
+| `tests/unit_session.rs` | 10 | 0 | 0 | 0.03s |
 | `tests/unit_sgr_mouse.rs` | 7 | 0 | 0 | 0.00s |
 | `tests/unit_sixel_encoder.rs` | 9 | 0 | 0 | 0.02s |
-| `tests/unit_terminal.rs` | 7 | 0 | 0 | 0.00s |
+| `tests/unit_terminal.rs` | 19 | 0 | 0 | 0.00s |
 | `tests/unit_trace.rs` | 10 | 0 | 0 | 0.00s |
 | `tests/unit_vectored.rs` | 6 | 0 | 0 | 0.15s |
-| **合計 (20 スイート)** | **254** | **0** | **1** | — |
+| **合計 (20 スイート)** | **270** | **0** | **1** | — |
