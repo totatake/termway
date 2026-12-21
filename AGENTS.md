@@ -13,7 +13,7 @@ This file provides concise repository structure, build/test commands, and archit
 - `src/protocol/` — Kitty (`kitty.rs`), Sixel (`sixel.rs`), pure-Rust SIMD JPEG (`jpeg.rs`, `jpeg_simd/{mod,avx2,neon}.rs`), SGR mouse (`sgr_mouse.rs`), Kitty keyboard (`keyboard.rs`)
 - `src/backend/` — Double-buffered async encode/write threads & `writev` scatter-gather I/O (`terminal.rs`, `vectored.rs`)
 - `src/session/` — Hybrid D-Bus session routing, Snap shim, Polkit, Secret Service bridge (`mod.rs`, `secret_bridge.rs`)
-- `src/terminal/` — Raw mode RAII guard, terminal capability query, winsize, text sanitization (`raw.rs`, `query.rs`, `winsize.rs`, `sanitize.rs`)
+- `src/terminal/` — Raw mode RAII guard, terminal capability query, winsize, cell-size re-query after SIGWINCH, text sanitization (`raw.rs`, `query.rs`, `winsize.rs`, `cell_query.rs`, `sanitize.rs`)
 - `src/trace/` — Zero-allocation 32B ring-buffer timeline tracer & Chrome Trace JSON writer (`event.rs`, `frame.rs`, `ring.rs`, `writer.rs`)
 - `tests/` — Unit (`unit_*.rs`), integration (`integration_pipeline.rs`), E2E (`system_e2e_gui.rs`), benchmarks (`perf_pipeline.rs`), `gui_test_driver.py`
 - `scripts/` — `setup_cross_aarch64.sh`, demo GIF recording (`record_demo_gif.*`)

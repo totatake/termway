@@ -120,6 +120,17 @@ impl TerminalSize {
         }
     }
 
+    /// The same grid with another cell size, and the pixel size it spans.
+    pub fn with_cell(self, cell_width_px: u16, cell_height_px: u16) -> Self {
+        Self {
+            cell_width_px,
+            cell_height_px,
+            width_px: self.cols.saturating_mul(cell_width_px),
+            height_px: self.rows.saturating_mul(cell_height_px),
+            ..self
+        }
+    }
+
     /// Convert 1-indexed terminal cell coordinates (col, row) to pixel coordinates (x, y)
     /// within this terminal window.
     pub fn cell_to_pixel(&self, col: u16, row: u16) -> (u32, u32) {

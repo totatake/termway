@@ -1,6 +1,10 @@
 use smithay::reexports::wayland_server::Display;
+use std::os::fd::AsRawFd;
+use termway::backend::TerminalBackend;
 use termway::compositor::renderer::TermwayRenderer;
 use termway::compositor::state::TermwayState;
+use termway::compositor::{next_frame_size, MAX_DISPLAY_HEIGHT, MAX_DISPLAY_WIDTH};
+use termway::terminal::TerminalSize;
 
 #[test]
 fn test_compositor_state_init() {
@@ -3356,4 +3360,68 @@ fn test_mouse_dispatch_uses_backend_image_rows_without_panning() {
     // Bottom row reserved: row 23 -> y 450. Not reserved: row 24 -> y 470.
     run(true, 23);
     run(false, 24);
+}
+
+fn grid(cols: u16, rows: u16, cw: u16, ch: u16) -> TerminalSize {
+    TerminalSize {
+        cols,
+        rows,
+        width_px: cols * cw,
+        height_px: rows * ch,
+        cell_width_px: cw,
+        cell_height_px: ch,
+    }
+}
+
+/// A Kitty or Sixel backend of `size` writing to `/dev/null`. Bind it as `(_null, backend)`:
+/// the backend is dropped first, so the file stays open while its threads stop.
+fn null_backend(
+    size: TerminalSize,
+    reserve_bottom_row: bool,
+    sixel: bool,
+) -> (std::fs::File, TerminalBackend) {
+    let null = std::fs::OpenOptions::new()
+        .write(true)
+        .open("/dev/null")
+        .expect("open /dev/null");
+    let mut backend = TerminalBackend::with_output_fd(size, sixel, false, 75, null.as_raw_fd());
+    backend.reserve_bottom_row = reserve_bottom_row;
+    (null, backend)
+}
+
+/// The frame spans the image rows the backend draws: with the bottom row reserved (WM,
+/// Sixel, `--virtual-size`) the frame stays on the cell grid whether the desktop pans or not.
+#[test]
+fn test_next_frame_size_follows_the_backend_image_rows() {
+    let requested = grid(80, 24, 10, 20);
+    let size = |reserve, sixel| {
+        let (_null, backend) = null_backend(requested, reserve, sixel);
+        // Nothing applied yet: any size is a new frame.
+        let frame = next_frame_size(&backend, (0, 0), (0, 0), requested).expect("new frame");
+        (frame.width_px, frame.height_px)
+    };
+    assert_eq!(size(true, false), (800, 460));
+    assert_eq!(size(false, false), (800, 480));
+    // Sixel also rounds the height down to a multiple of 6.
+    assert_eq!(size(true, true), (800, 456));
+}
+
+/// A font change can keep the grid and the pixel size (here both clamped to the display
+/// limits): the cell the backend draws must still differ from the new one, or the tiles keep
+/// the old cell.
+#[test]
+fn test_next_frame_size_reacts_to_a_cell_change_alone() {
+    let applied = grid(1000, 300, 10, 20);
+    let (_null, backend) = null_backend(applied, true, false);
+    let physical = (MAX_DISPLAY_WIDTH, MAX_DISPLAY_HEIGHT);
+    assert_eq!(
+        next_frame_size(&backend, (1000, 300), physical, applied),
+        None,
+        "same grid, pixels and cell"
+    );
+
+    let after = next_frame_size(&backend, (1000, 300), physical, grid(1000, 300, 12, 24))
+        .expect("a cell change alone is a new frame");
+    assert_eq!((after.width_px as u32, after.height_px as u32), physical);
+    assert_eq!((after.cell_width_px, after.cell_height_px), (12, 24));
 }
