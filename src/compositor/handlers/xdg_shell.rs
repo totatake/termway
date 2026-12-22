@@ -277,6 +277,10 @@ impl XdgShellHandler for TermwayState {
         self.focus_top_window();
         self.dirty = true;
     }
+
+    fn popup_destroyed(&mut self, _surface: PopupSurface) {
+        self.dirty = true;
+    }
 }
 
 impl TermwayState {
