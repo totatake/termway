@@ -1223,7 +1223,8 @@ pub fn dispatch_mouse_event(
                     .v120(axis, v120);
                 pointer.axis(state, frame);
                 pointer.frame(state);
-                state.dirty = true;
+                // No redraw here: nothing termway draws has changed yet, and the client's commit
+                // requests one if it scrolls.
                 return;
             }
 
@@ -1233,7 +1234,6 @@ pub fn dispatch_mouse_event(
                     start_viewport: (state.viewport_x, state.viewport_y),
                 };
                 state.update_cursor_shape("grabbing");
-                state.dirty = true;
                 return;
             }
 
@@ -1362,7 +1362,6 @@ pub fn dispatch_mouse_event(
                     ));
                     if let Some(win) = state.wm.get(id) {
                         win.close();
-                        state.dirty = true;
                     }
                     return;
                 }
@@ -1566,7 +1565,6 @@ pub fn dispatch_mouse_event(
                     pointer.frame(state);
                 }
                 state.update_cursor_shape("default");
-                state.dirty = true;
                 return;
             }
 
