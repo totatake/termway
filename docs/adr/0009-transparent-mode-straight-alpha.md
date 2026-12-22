@@ -31,6 +31,7 @@ termway はデスクトップ背景を不透明な灰色（`0.08, 0.08, 0.10, 1.
 
 ### 2.3 非乗算アルファへのインプレース変換
 * フレーム末尾（装飾・インジケータ・スプラッシュの描画後）で、`unpremultiply_rgba_in_place` が Pixman バッファを非乗算 RGBA へその場で変換する（$c' = \min(255, \lfloor (c \cdot 255 + a/2) / a \rfloor)$）。アルファ 0 と 255 のピクセルは変換を省略する。除算はコンパイル時に生成する 256×256 の静的テーブル `UNPREMULTIPLY`（64 KiB、ヒープ確保なし）の参照に置き換え、1920x1080 でピクセルの 68% が半透明のフレームの変換時間を約 5.2ms から約 1.3ms に短縮した。
+* 変換は SIMD カーネルで行う（FR-50、2026-12-22 追記）。x86_64 では AVX2 と FMA を実行時に検出して 8 ピクセルずつ、aarch64 では NEON で 4 ピクセルずつ、$\lfloor (c \cdot 255 + \lfloor a/2 \rfloor) \cdot (1/a) + 0.001 \rfloor$ を `f32` で計算し、255 に制限する。商が 256 未満の範囲では `f32` の誤差は $10^{-4}$ 未満で、整数でない商と次の整数との差は $1/254$ 以上あるため、結果はテーブルとバイト単位で一致する。グループ内の全ピクセルがアルファ 0 / 255 なら省略し、混在するグループではそのピクセルだけ元の値を残す。テーブルは非対応 CPU と端数のピクセルに使う。半透明テーマの実フレーム（2560x1312、ピクセルの約 91% が半透明）の変換時間は約 3.2ms から約 1.3ms に短縮した（AMD EPYC Genoa。NEON の速度は実機で未計測）。
 * 毎フレーム画面全体をクリアしてから描画するため、同じピクセルが 2 回変換されることはなく、インプレース変換は安全である。追加バッファは確保しない。
 * 変換はレンダラ（`TermwayRenderer::render`）で行うため、Kitty の全転送経路（zlib `o=z`、`--no-compress`、SHM `t=s`）と F12 スクリーンショット（PNG は非乗算 RGBA）が同じ非乗算ピクセルを受け取る。
 
@@ -70,6 +71,7 @@ termway はデスクトップ背景を不透明な灰色（`0.08, 0.08, 0.10, 1.
 ## 5. 検証 (Verification)
 
 * `tests/unit_compositor.rs::test_unpremultiply_rgba_in_place`: アルファ 0 / 255 のピクセルが変化しないこと、半透明ピクセルの変換値、不正な乗算済み値（$c > a$）の 255 への飽和、全アルファ（1〜254）× 全色値でのテーブル値と丸め付き除算の完全一致、往復誤差が量子化誤差以内であることを検証する。
+* `tests/unit_compositor.rs::test_unpremultiply_simd_groups_match_the_table`: SIMD カーネルの出力がテーブルの式と一致することを、全アルファ × 全色値（3 チャンネルとも異なる値、8 ピクセルグループの全レーン）、アルファ 0 / 255 / 半透明の全 6,561 配置、0〜17 ピクセルと端数バイト（範囲外のバイトが変化しないこと）で検証する。
 * `tests/unit_compositor.rs::test_transparent_render_clears_to_alpha_zero`: 既定では全ピクセルが不透明、透過モードではデスクトップとサーフェスのないウィンドウ本体がアルファ 0、SSD 装飾が不透明で、アルファが 0 か 255 以外にならないことを検証する。
 * `tests/unit_config.rs::test_transparent_precedence_cli_file_default`: デフォルト `false`、ファイル > デフォルト、CLI (`--transparent` / `--no-transparent`) > ファイルの優先順位と参照元、型不一致（`transparent = 1`）のエラーを検証する。
 * `tests/unit_compositor.rs::test_transparent_surfaceless_window_does_not_punch_through_windows_below`: 最初のバッファが届く前のウィンドウが、下にあるウィンドウの不透明なピクセルをアルファ 0 にしないことを検証する。

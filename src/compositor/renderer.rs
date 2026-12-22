@@ -30,7 +30,7 @@ use crate::error::TermwayError;
 const OPAQUE_BACKGROUND: Color32F = Color32F::new(0.08, 0.08, 0.10, 1.0);
 
 /// `UNPREMULTIPLY[a][c]` = round(c * 255 / a), clamped to 255. Built at compile time (64 KiB)
-/// so the per-frame conversion does table lookups instead of three divisions per pixel.
+/// so the scalar conversion does table lookups instead of three divisions per pixel.
 static UNPREMULTIPLY: [[u8; 256]; 256] = {
     let mut table = [[0u8; 256]; 256];
     let mut a = 1;
@@ -48,7 +48,102 @@ static UNPREMULTIPLY: [[u8; 256]; 256] = {
 
 /// Converts premultiplied RGBA pixels (Pixman's native layout) to straight RGBA in place,
 /// as Kitty `f=32` expects. Fully transparent and fully opaque pixels are left untouched.
+/// The SIMD kernels write the same bytes as the table.
 pub fn unpremultiply_rgba_in_place(pixels: &mut [u8]) {
+    #[cfg(target_arch = "x86_64")]
+    if std::is_x86_feature_detected!("avx2") && std::is_x86_feature_detected!("fma") {
+        // SAFETY: the CPU supports AVX2 and FMA.
+        unsafe { unpremultiply_avx2(pixels) };
+        return;
+    }
+    #[cfg(target_arch = "aarch64")]
+    // SAFETY: NEON is part of the aarch64 baseline.
+    unsafe {
+        unpremultiply_neon(pixels)
+    };
+    #[cfg(not(target_arch = "aarch64"))]
+    unpremultiply_table(pixels);
+}
+
+/// Added to c * 255 / a before truncating. The f32 quotient is off by less than 1e-4 below 256,
+/// and an exact quotient that is not an integer is at least 1/254 below the next one.
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+const UNPREMULTIPLY_EPSILON: f32 = 0.001;
+
+/// Converts 8 pixels at a time.
+///
+/// # Safety
+/// The CPU must support AVX2 and FMA.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2,fma")]
+unsafe fn unpremultiply_avx2(pixels: &mut [u8]) {
+    use std::arch::x86_64::*;
+    let max = _mm256_set1_epi32(255);
+    let one = _mm256_set1_ps(1.0);
+    let epsilon = _mm256_set1_ps(UNPREMULTIPLY_EPSILON);
+
+    let (chunks, tail) = pixels.as_chunks_mut::<32>();
+    for chunk in chunks {
+        let ptr = chunk.as_mut_ptr() as *mut __m256i;
+        let v = _mm256_loadu_si256(ptr);
+        let a = _mm256_srli_epi32::<24>(v);
+        let keep = _mm256_or_si256(
+            _mm256_cmpeq_epi32(a, _mm256_setzero_si256()),
+            _mm256_cmpeq_epi32(a, max),
+        );
+        if _mm256_movemask_epi8(keep) == -1 {
+            continue;
+        }
+        let inv = _mm256_div_ps(one, _mm256_cvtepi32_ps(a));
+        let half = _mm256_srli_epi32::<1>(a);
+        let mut out = _mm256_slli_epi32::<24>(a);
+        for shift in [0, 8, 16] {
+            let shift = _mm_cvtsi32_si128(shift);
+            let c = _mm256_and_si256(_mm256_srl_epi32(v, shift), max);
+            let c255 = _mm256_sub_epi32(_mm256_slli_epi32::<8>(c), c);
+            let num = _mm256_cvtepi32_ps(_mm256_add_epi32(c255, half));
+            let q = _mm256_cvttps_epi32(_mm256_fmadd_ps(num, inv, epsilon));
+            out = _mm256_or_si256(out, _mm256_sll_epi32(_mm256_min_epi32(q, max), shift));
+        }
+        // Alpha 0 divides by zero: `keep` also discards those lanes.
+        _mm256_storeu_si256(ptr, _mm256_blendv_epi8(out, v, keep));
+    }
+    unpremultiply_table(tail);
+}
+
+/// Converts 4 pixels at a time.
+#[cfg(target_arch = "aarch64")]
+unsafe fn unpremultiply_neon(pixels: &mut [u8]) {
+    use std::arch::aarch64::*;
+    let max = vdupq_n_u32(255);
+    let one = vdupq_n_f32(1.0);
+    let epsilon = vdupq_n_f32(UNPREMULTIPLY_EPSILON);
+
+    let (chunks, tail) = pixels.as_chunks_mut::<16>();
+    for chunk in chunks {
+        let ptr = chunk.as_mut_ptr();
+        let v = vreinterpretq_u32_u8(vld1q_u8(ptr));
+        let a = vshrq_n_u32::<24>(v);
+        let keep = vorrq_u32(vceqzq_u32(a), vceqq_u32(a, max));
+        if vminvq_u32(keep) == u32::MAX {
+            continue;
+        }
+        let inv = vdivq_f32(one, vcvtq_f32_u32(a));
+        let half = vshrq_n_u32::<1>(a);
+        let mut out = vshlq_n_u32::<24>(a);
+        for shift in [0, 8, 16] {
+            let c = vandq_u32(vshlq_u32(v, vdupq_n_s32(-shift)), max);
+            let num = vcvtq_f32_u32(vmlaq_n_u32(half, c, 255));
+            let q = vcvtq_u32_f32(vfmaq_f32(epsilon, num, inv));
+            out = vorrq_u32(out, vshlq_u32(vminq_u32(q, max), vdupq_n_s32(shift)));
+        }
+        // Alpha 0 divides by zero: `keep` also discards those lanes.
+        vst1q_u8(ptr, vreinterpretq_u8_u32(vbslq_u32(keep, v, out)));
+    }
+    unpremultiply_table(tail);
+}
+
+fn unpremultiply_table(pixels: &mut [u8]) {
     for px in pixels.as_chunks_mut::<4>().0 {
         let a = px[3];
         if a == 0 || a == 255 {

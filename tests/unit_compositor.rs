@@ -3083,6 +3083,69 @@ fn test_unpremultiply_rgba_in_place() {
     }
 }
 
+/// The test above converts one pixel per call, so it only covers the table: the SIMD kernels need
+/// whole groups (8 pixels on AVX2, 4 on NEON). Colors are never all zero, so a kernel that writes
+/// to a pixel it must keep is caught.
+#[test]
+fn test_unpremultiply_simd_groups_match_the_table() {
+    use termway::compositor::renderer::unpremultiply_rgba_in_place;
+
+    fn expected(px: [u8; 4]) -> [u8; 4] {
+        let a = px[3] as u32;
+        if a == 0 || a == 255 {
+            return px;
+        }
+        let c = |c: u8| ((c as u32 * 255 + a / 2) / a).min(255) as u8;
+        [c(px[0]), c(px[1]), c(px[2]), px[3]]
+    }
+    fn check(pixels: &[[u8; 4]], what: &str) {
+        let mut got = pixels.concat();
+        unpremultiply_rgba_in_place(&mut got);
+        for (i, (got, px)) in got.as_chunks::<4>().0.iter().zip(pixels).enumerate() {
+            assert_eq!(*got, expected(*px), "{what}: pixel {i}, input {px:?}");
+        }
+    }
+    // Three different channels, so a swap between them is caught.
+    let pixel = |a: u8, c: u8| [c, 255 - c, c ^ 0x5a, a];
+
+    // Every (alpha, channel) pair in every lane, in groups of one alpha and of mixed alphas.
+    let by_alpha: Vec<_> = (0..=65535u16)
+        .map(|i| pixel((i >> 8) as u8, i as u8))
+        .collect();
+    let by_color: Vec<_> = (0..=65535u16)
+        .map(|i| pixel(i as u8, (i >> 8) as u8))
+        .collect();
+    for skip in 0..8 {
+        check(&by_alpha[skip..], "by alpha");
+        check(&by_color[skip..], "by color");
+    }
+
+    // Every arrangement of transparent, opaque and intermediate alphas in a group of 8.
+    let groups: Vec<_> = (0..3usize.pow(8) * 8)
+        .map(|i| {
+            let kind = i / 8 / 3usize.pow(i as u32 % 8) % 3;
+            let alpha = [0, 255, 1 + (i % 254) as u8][kind];
+            pixel(alpha, (i * 7) as u8)
+        })
+        .collect();
+    check(&groups, "mixed group");
+
+    // Every length up to 17 pixels, also with a partial last pixel: nothing outside whole pixels
+    // changes.
+    let source = by_color[1..20].concat();
+    for len in 0..=17 * 4 + 3 {
+        for start in 0..4 {
+            let mut got = source.clone();
+            unpremultiply_rgba_in_place(&mut got[start..start + len]);
+            let mut want = source.clone();
+            for px in want[start..start + len].as_chunks_mut::<4>().0 {
+                *px = expected(*px);
+            }
+            assert_eq!(got, want, "start {start}, {len} bytes");
+        }
+    }
+}
+
 #[test]
 fn test_transparent_render_clears_to_alpha_zero() {
     use smithay::utils::{Point, Size};
