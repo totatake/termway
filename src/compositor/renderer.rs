@@ -100,8 +100,7 @@ unsafe fn unpremultiply_avx2(pixels: &mut [u8]) {
         for shift in [0, 8, 16] {
             let shift = _mm_cvtsi32_si128(shift);
             let c = _mm256_and_si256(_mm256_srl_epi32(v, shift), max);
-            let c255 = _mm256_sub_epi32(_mm256_slli_epi32::<8>(c), c);
-            let num = _mm256_cvtepi32_ps(_mm256_add_epi32(c255, half));
+            let num = _mm256_cvtepi32_ps(_mm256_add_epi32(_mm256_mullo_epi32(c, max), half));
             let q = _mm256_cvttps_epi32(_mm256_fmadd_ps(num, inv, epsilon));
             out = _mm256_or_si256(out, _mm256_sll_epi32(_mm256_min_epi32(q, max), shift));
         }
