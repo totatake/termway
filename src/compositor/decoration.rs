@@ -65,15 +65,27 @@ pub fn decoration_bounds(
     const ROUNDING: i32 = 2;
     let x = |val: i32| scaled(val - viewport.x, scale);
     let y = |val: i32| scaled(val - viewport.y, scale);
-    let frame = window.frame_geometry();
-    let bounds = Rectangle::new(
-        (x(frame.loc.x) - ROUNDING, y(frame.loc.y) - ROUNDING).into(),
-        (
-            scaled(frame.size.w, scale) + 2 * ROUNDING,
-            scaled(frame.size.h, scale) + 2 * ROUNDING,
+    // Buttons and grip have a fixed size: they stick out of the frame of a narrow window.
+    let bounds = [
+        window.frame_geometry(),
+        window.close_button_geometry(),
+        window.maximize_button_geometry(),
+        window.minimize_button_geometry(),
+        window.resize_handle_geometry(),
+    ]
+    .map(|rect| {
+        Rectangle::new(
+            (x(rect.loc.x) - ROUNDING, y(rect.loc.y) - ROUNDING).into(),
+            (
+                scaled(rect.size.w, scale) + 2 * ROUNDING,
+                scaled(rect.size.h, scale) + 2 * ROUNDING,
+            )
+                .into(),
         )
-            .into(),
-    );
+    })
+    .into_iter()
+    .reduce(Rectangle::merge)
+    .unwrap_or_default();
     // The title font does not scale: below 1.0 the text is wider than the title bar.
     let titlebar = window.titlebar_geometry();
     let chars = window.title.chars().count().min(title_max_chars(window));

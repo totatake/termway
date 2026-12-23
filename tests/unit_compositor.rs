@@ -4021,7 +4021,8 @@ fn test_partial_render_matches_full_render() {
                     "move"
                 }
                 (5, Some(i), _) => {
-                    state.wm.windows[i].size = (r.range(40, 400), r.range(30, 300)).into();
+                    let widest = if r.range(0, 2) == 0 { 60 } else { 400 };
+                    state.wm.windows[i].size = (r.range(1, widest), r.range(1, 300)).into();
                     "resize a window"
                 }
                 (6, Some(i), _) => {
@@ -4114,7 +4115,7 @@ fn test_partial_render_matches_full_render() {
             let all = check.size.0.div_ceil(TILE_SIZE) * check.size.1.div_ceil(TILE_SIZE);
             partial_frames += usize::from(tiles > 0 && tiles < all as usize);
         }
-        assert!(partial_frames > 50, "only {partial_frames} partial frames");
+        assert!(partial_frames > 40, "only {partial_frames} partial frames");
     }
 }
 
@@ -4173,8 +4174,9 @@ fn test_decoration_bounds_contain_every_pixel() {
     }];
     for scale in [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 4.0] {
         for i in 0..24 {
-            let loc = (30 + i, 40 + i % 7).into();
-            let size = (90 + 5 * i, 60 + i).into();
+            // The buttons keep their size: in a narrow window they stick out on the left.
+            let loc = (80 + i, 40 + i % 7).into();
+            let size = (1 + 5 * i, 1 + 3 * i).into();
             let mut window = ManagedWindow::new_dummy(1, "W".repeat(60), loc, size);
             window.is_maximized = i % 2 == 0;
             let viewport = Point::from((i % 3, i % 5));

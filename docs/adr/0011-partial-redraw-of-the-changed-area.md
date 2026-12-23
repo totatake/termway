@@ -31,7 +31,7 @@
 ### 2.2 タイル集合による領域の表現
 * 変化した領域は `DamageTracker` と同じ 32x32 タイルの集合（`TileSet`）で表す。タイル集合から得られる矩形は互いに重ならないため、クリア・描画・アルファ変換を同じ矩形に限れば、どのピクセルも「クリア → 描画 → 変換」をちょうど 1 回ずつ通る。
 * `DamageTracker::track_damage_in` は、集合に含まれるタイルだけのハッシュを計算する。領域の外は前フレームと同一なので、返すダメージ矩形は全タイル走査と一致し、エンコーダへの入力（ADR-0006、ADR-0010）は変わらない。
-* 装飾とインジケータは、矩形ごとのキャンバスに描いてクリップする。装飾の描画範囲（`decoration_bounds`）は、丸め誤差と、`--scale` が 1 未満のときに枠からはみ出すタイトル文字（文字は拡大縮小されない）を含む。
+* 装飾とインジケータは、矩形ごとのキャンバスに描いてクリップする。装飾の描画範囲（`decoration_bounds`）は、枠だけでなく、狭いウィンドウで枠からはみ出す固定サイズのボタンとリサイズグリップ、丸め誤差、`--scale` が 1 未満のときに枠からはみ出すタイトル文字（文字は拡大縮小されない）を含む。
 
 ### 2.3 全画面の再描画に戻る条件
 * 最初のフレーム、端末のリサイズ、`needs_clear`、スケール・ビューポート・仮想デスクトップサイズの変更、描画エラーの直後。
@@ -87,7 +87,7 @@ AMD EPYC Genoa、1 コア、2570x1334 px での計測（2026-12-23）。
 
 * `tests/unit_compositor.rs::test_partial_render_matches_full_render`: 共有メモリの実サーフェスとバッファのないウィンドウに対する固定シードの操作列（開閉・移動・リサイズ・最小化・重なり順・タイトル・Shape・ポップアップ・IME HUD・パンニング・端末のリサイズ・スクリーンショット・最大 6 連続の commit）を、不透明・透過とスケール 0.5〜1.5 で実行し、各フレームのピクセルとダメージ矩形が別のレンダラによる全画面の再描画と一致すること、変化がなければ何も描かないことを検証する。
 * `tests/unit_compositor.rs::test_partial_render_of_scaled_surfaces`: スケール 0.25〜4 と `wp_viewporter` の切り出しで、1 px のダメージがタイル境界のどの位置にあっても全画面の再描画と一致することを検証する。
-* `tests/unit_compositor.rs::test_decoration_bounds_contain_every_pixel`: スケール 0.25〜4 で、装飾のピクセルがすべて `decoration_bounds` に含まれることを検証する。
+* `tests/unit_compositor.rs::test_decoration_bounds_contain_every_pixel`: スケール 0.25〜4 と幅 1 px からのウィンドウで、装飾のピクセルがすべて `decoration_bounds` に含まれることを検証する。
 * `tests/unit_compositor.rs::test_render_pacer_slows_down_idle_renders_only`: 変化のない描画が続いたときだけ間隔が空き、実フレームの間隔が変わらないことを検証する。
 * `tests/unit_damage_tracker.rs::test_tile_set_rects_cover_the_touched_tiles_once`・`test_track_damage_in_reads_only_the_area`: タイル集合の矩形が重ならずに領域を覆うこと、領域の外のタイルを走査しないこと、別の画面サイズの集合では全タイルを走査することを検証する。
 * 変更前のコードとの比較: 同じ固定シードの操作列 3,000 フレームで、全画面の再描画の出力が変更前とバイト単位で一致した。
