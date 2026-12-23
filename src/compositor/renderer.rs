@@ -23,7 +23,7 @@ smithay::render_elements! {
     Texture=TextureRenderElement<PixmanTexture>,
 }
 
-use super::decoration::{decoration_bounds, DecorationRenderer};
+use super::decoration::{decoration_bounds, scaled, DecorationRenderer};
 use super::state::TermwayState;
 use super::window::WindowSurface;
 use crate::display::{DamageRect, TileSet};
@@ -570,27 +570,11 @@ impl TermwayRenderer {
         let scale = state.scale;
         let vp_x = state.viewport_x;
         let vp_y = state.viewport_y;
-        let to_phys = |p: Point<i32, smithay::utils::Logical>| -> Point<i32, Physical> {
-            let sx = p.x - vp_x;
-            let sy = p.y - vp_y;
-            if (scale - 1.0).abs() < 1e-5 {
-                Point::from((sx, sy))
-            } else {
-                Point::from((
-                    (sx as f64 * scale).round() as i32,
-                    (sy as f64 * scale).round() as i32,
-                ))
-            }
+        let to_phys = |p: Point<i32, Logical>| -> Point<i32, Physical> {
+            Point::from((scaled(p.x - vp_x, scale), scaled(p.y - vp_y, scale)))
         };
-        let to_phys_size = |s: Size<i32, smithay::utils::Logical>| -> Size<i32, Physical> {
-            if (scale - 1.0).abs() < 1e-5 {
-                Size::from((s.w, s.h))
-            } else {
-                Size::from((
-                    (s.w as f64 * scale).round() as i32,
-                    (s.h as f64 * scale).round() as i32,
-                ))
-            }
+        let to_phys_size = |s: Size<i32, Logical>| -> Size<i32, Physical> {
+            Size::from((scaled(s.w, scale), scaled(s.h, scale)))
         };
 
         for (window_index, window) in state.wm.windows.iter().enumerate() {

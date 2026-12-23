@@ -42,7 +42,7 @@ pub struct DecorationRenderer {
 }
 
 /// Scales a logical length to physical pixels.
-fn scaled(val: i32, scale: f64) -> i32 {
+pub(super) fn scaled(val: i32, scale: f64) -> i32 {
     if (scale - 1.0).abs() < 1e-5 {
         val
     } else {
