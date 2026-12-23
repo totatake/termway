@@ -161,8 +161,8 @@ fn unpremultiply_table(pixels: &mut [u8]) {
 enum DrawOp {
     /// The visible surfaces of a tree, front to back, drawn only inside the clips.
     Surfaces(Vec<TermwayRenderElement>, Clips),
-    /// Opaque body of a window without a buffer.
-    Placeholder(Rectangle<i32, Physical>),
+    /// Background color: the whole screen, or the opaque body of a window without a buffer.
+    Fill(Rectangle<i32, Physical>),
     /// Server-side decorations of `state.wm.windows[window]`.
     Decorations {
         window: usize,
@@ -202,8 +202,21 @@ struct DrawItem {
     look: u64,
     /// Version of the content of the buffer.
     commit: CommitCounter,
-    /// Index of its `DrawOp`, and of its element in it.
+    /// Index of its `DrawOp`, and of its element in it. Only used when `commit` changes.
     source: (usize, usize),
+}
+
+impl DrawItem {
+    /// Item that does not show a buffer.
+    fn without_buffer(key: ItemKey, bounds: Rectangle<i32, Physical>, look: u64) -> Self {
+        Self {
+            key,
+            bounds,
+            look,
+            commit: CommitCounter::default(),
+            source: (0, 0),
+        }
+    }
 }
 
 fn hash_of(value: impl Hash) -> u64 {
@@ -218,7 +231,7 @@ fn hash_element(element: &TermwayRenderElement, clips: &Clips) -> u64 {
     [src.loc.x, src.loc.y, src.size.w, src.size.h]
         .map(f64::to_bits)
         .hash(&mut hasher);
-    std::mem::discriminant(&element.transform()).hash(&mut hasher);
+    element.transform().hash(&mut hasher);
     element.alpha().to_bits().hash(&mut hasher);
     for clip in clips.as_slice() {
         (clip.loc.x, clip.loc.y, clip.size.w, clip.size.h).hash(&mut hasher);
@@ -235,6 +248,19 @@ fn to_physical(rect: &DamageRect) -> Rectangle<i32, Physical> {
         (rect.x as i32, rect.y as i32).into(),
         (rect.width as i32, rect.height as i32).into(),
     )
+}
+
+/// Appends to `out` the parts of `rects` inside `clip`.
+fn clip_into(
+    out: &mut Vec<Rectangle<i32, Physical>>,
+    rects: &[DamageRect],
+    clip: Rectangle<i32, Physical>,
+) {
+    out.extend(
+        rects
+            .iter()
+            .filter_map(|r| to_physical(r).intersection(clip)),
+    );
 }
 
 /// Adds to `area` what the commits after `since` changed on the screen.
@@ -314,13 +340,15 @@ fn mark_changes(
     }
 }
 
-/// Settings that move or resize everything on the screen.
+/// What changes the whole screen at once.
 #[derive(Clone, Copy, PartialEq)]
 struct View {
     scale: f64,
     viewport: (i32, i32, u32, u32),
     desktop: (u32, u32),
     transparent: bool,
+    /// The splash or the IME HUD, which report no damage.
+    overlay: bool,
 }
 
 pub struct TermwayRenderer {
@@ -331,13 +359,12 @@ pub struct TermwayRenderer {
     width: u32,
     height: u32,
     transparent: bool,
-    /// `buffer` does not hold the frame described by `items`: the next one starts from scratch.
+    /// `buffer` does not hold the last frame: the next one starts from scratch.
     stale: bool,
+    /// View and items of the last frame.
     view: Option<View>,
-    /// The last frame had the splash or the IME HUD, which report no damage.
-    had_overlay: bool,
-    items: Vec<DrawItem>,
     previous_items: Vec<DrawItem>,
+    items: Vec<DrawItem>,
     area: TileSet,
     /// `area` as rectangles.
     rects: Vec<DamageRect>,
@@ -362,9 +389,8 @@ impl TermwayRenderer {
             transparent: false,
             stale: true,
             view: None,
-            had_overlay: false,
-            items: Vec::new(),
             previous_items: Vec::new(),
+            items: Vec::new(),
             area: TileSet::new(width, height),
             rects: Vec::new(),
             damage: Vec::new(),
@@ -537,7 +563,8 @@ impl TermwayRenderer {
         // 1. Collect the drawing steps, and the items they are made of.
         // Collect before creating `frame` to avoid multiple mutable borrows of `self.renderer`.
         self.items.clear();
-        let mut ops: Vec<DrawOp> = Vec::with_capacity(state.wm.windows.len() * 2);
+        let mut ops: Vec<DrawOp> = Vec::with_capacity(state.wm.windows.len() * 2 + 1);
+        ops.push(DrawOp::Fill(screen));
         let mut any_surface_elems = false;
 
         let scale = state.scale;
@@ -606,31 +633,22 @@ impl TermwayRenderer {
             // Opaque placeholder until the first buffer. In transparent mode a clear would
             // punch an alpha-0 hole through the windows below, so the body is left as is.
             if !has_surface && window.x11_shape.is_none() && !self.transparent {
-                self.items.push(DrawItem {
-                    key: ItemKey::Placeholder(window.id),
-                    bounds: win_clip,
-                    look: 0,
-                    commit: CommitCounter::default(),
-                    source: (ops.len(), 0),
-                });
-                ops.push(DrawOp::Placeholder(win_clip));
+                let key = ItemKey::Placeholder(window.id);
+                self.items.push(DrawItem::without_buffer(key, win_clip, 0));
+                ops.push(DrawOp::Fill(win_clip));
             }
 
             if state.enable_wm && window.has_ssd() {
                 let bounds = decoration_bounds(window, scale, Point::from((vp_x, vp_y)));
                 let frame = window.frame_geometry();
-                self.items.push(DrawItem {
-                    key: ItemKey::Decorations(window.id),
-                    bounds,
-                    look: hash_of((
-                        (frame.loc.x, frame.loc.y, frame.size.w, frame.size.h),
-                        window.active,
-                        window.is_maximized,
-                        &window.title,
-                    )),
-                    commit: CommitCounter::default(),
-                    source: (ops.len(), 0),
-                });
+                let look = hash_of((
+                    (frame.loc.x, frame.loc.y, frame.size.w, frame.size.h),
+                    window.active,
+                    window.is_maximized,
+                    &window.title,
+                ));
+                let key = ItemKey::Decorations(window.id);
+                self.items.push(DrawItem::without_buffer(key, bounds, look));
                 ops.push(DrawOp::Decorations {
                     window: window_index,
                     bounds,
@@ -722,10 +740,10 @@ impl TermwayRenderer {
             viewport: (vp_x, vp_y, state.viewport_width, state.viewport_height),
             desktop: (state.width, state.height),
             transparent: self.transparent,
+            overlay: state.show_splash || state.ime_preedit.is_some(),
         };
-        let has_overlay = state.show_splash || state.ime_preedit.is_some();
         self.area.clear();
-        if self.stale || has_overlay || self.had_overlay || self.view != Some(view) {
+        if self.stale || view.overlay || self.view != Some(view) {
             self.area.fill();
         } else {
             mark_changes(
@@ -737,7 +755,6 @@ impl TermwayRenderer {
             );
         }
         self.view = Some(view);
-        self.had_overlay = has_overlay;
         std::mem::swap(&mut self.items, &mut self.previous_items);
         if self.area.is_empty() {
             return Ok(());
@@ -746,7 +763,7 @@ impl TermwayRenderer {
         // Until the end the buffer is half drawn: after an error the next frame starts over.
         self.stale = true;
 
-        // 3. Clear and draw inside the area, from the bottom to the top.
+        // 3. Draw inside the area, from the bottom to the top.
         // Re-binding is only done when SSD decorations require direct raw buffer access.
         let background = if self.transparent {
             Color32F::TRANSPARENT
@@ -757,40 +774,32 @@ impl TermwayRenderer {
         let mut frame = self
             .renderer
             .render(&mut target, phys_size, Transform::Normal)?;
-        self.damage.clear();
-        self.damage.extend(self.rects.iter().map(to_physical));
-        frame.clear(background, &self.damage)?;
-
         for op in &ops {
             match op {
+                DrawOp::Fill(rect) => {
+                    self.damage.clear();
+                    clip_into(&mut self.damage, &self.rects, *rect);
+                    if !self.damage.is_empty() {
+                        frame.clear(background, &self.damage)?;
+                    }
+                }
                 DrawOp::Surfaces(elements, clips) => {
                     for element in elements.iter().rev() {
                         let geometry = element.geometry(scale.into());
                         self.damage.clear();
                         for clip in clips.as_slice() {
-                            let Some(visible) = clip.intersection(geometry) else {
-                                continue;
-                            };
-                            self.damage.extend(self.rects.iter().filter_map(|rect| {
-                                let mut damage = to_physical(rect).intersection(visible)?;
-                                damage.loc -= geometry.loc;
-                                Some(damage)
-                            }));
+                            if let Some(visible) = clip.intersection(geometry) {
+                                clip_into(&mut self.damage, &self.rects, visible);
+                            }
                         }
                         if !self.damage.is_empty() {
+                            for damage in &mut self.damage {
+                                damage.loc -= geometry.loc;
+                            }
                             element
                                 .draw(&mut frame, element.src(), geometry, &self.damage, &[])
                                 .map_err(|e| TermwayError::Renderer(format!("{:?}", e)))?;
                         }
-                    }
-                }
-                DrawOp::Placeholder(body) => {
-                    self.damage.clear();
-                    let rects = self.rects.iter().map(to_physical);
-                    self.damage
-                        .extend(rects.filter_map(|rect| rect.intersection(*body)));
-                    if !self.damage.is_empty() {
-                        frame.clear(background, &self.damage)?;
                     }
                 }
                 DrawOp::Decorations { window, bounds } => {
