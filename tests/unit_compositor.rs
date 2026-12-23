@@ -3870,7 +3870,8 @@ impl ShmClient {
         }
         let commit = [
             request(to.surface, 1, &[to.buffer, 0, 0]),
-            request(to.surface, 2, &[x, y, w, h].map(|v| v as u32)),
+            // damage_buffer: a crop or a rotation do not move what was written.
+            request(to.surface, 9, &[x, y, w, h].map(|v| v as u32)),
             request(to.surface, 6, &[]),
         ];
         self.wire.send(state, &commit);
@@ -4123,22 +4124,25 @@ fn test_partial_render_matches_full_render() {
 /// declared by the client, in proportion to the magnification.
 #[test]
 fn test_partial_render_of_scaled_surfaces() {
-    // A cropped buffer (wp_viewport.set_source) also shows the pixels right outside the crop.
+    // Source size and destination size of a crop at 20,10 (wp_viewport). When it is scaled, the
+    // filter also reads the pixels right outside.
+    let crops = [None, Some(([40, 30], [80, 60]))];
     for (scale, crop) in [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0]
         .into_iter()
-        .flat_map(|scale| [(scale, false), (scale, true)])
+        .flat_map(|scale| crops.map(|crop| (scale, crop)))
+        .chain([1.0, 1.25].map(|scale| (scale, Some(([120, 100], [120, 100])))))
     {
         let (mut client, mut state) = ShmClient::connect(scale);
         let mut check = PartialRenderCheck::new((320, 256), true);
         let window = client.map(&mut state, (200, 150), None);
         state.wm.windows[0].loc = (0, 0).into();
-        if crop {
+        if let Some(([w, h], destination)) = crop {
             let viewport = client.new_id();
             let fixed = |v: u32| v * 256;
             let requests = [
                 request(ShmClient::VIEWPORTER, 1, &[viewport, window.surface]),
-                request(viewport, 1, &[20, 10, 40, 30].map(fixed)),
-                request(viewport, 2, &[80, 60]),
+                request(viewport, 1, &[20, 10, w, h].map(fixed)),
+                request(viewport, 2, &destination),
             ];
             client.wire.send(&mut state, &requests);
         }
@@ -4147,9 +4151,10 @@ fn test_partial_render_of_scaled_surfaces() {
         // Every offset from the tile borders, and both sides of the crop.
         for (x, y) in (0..64).map(|i| (i, 5 + i)).chain([(59, 9), (60, 39)]) {
             client.paint(&mut state, &window, (x, y, 1, 1), [255; 4]);
-            let step = format!("scale {scale}, crop {crop}, pixel {x},{y}");
+            let step = format!("scale {scale}, crop {crop:?}, pixel {x},{y}");
             let tiles = check.frame(&state, &step);
-            assert!(crop || tiles <= 4, "{step}: {tiles} tiles");
+            let precise = crop.is_none_or(|(source, shown)| scale == 1.0 && source == shown);
+            assert!(!precise || tiles <= 4, "{step}: {tiles} tiles");
         }
     }
 }
