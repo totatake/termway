@@ -131,10 +131,10 @@ impl DecorationRenderer {
 
     /// Draws the decorations of `window` inside the rectangles of `area`, which must lie within
     /// `target_image`.
-    pub fn draw_decorations_in(
+    pub fn draw_decorations_in<'r>(
         &self,
         target_image: &mut Image<'static, 'static>,
-        area: &[DamageRect],
+        area: impl IntoIterator<Item = &'r DamageRect>,
         window: &ManagedWindow,
         scale: f64,
         viewport: Point<i32, Logical>,
@@ -720,26 +720,14 @@ impl<'a> DecorationCanvas<'a> {
         let w = self.inner.width;
         let h = self.inner.height;
         // Top and bottom horizontal lines
-        for x in rx..(rx + rw) {
-            if x >= 0 && x < w {
-                if ry >= 0 && ry < h {
-                    self.set_pixel(x, ry, color);
-                }
-                if (ry + rh - 1) >= 0 && (ry + rh - 1) < h {
-                    self.set_pixel(x, ry + rh - 1, color);
-                }
-            }
+        for x in rx.max(0)..(rx + rw).min(w) {
+            self.set_pixel(x, ry, color);
+            self.set_pixel(x, ry + rh - 1, color);
         }
         // Left and right vertical lines
-        for y in ry..(ry + rh) {
-            if y >= 0 && y < h {
-                if rx >= 0 && rx < w {
-                    self.set_pixel(rx, y, color);
-                }
-                if (rx + rw - 1) >= 0 && (rx + rw - 1) < w {
-                    self.set_pixel(rx + rw - 1, y, color);
-                }
-            }
+        for y in ry.max(0)..(ry + rh).min(h) {
+            self.set_pixel(rx, y, color);
+            self.set_pixel(rx + rw - 1, y, color);
         }
     }
 

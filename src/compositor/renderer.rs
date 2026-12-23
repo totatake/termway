@@ -791,7 +791,9 @@ impl TermwayRenderer {
                     }
                 }
                 DrawOp::Decorations { window, bounds } => {
-                    if !self.rects.iter().any(|r| to_physical(r).overlaps(*bounds)) {
+                    let touches = |r: &&DamageRect| to_physical(r).overlaps(*bounds);
+                    let mut touched = self.rects.iter().filter(touches).peekable();
+                    if touched.peek().is_none() {
                         continue;
                     }
                     let _ = frame.finish()?;
@@ -799,7 +801,7 @@ impl TermwayRenderer {
 
                     self.decoration_renderer.draw_decorations_in(
                         &mut self.buffer,
-                        &self.rects,
+                        touched,
                         &state.wm.windows[*window],
                         scale,
                         Point::from((vp_x, vp_y)),
