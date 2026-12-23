@@ -4120,6 +4120,29 @@ fn test_partial_render_matches_full_render() {
     }
 }
 
+/// wl_surface.set_buffer_transform: the pixels of the buffer are drawn somewhere else.
+#[test]
+fn test_partial_render_of_transformed_buffers() {
+    for (scale, transform) in [1.0, 1.25]
+        .into_iter()
+        .flat_map(|scale| (1..8).map(move |transform| (scale, transform)))
+    {
+        let (mut client, mut state) = ShmClient::connect(scale);
+        let mut check = PartialRenderCheck::new((320, 256), true);
+        let window = client.map(&mut state, (200, 150), None);
+        state.wm.windows[0].loc = (0, 0).into();
+        let rotate = [request(window.surface, 7, &[transform])];
+        client.wire.send(&mut state, &rotate);
+        client.paint(&mut state, &window, (0, 0, 200, 150), [40, 80, 120, 160]);
+        check.frame(&state, "first");
+        for (x, y) in [(0, 7), (31, 100), (100, 32), (199, 149)] {
+            client.paint(&mut state, &window, (x, y, 1, 1), [255; 4]);
+            let step = format!("scale {scale}, transform {transform}, pixel {x},{y}");
+            check.frame(&state, &step);
+        }
+    }
+}
+
 /// The bilinear filter spreads the damage of a surface that is not drawn 1:1 beyond the rectangle
 /// declared by the client, in proportion to the magnification.
 #[test]

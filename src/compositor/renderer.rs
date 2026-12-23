@@ -274,7 +274,11 @@ fn mark_content_damage(
     let TermwayRenderElement::Surface(surface) = element else {
         return mark(area, geometry); // a dmabuf readback has no damage of its own
     };
-    let src = surface.transform().transform_size(surface.src().size);
+    if surface.transform() != Transform::Normal {
+        // Smithay reports the damage of a rotated buffer in another place than Pixman draws it.
+        return mark(area, geometry);
+    }
+    let src = surface.src().size;
     let whole = Rectangle::from_size(surface.buffer_size().to_f64());
     // The bilinear filter spreads a changed pixel by half the magnification on each side.
     let spread = |src: f64, dst: i32| {

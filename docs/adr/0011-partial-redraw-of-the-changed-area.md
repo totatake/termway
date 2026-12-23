@@ -24,7 +24,7 @@
 ### 2.1 描画項目リストの比較によるダメージ計算
 * レンダラは、そのフレームが描く項目（サーフェス、バッファのないウィンドウの仮背景、SSD 装飾）を下から上の順にリスト化し、前フレームのリストと比較する。各項目は、識別子、描画範囲、見た目のハッシュ（切り出し元・変換・アルファ・クリップ、装飾ではジオメトリ・アクティブ状態・最大化・タイトル）、バッファ内容の commit カウンタを持つ。
 * 先頭と末尾で識別子が一致する項目は対応付ける。範囲か見た目が違えば新旧両方の範囲を、commit だけが違えば `Element::damage_since` の矩形を、変化した領域に加える。対応付かない中間の項目は、新旧両方の範囲をすべて加える。
-* 等倍でないサーフェスの矩形は、軸ごとに $\lceil r / 2 \rceil + 1$ px（$r$ は拡大率）だけ広げる。さらに `wp_viewporter` で切り出している場合は、切り出し範囲の隣のピクセルもフィルタが読むため、サーフェス全体を加える。
+* 等倍でないサーフェスの矩形は、軸ごとに $\lceil r / 2 \rceil + 1$ px（$r$ は拡大率）だけ広げる。さらに `wp_viewporter` で切り出している場合は、切り出し範囲の隣のピクセルもフィルタが読むため、サーフェス全体を加える。バッファが回転・反転している場合（`wl_surface.set_buffer_transform`）も、Smithay 0.7.0 が返す 90/270 度のダメージの位置が Pixman の描画位置と一致しないため、サーフェス全体を加える。
 * 同じサーフェスツリーの不透明領域に完全に隠れた要素はリストに入れない。再び見えるようになった要素は「新しい項目」になり、全体が描き直される。
 * GPU 経路の dmabuf リードバックは独自のダメージを持たないため、commit カウンタが変わればサーフェス全体を加える。
 
@@ -87,6 +87,7 @@ AMD EPYC Genoa、1 コア、2570x1334 px での計測（2026-12-23）。
 
 * `tests/unit_compositor.rs::test_partial_render_matches_full_render`: 共有メモリの実サーフェスとバッファのないウィンドウに対する固定シードの操作列（開閉・移動・リサイズ・最小化・重なり順・タイトル・Shape・ポップアップ・IME HUD・パンニング・端末のリサイズ・スクリーンショット・最大 6 連続の commit）を、不透明・透過とスケール 0.5〜1.5 で実行し、各フレームのピクセルとダメージ矩形が別のレンダラによる全画面の再描画と一致すること、変化がなければ何も描かないことを検証する。
 * `tests/unit_compositor.rs::test_partial_render_of_scaled_surfaces`: スケール 0.25〜4 と `wp_viewporter` の切り出しで、1 px のダメージがタイル境界のどの位置にあっても全画面の再描画と一致することを検証する。
+* `tests/unit_compositor.rs::test_partial_render_of_transformed_buffers`: 7 種類の `wl_surface.set_buffer_transform` とスケール 1・1.25 で、1 px のダメージが全画面の再描画と一致することを検証する。
 * `tests/unit_compositor.rs::test_decoration_bounds_contain_every_pixel`: スケール 0.25〜4 と幅 1 px からのウィンドウで、装飾のピクセルがすべて `decoration_bounds` に含まれることを検証する。
 * `tests/unit_compositor.rs::test_render_pacer_slows_down_idle_renders_only`: 変化のない描画が続いたときだけ間隔が空き、実フレームの間隔が変わらないことを検証する。
 * `tests/unit_damage_tracker.rs::test_tile_set_rects_cover_the_touched_tiles_once`・`test_track_damage_in_reads_only_the_area`: タイル集合の矩形が重ならずに領域を覆うこと、領域の外のタイルを走査しないこと、別の画面サイズの集合では全タイルを走査することを検証する。
