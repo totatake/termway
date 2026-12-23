@@ -1325,7 +1325,7 @@ impl TermwayCompositor {
                     self.backend.needs_clear = true;
                     self.damage_tracker.reset();
                 }
-                if self.backend.needs_clear {
+                if self.backend.needs_clear || self.full_redraw {
                     self.renderer.invalidate();
                 }
                 let w = self.renderer.width();
@@ -1361,12 +1361,7 @@ impl TermwayCompositor {
                 } else {
                     0
                 };
-                let render_res = if self.full_redraw {
-                    self.renderer.render(&self.state).map(|px| (px, None))
-                } else {
-                    let changes = self.renderer.render_changes(&self.state);
-                    changes.map(|(px, area)| (px, Some(area)))
-                };
+                let render_res = self.renderer.render_changes(&self.state);
                 let r_dur = t_r0.elapsed();
 
                 if let Ok((pixels, area)) = render_res {
@@ -1456,10 +1451,7 @@ impl TermwayCompositor {
 
                     let r_us = r_dur.as_micros() as u64;
                     let t_d0 = std::time::Instant::now();
-                    let damage = match area {
-                        Some(area) => self.damage_tracker.track_damage_in(pixels, area),
-                        None => self.damage_tracker.track_damage(pixels),
-                    };
+                    let damage = self.damage_tracker.track_damage_in(pixels, area);
                     let d_dur = t_d0.elapsed();
                     let d_us = d_dur.as_micros() as u64;
                     self.metrics.record_render(r_us, d_us);
