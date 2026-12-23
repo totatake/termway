@@ -89,6 +89,7 @@ AMD EPYC Genoa、1 コア、2570x1334 px での計測（2026-12-23）。
 * `tests/unit_compositor.rs::test_partial_render_of_scaled_surfaces`: スケール 0.25〜4 と `wp_viewporter` の切り出しで、1 px のダメージがタイル境界のどの位置にあっても全画面の再描画と一致することを検証する。
 * `tests/unit_compositor.rs::test_partial_render_of_transformed_buffers`: 7 種類の `wl_surface.set_buffer_transform` とスケール 1・1.25 で、1 px のダメージが全画面の再描画と一致することを検証する。
 * `tests/unit_compositor.rs::test_decoration_bounds_contain_every_pixel`: スケール 0.25〜4 と幅 1 px からのウィンドウで、装飾のピクセルがすべて `decoration_bounds` に含まれることを検証する。
+* `tests/unit_compositor.rs::test_full_redraw_valve`: `TERMWAY_RENDER` の値の判定と、`TermwayRenderer::invalidate` の後は変化がなくても画面全体が描き直されることを検証する。
 * `tests/unit_compositor.rs::test_render_pacer_slows_down_idle_renders_only`: 変化のない描画が続いたときだけ間隔が空き、実フレームの間隔が変わらないことを検証する。
 * `tests/unit_damage_tracker.rs::test_tile_set_rects_cover_the_touched_tiles_once`・`test_track_damage_in_reads_only_the_area`: タイル集合の矩形が重ならずに領域を覆うこと、領域の外のタイルを走査しないこと、別の画面サイズの集合では全タイルを走査することを検証する。
 * 変更前のコードとの比較: 同じ固定シードの操作列 3,000 フレームで、全画面の再描画の出力が変更前とバイト単位で一致した。

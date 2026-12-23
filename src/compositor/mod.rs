@@ -54,6 +54,11 @@ pub const MAX_DISPLAY_HEIGHT: u32 = 4320;
 /// Maximum buffered bytes while waiting for a Bracketed Paste closing sequence (`\x1b[201~`).
 const MAX_PASTE_BUFFER_BYTES: usize = 1024 * 1024;
 
+/// Whether the value of `TERMWAY_RENDER` asks to redraw the whole screen at every frame.
+pub fn full_redraw_requested(value: Option<&str>) -> bool {
+    value.is_some_and(|v| v.trim().eq_ignore_ascii_case("full"))
+}
+
 /// Decides when the next render may start.
 #[derive(Default)]
 pub struct RenderPacer {
@@ -696,8 +701,7 @@ impl TermwayCompositor {
             renderer.height(),
             crate::display::TILE_SIZE,
         );
-        let full_redraw =
-            std::env::var("TERMWAY_RENDER").is_ok_and(|v| v.trim().eq_ignore_ascii_case("full"));
+        let full_redraw = full_redraw_requested(std::env::var("TERMWAY_RENDER").ok().as_deref());
         Ok(Self {
             display,
             listener,

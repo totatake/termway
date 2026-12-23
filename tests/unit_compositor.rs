@@ -4226,6 +4226,31 @@ fn test_decoration_bounds_contain_every_pixel() {
     }
 }
 
+/// `TERMWAY_RENDER=full` invalidates the renderer before every frame.
+#[test]
+fn test_full_redraw_valve() {
+    use termway::compositor::full_redraw_requested;
+
+    for value in ["full", "FULL", " full "] {
+        assert!(full_redraw_requested(Some(value)), "{value:?}");
+    }
+    for value in [None, Some(""), Some("0"), Some("partial")] {
+        assert!(!full_redraw_requested(value), "{value:?}");
+    }
+
+    let (mut client, mut state) = ShmClient::connect(1.0);
+    client.map(&mut state, (200, 150), None);
+    let mut check = PartialRenderCheck::new((320, 256), true);
+    let whole = (320 / TILE_SIZE * 256 / TILE_SIZE) as usize;
+    assert_eq!(check.frame(&state, "first"), whole);
+    assert_eq!(check.frame(&state, "nothing changed"), 0);
+    for _ in 0..2 {
+        check.partial.invalidate();
+        assert_eq!(check.frame(&state, "invalidated"), whole);
+    }
+    assert_eq!(check.frame(&state, "valve closed"), 0);
+}
+
 #[test]
 fn test_render_pacer_slows_down_idle_renders_only() {
     use std::time::{Duration, Instant};
