@@ -281,6 +281,7 @@ TERMWAY_FORCE_PROTOCOL=sixel ./target/release/termway -- gvim
   - `TERMWAY_JPEG_QUALITY=1..=100`（品質指定）
   - `TERMWAY_JPEG_SIMD=0`（AVX2/NEON SIMD を無効化し純粋スカラーにフォールバック）
   - `TERMWAY_PIPELINE=serial`（ダブルバッファリングパイプラインを無効化し直列実行）
+  - `TERMWAY_RENDER=full`（変化した領域だけでなく、毎フレーム画面全体を描画・走査）
 
 ```bash
 # JPEG 拡張を明示的に有効化して動画アプリやブラウザを起動

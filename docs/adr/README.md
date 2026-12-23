@@ -20,6 +20,7 @@
 | [ADR-0008](0008-config-file-precedence.md) | 設定読込の優先順位階層（CLI > 環境変数 > `config.toml`） | Accepted | 2026-12-12 |
 | [ADR-0009](0009-transparent-mode-straight-alpha.md) | 透過モード（`--transparent`）における非乗算アルファ出力と部分オーバーレイの無効化 | Accepted | 2026-12-14 |
 | [ADR-0010](0010-transparent-mode-cell-aligned-tiles.md) | 透過モード（`--transparent`）におけるセル境界整列タイルによる Kitty 差分転送 | Accepted | 2026-12-15 |
+| [ADR-0011](0011-partial-redraw-of-the-changed-area.md) | 変化した領域だけの再描画（部分再描画）と空フレームのペーシング | Accepted | 2026-12-23 |
 
 ---
 

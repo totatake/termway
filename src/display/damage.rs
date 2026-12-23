@@ -7,6 +7,100 @@ pub struct DamageRect {
     pub height: u32,
 }
 
+/// Side in pixels of the tiles shared by [`TileSet`] and the compositor's [`DamageTracker`].
+pub const TILE_SIZE: u32 = 32;
+
+/// The part of the screen that a frame redraws, as a set of [`TILE_SIZE`] tiles.
+/// Its rectangles never overlap, and its storage is reused across frames.
+pub struct TileSet {
+    width: u32,
+    height: u32,
+    tiles_x: u32,
+    tiles: Vec<bool>,
+}
+
+impl TileSet {
+    /// Empty set for a screen of `width` x `height` pixels.
+    pub fn new(width: u32, height: u32) -> Self {
+        let tiles_x = width.div_ceil(TILE_SIZE);
+        let tiles_y = height.div_ceil(TILE_SIZE);
+        Self {
+            width,
+            height,
+            tiles_x,
+            tiles: vec![false; (tiles_x * tiles_y) as usize],
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.tiles.fill(false);
+    }
+
+    pub fn fill(&mut self) {
+        self.tiles.fill(true);
+    }
+
+    pub fn is_empty(&self) -> bool {
+        !self.tiles.contains(&true)
+    }
+
+    pub fn contains(&self, tile_x: u32, tile_y: u32) -> bool {
+        self.tiles[(tile_y * self.tiles_x + tile_x) as usize]
+    }
+
+    /// Adds the tiles touched by a rectangle, which may lie partly or fully off the screen.
+    pub fn insert(&mut self, x: i32, y: i32, width: i32, height: i32) {
+        let x1 = x.saturating_add(width).min(self.width as i32);
+        let y1 = y.saturating_add(height).min(self.height as i32);
+        let (x0, y0) = (x.max(0), y.max(0));
+        if x0 >= x1 || y0 >= y1 {
+            return;
+        }
+        let tile = |px: i32| px as usize / TILE_SIZE as usize;
+        for row in self
+            .tiles
+            .chunks_exact_mut(self.tiles_x as usize)
+            .take(tile(y1 - 1) + 1)
+            .skip(tile(y0))
+        {
+            row[tile(x0)..=tile(x1 - 1)].fill(true);
+        }
+    }
+
+    /// Replaces `rects` with disjoint rectangles that cover the set, clipped to the screen.
+    pub fn rects_into(&self, rects: &mut Vec<DamageRect>) {
+        rects.clear();
+        for (row, y) in self
+            .tiles
+            .chunks_exact(self.tiles_x.max(1) as usize)
+            .zip((0..self.height).step_by(TILE_SIZE as usize))
+        {
+            let height = TILE_SIZE.min(self.height - y);
+            let mut tx = 0;
+            for run in row.chunk_by(|a, b| a == b) {
+                let x = tx * TILE_SIZE;
+                tx += run.len() as u32;
+                if !run[0] {
+                    continue;
+                }
+                let width = (tx * TILE_SIZE).min(self.width) - x;
+                match rects
+                    .iter_mut()
+                    .find(|r| r.x == x && r.width == width && r.y + r.height == y)
+                {
+                    Some(above) => above.height += height,
+                    None => rects.push(DamageRect {
+                        x,
+                        y,
+                        width,
+                        height,
+                    }),
+                }
+            }
+        }
+    }
+}
+
 /// Tile-based damage tracker for screen updates.
 /// Divides the screen into small tiles (e.g. 32x32) and computes fast hashes
 /// to detect which tiles have changed between consecutive frames.
@@ -289,11 +383,26 @@ impl DamageTracker {
     /// Compare current frame buffer against previous frame and return modified bounding rectangles.
     /// Uses AVX2 SIMD vector hashing on x86_64, NEON vector hashing on aarch64, and falls back to 64-bit word folding.
     pub fn track_damage(&mut self, rgba_data: &[u8]) -> Vec<DamageRect> {
+        self.scan(rgba_data, None)
+    }
+
+    /// Like [`Self::track_damage`], for a frame that differs from the previous one only inside
+    /// `area`: the other tiles are not read. Scans every tile if `area` is for another grid.
+    pub fn track_damage_in(&mut self, rgba_data: &[u8], area: &TileSet) -> Vec<DamageRect> {
+        let same_grid =
+            (self.width, self.height, self.tile_size) == (area.width, area.height, TILE_SIZE);
+        self.scan(rgba_data, same_grid.then_some(area))
+    }
+
+    fn scan(&mut self, rgba_data: &[u8], area: Option<&TileSet>) -> Vec<DamageRect> {
         let stride = (self.width * 4) as usize;
         let mut dirty_tiles = Vec::new();
 
         for ty in 0..self.tiles_y {
             for tx in 0..self.tiles_x {
+                if area.is_some_and(|area| !area.contains(tx, ty)) {
+                    continue;
+                }
                 let tile_idx = (ty * self.tiles_x + tx) as usize;
 
                 let rect_x = tx * self.tile_size;

@@ -27,6 +27,7 @@ use std::io::{self, Read};
 use std::process::{Child, Command};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use smithay::reexports::{
     wayland_protocols::xdg::shell::server::xdg_toplevel,
@@ -52,6 +53,54 @@ pub const MAX_DISPLAY_WIDTH: u32 = 7680;
 pub const MAX_DISPLAY_HEIGHT: u32 = 4320;
 /// Maximum buffered bytes while waiting for a Bracketed Paste closing sequence (`\x1b[201~`).
 const MAX_PASTE_BUFFER_BYTES: usize = 1024 * 1024;
+
+/// Decides when the next render may start.
+#[derive(Default)]
+pub struct RenderPacer {
+    /// When the last frame that changed something was sent.
+    last_frame: Option<Instant>,
+    /// When the last render that changed nothing ended, and how many came in a row.
+    last_idle: Option<Instant>,
+    idle_renders: u32,
+}
+
+impl RenderPacer {
+    /// Minimum time between renders that change nothing: they cost next to nothing, and a client
+    /// that commits at every frame callback would otherwise keep a core busy.
+    pub const IDLE_INTERVAL: Duration = Duration::from_millis(16);
+    /// Tolerance for the jitter of the millisecond poll timer, to avoid polling twice.
+    const TOLERANCE: Duration = Duration::from_micros(500);
+
+    pub fn frame_sent(&mut self, now: Instant) {
+        self.last_frame = Some(now);
+        self.idle_renders = 0;
+    }
+
+    /// A render changed nothing. The first in a row does not delay the next one: it is often a
+    /// commit of metadata right before the real frame.
+    pub fn idle_render(&mut self, now: Instant) {
+        self.last_idle = Some(now);
+        self.idle_renders += 1;
+    }
+
+    /// Time left before the next render may start, zero if it can start now.
+    pub fn time_left(&self, now: Instant, frame_duration: Duration) -> Duration {
+        let left = |since: Option<Instant>, interval: Duration| {
+            since.map_or(Duration::ZERO, |at| {
+                interval.saturating_sub(now.saturating_duration_since(at))
+            })
+        };
+        let mut wait = left(self.last_frame, frame_duration);
+        if self.idle_renders > 1 {
+            wait = wait.max(left(self.last_idle, Self::IDLE_INTERVAL));
+        }
+        if wait <= Self::TOLERANCE {
+            Duration::ZERO
+        } else {
+            wait
+        }
+    }
+}
 
 /// The frame for a terminal of `requested` size: the pixel size clamped to the cell grid and
 /// the display limits, over the image rows `backend` draws (`TerminalBackend::image_rows`),
@@ -238,6 +287,8 @@ pub struct TermwayCompositor {
     cell_query: CellSizeQuery,
     wrap_dir: Option<tempfile::TempDir>,
     damage_tracker: crate::display::DamageTracker,
+    /// `TERMWAY_RENDER=full`: redraw and scan the whole screen at every frame.
+    full_redraw: bool,
     prev_taskbar: Option<String>,
     target_frame_duration: std::time::Duration,
     adaptive: Option<AdaptiveController>,
@@ -640,8 +691,13 @@ impl TermwayCompositor {
             None => (None, None),
         };
 
-        let damage_tracker =
-            crate::display::DamageTracker::new(renderer.width(), renderer.height(), 32);
+        let damage_tracker = crate::display::DamageTracker::new(
+            renderer.width(),
+            renderer.height(),
+            crate::display::TILE_SIZE,
+        );
+        let full_redraw =
+            std::env::var("TERMWAY_RENDER").is_ok_and(|v| v.trim().eq_ignore_ascii_case("full"));
         Ok(Self {
             display,
             listener,
@@ -672,6 +728,7 @@ impl TermwayCompositor {
             taskbar: Taskbar::new(),
             input_buffer: Vec::with_capacity(1024),
             damage_tracker,
+            full_redraw,
             prev_taskbar: None,
             target_frame_duration: std::time::Duration::from_nanos(
                 1_000_000_000 / (config.fps.clamp(1, 240) as u64),
@@ -784,9 +841,7 @@ impl TermwayCompositor {
         let mut loop_count = 0;
         let mut polkit_started_at: Option<std::time::Instant> = None;
         let mut all_windows_closed_time: Option<std::time::Instant> = None;
-        let mut last_render_time = std::time::Instant::now()
-            .checked_sub(self.target_frame_duration)
-            .unwrap_or_else(std::time::Instant::now);
+        let mut pacer = RenderPacer::default();
         while self.state.running {
             if self::env::EXIT_REQUESTED.swap(false, std::sync::atomic::Ordering::Relaxed) {
                 self.backend.cancel_writes();
@@ -1160,18 +1215,11 @@ impl TermwayCompositor {
                 }
             }
 
-            let elapsed_since_render = last_render_time.elapsed();
             let poll_timeout = if self.state.dirty {
-                // If frame interval has passed (with 500us sub-millisecond tolerance to avoid double-polling),
-                // render immediately with 0 timeout.
-                if elapsed_since_render + std::time::Duration::from_micros(500)
-                    >= self.target_frame_duration
-                    || self.state.needs_clear
-                    || self.backend.needs_clear
-                {
+                let remaining = pacer.time_left(Instant::now(), self.target_frame_duration);
+                if remaining.is_zero() || self.state.needs_clear || self.backend.needs_clear {
                     nix::poll::PollTimeout::ZERO
                 } else {
-                    let remaining = self.target_frame_duration - elapsed_since_render;
                     // Round up microseconds to milliseconds to prevent waking up slightly too early (< target_frame_duration)
                     let ms = (remaining.as_micros().div_ceil(1000) as u16).max(1);
                     nix::poll::PollTimeout::from(ms)
@@ -1264,11 +1312,10 @@ impl TermwayCompositor {
             self.state.expire_ime_commit_flash();
 
             // F. Render if damaged and frame pacing interval has elapsed
-            // Allow a 500us sub-millisecond tolerance so integer millisecond timer wakeup jitter
-            // does not trigger an extra redundant poll cycle.
             let should_render = self.state.dirty
-                && (last_render_time.elapsed() + std::time::Duration::from_micros(500)
-                    >= self.target_frame_duration
+                && (pacer
+                    .time_left(Instant::now(), self.target_frame_duration)
+                    .is_zero()
                     || self.state.needs_clear
                     || self.backend.needs_clear);
 
@@ -1277,6 +1324,9 @@ impl TermwayCompositor {
                     self.state.needs_clear = false;
                     self.backend.needs_clear = true;
                     self.damage_tracker.reset();
+                }
+                if self.backend.needs_clear {
+                    self.renderer.invalidate();
                 }
                 let w = self.renderer.width();
                 let h = self.renderer.height();
@@ -1311,10 +1361,15 @@ impl TermwayCompositor {
                 } else {
                     0
                 };
-                let render_res = self.renderer.render(&self.state);
+                let render_res = if self.full_redraw {
+                    self.renderer.render(&self.state).map(|px| (px, None))
+                } else {
+                    let changes = self.renderer.render_changes(&self.state);
+                    changes.map(|(px, area)| (px, Some(area)))
+                };
                 let r_dur = t_r0.elapsed();
 
-                if let Ok(pixels) = render_res {
+                if let Ok((pixels, area)) = render_res {
                     // Send Wayland frame callbacks immediately after Pixman composite completes reading client SHM buffers.
                     // This lets the client (e.g. Firefox WebRender) start preparing the next frame concurrently
                     // while Termway performs SIMD damage tracking and hands off the frame to the background worker.
@@ -1401,7 +1456,10 @@ impl TermwayCompositor {
 
                     let r_us = r_dur.as_micros() as u64;
                     let t_d0 = std::time::Instant::now();
-                    let damage = self.damage_tracker.track_damage(pixels);
+                    let damage = match area {
+                        Some(area) => self.damage_tracker.track_damage_in(pixels, area),
+                        None => self.damage_tracker.track_damage(pixels),
+                    };
                     let d_dur = t_d0.elapsed();
                     let d_us = d_dur.as_micros() as u64;
                     self.metrics.record_render(r_us, d_us);
@@ -1436,10 +1494,10 @@ impl TermwayCompositor {
                     self.prev_taskbar = taskbar.clone();
 
                     if !damage.is_empty() || taskbar_changed || self.backend.needs_clear {
-                        // Only update last_render_time when a real frame is submitted to the backend worker.
-                        // Skipping this update on clean skips ensures empty commits (e.g. metadata/frame callback registration)
-                        // do not waste a frame pacing slot or delay subsequent video frames.
-                        last_render_time = std::time::Instant::now();
+                        // Only a real frame submitted to the backend worker takes a frame pacing slot,
+                        // so empty commits (e.g. metadata/frame callback registration) do not delay
+                        // subsequent video frames.
+                        pacer.frame_sent(Instant::now());
 
                         let damage_arg = if self.backend.needs_clear {
                             None
@@ -1468,6 +1526,10 @@ impl TermwayCompositor {
                         );
                     } else {
                         self.metrics.record_clean_skip();
+                        // A full redraw takes long enough to slow such a client down by itself.
+                        if !self.full_redraw {
+                            pacer.idle_render(Instant::now());
+                        }
                     }
                 }
                 self.state.dirty = false;

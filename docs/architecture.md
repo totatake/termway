@@ -38,13 +38,13 @@ src/
 │   │   └── seat.rs                 # SeatHandler / SelectionHandler / DataDeviceHandler (OSC 52 & クリップボード統合)
 │   ├── xwayland.rs                 # XwmHandler / XWaylandShellHandler: X11 ウィンドウ管理 & Override-Redirect 制御
 │   ├── input.rs                    # SGRマウス・ANSIキーイベントの座標変換、WM操作、Smithay Seat ディスパッチ
-│   ├── renderer.rs                 # TermwayRenderer: Pixman オフスクリーン合成（パス統合）、ポップアップ・スプラッシュ描画
+│   ├── renderer.rs                 # TermwayRenderer: 変化した領域だけの Pixman オフスクリーン合成（パス統合）、ポップアップ・スプラッシュ描画
 │   ├── decoration.rs               # Openbox/Fluxbox 風 SSD タイトルバー・ボタン・枠線描画
 │   ├── bitmap_font.rs              # ビットマップフォント文字列レンダラ・グラデーション描画
 │   └── font_data.rs                # 内蔵 8x8 ASCII ビットマップフォントデータ
 ├── display/                        # 【フレームバッファ・差分検出層】
 │   ├── mod.rs
-│   ├── damage.rs                   # DamageTracker: 32x32 タイル FNV-1a ハッシュ比較 (AVX2 SIMD 高速化)
+│   ├── damage.rs                   # DamageTracker: 32x32 タイル FNV-1a ハッシュ比較 (AVX2 SIMD 高速化)、TileSet: 再描画する領域のタイル集合
 │   └── framebuffer.rs              # Framebuffer: RGBA8888 バッファ & BGRX→RGBA 変換 (AVX2 SIMD 高速化)
 ├── protocol/                       # 【ターミナルプロトコル エンコード・デコード層】
 │   ├── mod.rs
@@ -297,6 +297,7 @@ classDiagram
         -u32 tile_size
         -Vec~u64~ prev_hashes
         +track_damage(rgba_pixels: &[u8]) Vec~DamageRect~
+        +track_damage_in(rgba_pixels: &[u8], area: &TileSet) Vec~DamageRect~
         +reset()
         +resize(width: u32, height: u32)
     }
@@ -410,9 +411,9 @@ sequenceDiagram
         Note over State: クライアントの commit / メニュー操作 / 移動により<br/>state.dirty = true がセットされる
 
         opt state.dirty == true && frame_interval 経過
-            Main->>Pixman: renderer.render(&state) [単一パス合成]
-            Pixman-->>Main: RGBA8888 pixels (&[u8])
-            Main->>Pixman: damage_tracker.track_damage(pixels) [AVX2 SIMD]
+            Main->>Pixman: renderer.render_changes(&state) [変化した領域だけを合成]
+            Pixman-->>Main: RGBA8888 pixels (&[u8]) と再描画した領域 (&TileSet)
+            Main->>Pixman: damage_tracker.track_damage_in(pixels, area) [AVX2 SIMD]
             Pixman-->>Main: Vec<DamageRect>
             opt !damage.is_empty() || taskbar_changed || needs_clear
                 Main->>Queue: render_pixels(pixels, w, h, taskbar)<br/>(pending_job 更新・古い未処理フレームは上書き破棄)
@@ -554,7 +555,7 @@ stateDiagram-v2
    - **Kitty Graphics Protocol `f=101` JPEG 拡張 (`src/protocol/jpeg.rs`)**: Noctty 等の対応端末向けに、高速整数 AAN FDCT および YCbCr 4:2:0 サブサンプリングによる純粋 Rust 製ゼロアロケーション Baseline JPEG エンコーダを統合。動画フレームの PTY 転送帯域を従来の zlib 比でさらに 80〜85% 削減（1080p で約 300KB → 40〜60KB）。非対応端末向けには `a=q,f=101` クエリプローブまたは環境変数 `TERMWAY_KITTY_JPEG` / CLI オプションによる動的フォールバック（`f=32,o=z`）を保証。
    - **複数の互いに素なオーバーレイによる部分矩形プレースメント転送 (`encode_frame_into`, [ADR-0006](adr/0006-multiple-disjoint-partial-overlays.md))**: タイル差分（`DamageTracker`）の各ダメージ矩形を文字セル境界へ外接スナップし、重なる・辺を共有する既存オーバーレイを吸収して、最大 8 個の互いに素なオーバーレイ（`i=2..9, p=1, q=2`）として管理。そのフレームのダメージに触れたオーバーレイだけを 1 パス RGB565 量子化＋zlib 圧縮（または直接 JPEG 変換、JPEG 時はオーバーレイ 1 個）して `\x1b[{row};{col}H` へ部分配置転送し、離れた領域（カーソルと時計、2 つのウィンドウ）が変化しても画面全体を再送しない。オーバーレイが覆った領域はリベースまで覆われ続ける不変条件により移動オブジェクト（`xeyes`、カーソル、ウィンドウドラッグ）の残像（Ghosting）を完全根絶。全オーバーレイの合計面積が 75% を超えた場合や膨張時は適応的リベース（1 フレーム全画面更新＋1×1 透明ダミーピクセルによる全オーバーレイの非破壊中和）を実行。固定画像 ID によるインプレース上書きにより、YouTube 等の定点動画再生時も不要な全画面フォールバックなしに無期限・低遅延な部分ストリーミングを継続。
    - **最背面レイヤ配置 (`z=-2147483648`) と最下行保護 (`rows - 1`)**: 画像をテキストレイヤより背面に配置し、さらに描画行数を `term_rows - 1` に制限することで、最下行のタスクバーおよびステータスオーバーレイ文字列との重なりを防止。
-   - **透過モード (`--transparent`, [ADR-0009](adr/0009-transparent-mode-straight-alpha.md))**: `TermwayRenderer` が背景をアルファ 0 でクリアし、フレーム末尾（装飾・インジケータ・スプラッシュ描画後）で Pixman の乗算済み RGBA を `unpremultiply_rgba_in_place`（x86_64 では AVX2 + FMA、aarch64 では ARM NEON、非対応 CPU と端数のピクセルでは参照テーブル）によりヒープ確保なしで非乗算 RGBA へインプレース変換してから `f=32` で送出。ウィンドウの透明部分に端末の背景が表示される。半透明のオーバーレイが古いベース画像と合成されるのを防ぐため、`TerminalBackend::set_kitty_transparent` により Encode スレッドが毎フレーム部分オーバーレイを無効化し、アルファを持たない JPEG (`f=101`) も無効化。PTY 転送（zlib `o=z` / `--no-compress`）でセルグリッドに整列したフレームは、16x4 セルのタイル画像（固定画像 ID `16+n`、ベース画像と同じ `z`）に分割し、ダメージに触れたタイルだけを再送する（`KittyStreamEncoder::set_tiled`, [ADR-0010](adr/0010-transparent-mode-cell-aligned-tiles.md)）。各タイルは自分自身を置き換えるだけで他の画像と重ならない。SHM 転送・整列しないフレーム・1024 タイル超は全画面フレーム（`i=1`）を再送。Sixel 時は無視。
+   - **透過モード (`--transparent`, [ADR-0009](adr/0009-transparent-mode-straight-alpha.md))**: `TermwayRenderer` が背景をアルファ 0 でクリアし、フレーム末尾（装飾・インジケータ・スプラッシュ描画後）で、描き直した領域の Pixman の乗算済み RGBA を `unpremultiply_rgba_in_place`（x86_64 では AVX2 + FMA、aarch64 では ARM NEON、非対応 CPU と端数のピクセルでは参照テーブル）によりヒープ確保なしで非乗算 RGBA へインプレース変換してから `f=32` で送出。ウィンドウの透明部分に端末の背景が表示される。半透明のオーバーレイが古いベース画像と合成されるのを防ぐため、`TerminalBackend::set_kitty_transparent` により Encode スレッドが毎フレーム部分オーバーレイを無効化し、アルファを持たない JPEG (`f=101`) も無効化。PTY 転送（zlib `o=z` / `--no-compress`）でセルグリッドに整列したフレームは、16x4 セルのタイル画像（固定画像 ID `16+n`、ベース画像と同じ `z`）に分割し、ダメージに触れたタイルだけを再送する（`KittyStreamEncoder::set_tiled`, [ADR-0010](adr/0010-transparent-mode-cell-aligned-tiles.md)）。各タイルは自分自身を置き換えるだけで他の画像と重ならない。SHM 転送・整列しないフレーム・1024 タイル超は全画面フレーム（`i=1`）を再送。Sixel 時は無視。
 2. **Sixel Graphics Protocol (`src/protocol/sixel.rs`)**:
    - **6 行ダーティバンドキャッシュ (`SixelStreamEncoder`)**: 6 ピクセル高の水平バンドごとに FNV-1a ハッシュとエンコード済み Sixel バイト列をキャッシュし、前フレームと同一のバンドは減色・走査を完全スキップしてキャッシュから即時結合（カーソル移動等の部分更新を約 4.3ms → 0.34ms へ 92〜95% 高速化）。
    - **AVX2 / ARM NEON SIMD RGB332 減色 (`quantize_rgb332_avx2`, `quantize_rgb332_neon`)**: x86_64 では AVX2（8 ピクセル/32 バイト単位）、aarch64 では ARM NEON（16 ピクセル/64 バイト単位）を用いて RGBA から 8-bit RGB332 カラーインデックスへ一括ベクトル変換。
