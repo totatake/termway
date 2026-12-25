@@ -80,6 +80,7 @@ termway --cell-size 10x22 -- gvim
 | `—` | `TERMWAY_NO_CURSOR_SHAPE=1` | OSC 22 カーソル形状同期を無効化 | 有効 |
 | `—` | `TERMWAY_JPEG_SIMD=0` | SIMD JPEG を無効化しスカラー実装へ切替 | SIMD 有効 |
 | `—` | `TERMWAY_PIPELINE=serial` | Double-Buffering を無効化し直列実行へ切替 | 並列有効 |
+| `—` | `TERMWAY_RENDER=full` | 変化した領域だけの再描画を無効化し、毎フレーム画面全体を描画・走査（表示が更新されないアプリの切り分け用） | 部分再描画 |
 
 ### 3.1 設定ファイル (`config.toml`) の書き方
 

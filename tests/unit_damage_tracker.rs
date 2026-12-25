@@ -1,4 +1,4 @@
-use termway::display::DamageTracker;
+use termway::display::{DamageTracker, TileSet, TILE_SIZE};
 
 #[test]
 fn test_damage_tracker_initial_frame() {
@@ -250,4 +250,85 @@ fn test_framebuffer_unaligned_and_overflow_safety() {
         DamageTracker::compute_tile_hash_at(&small, 16, usize::MAX, 0, 2, 2),
         0
     );
+}
+
+#[test]
+fn test_tile_set_rects_cover_the_touched_tiles_once() {
+    // The last column and row are cut by the screen edge.
+    let (width, height) = (200u32, 150u32);
+    let mut area = TileSet::new(width, height);
+    let mut rects = Vec::new();
+    area.rects_into(&mut rects);
+    assert!(area.is_empty() && rects.is_empty());
+    // Off the screen or empty: nothing to add.
+    for (x, y, w, h) in [
+        (-40, 0, 40, 9),
+        (200, 0, 9, 9),
+        (0, 150, 9, 9),
+        (5, 5, 0, 9),
+    ] {
+        area.insert(x, y, w, h);
+    }
+    assert!(area.is_empty());
+
+    let inserted = [(-10, -10, 12, 12), (31, 40, 2, 30), (190, 140, 500, 500)];
+    for (x, y, w, h) in inserted {
+        area.insert(x, y, w, h);
+    }
+    area.rects_into(&mut rects);
+    for y in 0..height as i32 {
+        for x in 0..width as i32 {
+            let covered = rects
+                .iter()
+                .filter(|r| {
+                    let (rx, ry) = (r.x as i32, r.y as i32);
+                    (rx..rx + r.width as i32).contains(&x)
+                        && (ry..ry + r.height as i32).contains(&y)
+                })
+                .count();
+            let (tx, ty) = (x as u32 / TILE_SIZE, y as u32 / TILE_SIZE);
+            assert_eq!(covered, usize::from(area.contains(tx, ty)), "{x},{y}");
+            let touched = inserted
+                .iter()
+                .any(|&(ix, iy, w, h)| (ix..ix + w).contains(&x) && (iy..iy + h).contains(&y));
+            assert!(covered == 1 || !touched, "{x},{y} is missing");
+        }
+    }
+    // Corner tile, a 2x2 block merged in one rectangle, and the cut corner.
+    assert_eq!(rects.len(), 3);
+    assert!(rects
+        .iter()
+        .all(|r| r.x + r.width <= width && r.y + r.height <= height));
+
+    area.fill();
+    area.rects_into(&mut rects);
+    assert_eq!(rects.len(), 1);
+    assert_eq!((rects[0].width, rects[0].height), (width, height));
+    area.clear();
+    assert!(area.is_empty());
+}
+
+#[test]
+fn test_track_damage_in_reads_only_the_area() {
+    let mut tracker = DamageTracker::new(128, 96, TILE_SIZE);
+    let mut frame = vec![0u8; 128 * 96 * 4];
+    let _ = tracker.track_damage(&frame);
+    let mut area = TileSet::new(128, 96);
+    area.insert(0, 0, 40, 10);
+
+    // Pixels 5,5 (inside the area) and 100,80 (outside).
+    frame[(5 * 128 + 5) * 4] = 255;
+    frame[(80 * 128 + 100) * 4] = 255;
+    let damage = tracker.track_damage_in(&frame, &area);
+    assert_eq!(damage.len(), 1);
+    assert_eq!((damage[0].x, damage[0].y), (0, 0));
+    // The hash of the tile left out is still the old one.
+    let damage = tracker.track_damage(&frame);
+    assert_eq!(damage.len(), 1);
+    assert_eq!((damage[0].x, damage[0].y), (96, 64));
+
+    // An area for another screen size cannot be trusted: everything is scanned.
+    frame[(80 * 128 + 100) * 4] = 0;
+    let other = TileSet::new(64, 64);
+    assert_eq!(tracker.track_damage_in(&frame, &other).len(), 1);
 }

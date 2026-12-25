@@ -1,9 +1,13 @@
-use smithay::reexports::wayland_server::Display;
+use smithay::backend::allocator::Fourcc;
+use smithay::backend::renderer::Offscreen;
+use smithay::reexports::wayland_server::{Display, Resource};
+use smithay::utils::Rectangle;
 use std::os::fd::AsRawFd;
 use termway::backend::TerminalBackend;
 use termway::compositor::renderer::TermwayRenderer;
 use termway::compositor::state::TermwayState;
 use termway::compositor::{next_frame_size, MAX_DISPLAY_HEIGHT, MAX_DISPLAY_WIDTH};
+use termway::display::{DamageRect, DamageTracker, TILE_SIZE};
 use termway::terminal::TerminalSize;
 
 #[test]
@@ -3628,9 +3632,13 @@ fn request(object: u32, opcode: u32, args: &[u32]) -> Vec<u8> {
 
 impl RawClient {
     fn connect() -> (Self, TermwayState) {
+        Self::connect_scaled(1.0)
+    }
+
+    fn connect_scaled(scale: f64) -> (Self, TermwayState) {
         let display = Display::<TermwayState>::new().expect("Failed to create Wayland Display");
         let mut dh = display.handle();
-        let mut state = TermwayState::new(&dh, 800, 600, true);
+        let mut state = TermwayState::with_scale(&dh, 800, 600, true, scale);
         let (stream, server) = std::os::unix::net::UnixStream::pair().expect("socket pair");
         stream.set_nonblocking(true).expect("nonblocking client");
         let data = termway::compositor::state::ClientState::default();
@@ -3719,4 +3727,555 @@ fn test_destroyed_popup_and_surface_request_redraw() {
         "an xdg_surface without a role is not drawn"
     );
     assert!(redraws(&[request(5, 0, &[])]), "wl_surface.destroy");
+}
+
+/// A [`RawClient`] whose windows show pixels from shared memory.
+struct ShmClient {
+    wire: RawClient,
+    last_id: u32,
+}
+
+struct ShmSurface {
+    surface: u32,
+    xdg_surface: u32,
+    /// The xdg_toplevel or the xdg_popup.
+    role: u32,
+    buffer: u32,
+    memory: std::fs::File,
+    width: i32,
+    height: i32,
+}
+
+/// x, y, width, height
+type Area = (i32, i32, i32, i32);
+
+impl ShmClient {
+    const COMPOSITOR: u32 = 3;
+    const WM_BASE: u32 = 4;
+    const SHM: u32 = 5;
+    const VIEWPORTER: u32 = 6;
+
+    fn connect(scale: f64) -> (Self, TermwayState) {
+        let (mut wire, mut state) = RawClient::connect_scaled(scale);
+        state.show_splash = false;
+        let globals = [
+            wire.bind("wl_compositor", 4, Self::COMPOSITOR),
+            wire.bind("xdg_wm_base", 1, Self::WM_BASE),
+            wire.bind("wl_shm", 1, Self::SHM),
+            wire.bind("wp_viewporter", 1, Self::VIEWPORTER),
+        ];
+        wire.send(&mut state, &globals);
+        let last_id = Self::VIEWPORTER;
+        (Self { wire, last_id }, state)
+    }
+
+    fn new_id(&mut self) -> u32 {
+        self.last_id += 1;
+        self.last_id
+    }
+
+    /// `wl_shm.create_pool`, whose file descriptor travels beside the request.
+    fn create_pool(&mut self, state: &mut TermwayState, pool: u32, fd: i32, size: i32) {
+        let bytes = request(Self::SHM, 0, &[pool, size as u32]);
+        let mut control = [0u64; 8];
+        let mut iov = libc::iovec {
+            iov_base: bytes.as_ptr() as *mut _,
+            iov_len: bytes.len(),
+        };
+        let sent = unsafe {
+            let mut msg: libc::msghdr = std::mem::zeroed();
+            msg.msg_iov = &mut iov;
+            msg.msg_iovlen = 1;
+            msg.msg_control = control.as_mut_ptr().cast();
+            msg.msg_controllen = libc::CMSG_SPACE(4) as _;
+            let cmsg = libc::CMSG_FIRSTHDR(&msg);
+            (*cmsg).cmsg_level = libc::SOL_SOCKET;
+            (*cmsg).cmsg_type = libc::SCM_RIGHTS;
+            (*cmsg).cmsg_len = libc::CMSG_LEN(4) as _;
+            libc::CMSG_DATA(cmsg).cast::<i32>().write_unaligned(fd);
+            libc::sendmsg(self.wire.stream.as_raw_fd(), &msg, 0)
+        };
+        assert_eq!(sent, bytes.len() as isize, "sendmsg");
+        self.wire.send(state, &[]);
+    }
+
+    /// Maps a toplevel, or a popup of `parent` at a position relative to it.
+    fn map(
+        &mut self,
+        state: &mut TermwayState,
+        (width, height): (i32, i32),
+        parent: Option<(&ShmSurface, i32, i32)>,
+    ) -> ShmSurface {
+        let [surface, xdg_surface, pool, buffer] = std::array::from_fn(|_| self.new_id());
+        let memory = tempfile::tempfile().expect("shared memory");
+        let size = width * height * 4;
+        memory.set_len(size as u64).expect("resize");
+        self.wire.send(
+            state,
+            &[
+                request(Self::COMPOSITOR, 0, &[surface]),
+                request(Self::WM_BASE, 2, &[xdg_surface, surface]),
+            ],
+        );
+        self.create_pool(state, pool, memory.as_raw_fd(), size);
+        let (w, h) = (width as u32, height as u32);
+        let mut requests = vec![request(pool, 0, &[buffer, 0, w, h, w * 4, 0])];
+        let role = match parent {
+            None => {
+                let toplevel = self.new_id();
+                requests.push(request(xdg_surface, 1, &[toplevel]));
+                toplevel
+            }
+            Some((parent, x, y)) => {
+                let (positioner, popup) = (self.new_id(), self.new_id());
+                requests.extend([
+                    request(Self::WM_BASE, 1, &[positioner]),
+                    request(positioner, 1, &[w, h]),
+                    request(positioner, 2, &[x as u32, y as u32, 1, 1]),
+                    request(xdg_surface, 2, &[popup, parent.xdg_surface, positioner]),
+                ]);
+                popup
+            }
+        };
+        requests.push(request(surface, 6, &[]));
+        let events = self.wire.send(state, &requests);
+        let configure = events
+            .iter()
+            .find(|e| e.object == xdg_surface && e.opcode == 0)
+            .expect("xdg_surface.configure");
+        let serial = u32::from_ne_bytes(configure.args[..4].try_into().unwrap());
+        self.wire.send(state, &[request(xdg_surface, 4, &[serial])]);
+        let mapped = ShmSurface {
+            surface,
+            xdg_surface,
+            role,
+            buffer,
+            memory,
+            width,
+            height,
+        };
+        self.paint(state, &mapped, (0, 0, width, height), [90, 60, 30, 128]);
+        mapped
+    }
+
+    /// Fills `area` with a premultiplied BGRA color, then commits it as the only damage.
+    fn paint(&mut self, state: &mut TermwayState, to: &ShmSurface, area: Area, color: [u8; 4]) {
+        use std::os::unix::fs::FileExt;
+
+        let (x, y, w, h) = area;
+        for row in y..y + h {
+            let at = (row * to.width + x) as u64 * 4;
+            let pixels = color.repeat(w as usize);
+            to.memory.write_all_at(&pixels, at).expect("paint");
+        }
+        let commit = [
+            request(to.surface, 1, &[to.buffer, 0, 0]),
+            // damage_buffer: a crop or a rotation do not move what was written.
+            request(to.surface, 9, &[x, y, w, h].map(|v| v as u32)),
+            request(to.surface, 6, &[]),
+        ];
+        self.wire.send(state, &commit);
+    }
+
+    fn destroy(&mut self, state: &mut TermwayState, gone: &ShmSurface) {
+        let objects = [gone.role, gone.xdg_surface, gone.surface];
+        self.wire
+            .send(state, &objects.map(|object| request(object, 0, &[])));
+        state.popups.cleanup();
+    }
+}
+
+/// Draws every frame twice: only what changed, and from scratch with another renderer.
+struct PartialRenderCheck {
+    partial: TermwayRenderer,
+    full: TermwayRenderer,
+    partial_damage: DamageTracker,
+    full_damage: DamageTracker,
+    size: (u32, u32),
+}
+
+impl PartialRenderCheck {
+    fn new(size: (u32, u32), transparent: bool) -> Self {
+        let renderer = || {
+            let mut renderer = TermwayRenderer::new(size.0, size.1).unwrap();
+            renderer.set_transparent(transparent);
+            renderer
+        };
+        Self {
+            partial: renderer(),
+            full: renderer(),
+            partial_damage: DamageTracker::new(size.0, size.1, TILE_SIZE),
+            full_damage: DamageTracker::new(size.0, size.1, TILE_SIZE),
+            size,
+        }
+    }
+
+    fn resize(&mut self, width: u32, height: u32) {
+        self.partial.resize(width, height).unwrap();
+        self.full.resize(width, height).unwrap();
+        self.partial_damage.resize(width, height);
+        self.full_damage.resize(width, height);
+        self.size = (width, height);
+    }
+
+    /// Checks that both frames, and the damage sent to the terminal, are the same.
+    /// Returns the number of tiles redrawn.
+    fn frame(&mut self, state: &TermwayState, step: &str) -> usize {
+        let (pixels, area) = self.partial.render_changes(state).unwrap();
+        let expected = self.full.render(state).unwrap();
+        if pixels != expected {
+            let (got, want) = (pixels.as_chunks::<4>().0, expected.as_chunks::<4>().0);
+            let at = got.iter().zip(want).position(|(a, b)| a != b).unwrap();
+            let (x, y) = (at % self.size.0 as usize, at / self.size.0 as usize);
+            panic!("{step}: pixel {x},{y} is {:?}, not {:?}", got[at], want[at]);
+        }
+        assert_eq!(
+            self.partial_damage.track_damage_in(pixels, area),
+            self.full_damage.track_damage(expected),
+            "{step}: damage"
+        );
+        let (tiles_x, tiles_y) = (
+            self.size.0.div_ceil(TILE_SIZE),
+            self.size.1.div_ceil(TILE_SIZE),
+        );
+        (0..tiles_x * tiles_y)
+            .filter(|i| area.contains(i % tiles_x, i / tiles_x))
+            .count()
+    }
+}
+
+/// Small deterministic random generator (xorshift).
+struct Random(u32);
+
+impl Random {
+    fn range(&mut self, from: i32, to: i32) -> i32 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 17;
+        self.0 ^= self.0 << 5;
+        from + (self.0 % (to - from) as u32) as i32
+    }
+
+    /// Premultiplied, translucent most of the times.
+    fn color(&mut self) -> [u8; 4] {
+        let a = self.range(0, 320).min(255);
+        let mut c = || self.range(0, a + 1) as u8;
+        [c(), c(), c(), a as u8]
+    }
+}
+
+/// Redrawing only what changed must give the same bytes as redrawing the whole screen.
+#[test]
+fn test_partial_render_matches_full_render() {
+    use termway::compositor::state::ImePreeditState;
+    use termway::compositor::window::ManagedWindow;
+
+    for (seed, scale, transparent) in [
+        (1, 1.0, false),
+        (2, 1.0, true),
+        (3, 1.25, true),
+        (4, 1.5, false),
+        (5, 0.5, true),
+    ] {
+        let (mut client, mut state) = ShmClient::connect(scale);
+        let mut check = PartialRenderCheck::new((480, 360), transparent);
+        let mut random = Random(seed);
+        let mut surfaces: Vec<ShmSurface> = Vec::new();
+        let mut popup: Option<ShmSurface> = None;
+        let mut partial_frames = 0;
+
+        for step in 0..200 {
+            let r = &mut random;
+            let windows = state.wm.windows.len() as i32;
+            // Any window, and any surface of the client.
+            let window = (windows > 0).then(|| r.range(0, windows) as usize);
+            let surface = (!surfaces.is_empty()).then(|| r.range(0, surfaces.len() as i32));
+            let surface = surface.map(|i| i as usize);
+            let what = match (r.range(0, 20), window, surface) {
+                (0, ..) if windows < 6 => {
+                    let size = (r.range(60, 300), r.range(40, 200));
+                    surfaces.push(client.map(&mut state, size, None));
+                    let new = state.wm.windows.last_mut().unwrap();
+                    new.is_maximized = false;
+                    new.has_ssd = r.range(0, 2) == 0;
+                    new.loc = (r.range(-50, 300), r.range(-20, 200)).into();
+                    "open"
+                }
+                (1, ..) if windows < 6 => {
+                    let id = state.wm.alloc_id();
+                    let loc = (r.range(-50, 300), r.range(-20, 200)).into();
+                    let size = (r.range(60, 300), r.range(40, 200)).into();
+                    let window = ManagedWindow::new_dummy(id, "Dummy".into(), loc, size);
+                    state.wm.windows.push(window);
+                    "open without a buffer"
+                }
+                (2, Some(i), _) if windows > 3 && popup.is_none() => {
+                    let toplevel = state.wm.windows[i].wl_surface();
+                    let id = toplevel.map(|s| Resource::id(&s).protocol_id());
+                    match surfaces.iter().position(|s| Some(s.surface) == id) {
+                        Some(at) => client.destroy(&mut state, &surfaces.swap_remove(at)),
+                        None => drop(state.wm.windows.remove(i)),
+                    }
+                    "close"
+                }
+                (3 | 4, Some(i), _) => {
+                    state.wm.windows[i].loc = (r.range(-80, 400), r.range(-40, 300)).into();
+                    "move"
+                }
+                (5, Some(i), _) => {
+                    let widest = if r.range(0, 2) == 0 { 60 } else { 400 };
+                    state.wm.windows[i].size = (r.range(1, widest), r.range(1, 300)).into();
+                    "resize a window"
+                }
+                (6, Some(i), _) => {
+                    let id = state.wm.windows[i].id;
+                    if state.wm.windows[i].is_minimized {
+                        state.restore_window(id);
+                    } else {
+                        state.minimize_window(id);
+                    }
+                    "minimize or restore"
+                }
+                (7, Some(i), _) => {
+                    state.raise_window(state.wm.windows[i].id);
+                    "raise"
+                }
+                (8, Some(i), _) => {
+                    let title = "Long title ".repeat(r.range(0, 12) as usize);
+                    state.wm.windows[i].title = title;
+                    state.wm.windows[i].is_maximized ^= r.range(0, 2) == 0;
+                    "title and maximize button"
+                }
+                (9, Some(i), _) => {
+                    let shape = [
+                        Rectangle::new((5, 5).into(), (r.range(5, 90), 40).into()),
+                        Rectangle::new((40, 20).into(), (30, r.range(5, 90)).into()),
+                    ];
+                    let window = &mut state.wm.windows[i];
+                    window.x11_shape = (r.range(0, 2) == 0).then(|| shape.to_vec());
+                    "shape"
+                }
+                (10, _, Some(i)) => {
+                    match popup.take() {
+                        Some(open) => client.destroy(&mut state, &open),
+                        None => {
+                            let at = (&surfaces[i], r.range(0, 60), r.range(0, 40));
+                            popup = Some(client.map(&mut state, (90, 70), Some(at)));
+                        }
+                    }
+                    "popup"
+                }
+                (11, ..) => {
+                    state.ime_preedit = Some(ImePreeditState {
+                        text: "ime".into(),
+                        cursor_begin: 0,
+                        cursor_end: 0,
+                        is_commit_flash: false,
+                        updated_at: std::time::Instant::now(),
+                    });
+                    check.frame(&state, "IME HUD shown");
+                    state.ime_preedit = None;
+                    "IME HUD hidden"
+                }
+                (12, ..) if step % 3 == 0 => {
+                    state.set_virtual_size(1600, 1200);
+                    state.set_viewport(r.range(0, 60), r.range(0, 60));
+                    "pan"
+                }
+                (13, ..) if step % 3 == 0 => {
+                    check.resize(r.range(300, 500) as u32, r.range(200, 400) as u32);
+                    "resize the screen"
+                }
+                (14, ..) => {
+                    // It must not swallow a change that is still to be sent.
+                    if let Some(i) = window {
+                        state.wm.windows[i].loc.x += 40;
+                    }
+                    check.partial.render(&state).unwrap();
+                    "screenshot"
+                }
+                (15, ..) => {
+                    check.frame(&state, "before an idle frame");
+                    assert_eq!(check.frame(&state, "idle"), 0, "idle frame redrawn");
+                    "idle"
+                }
+                (_, _, Some(i)) => {
+                    // Smithay remembers the damage of the last 4 commits only.
+                    for _ in 0..r.range(1, 7) {
+                        let on = popup.as_ref().filter(|_| r.range(0, 3) == 0);
+                        let on = on.unwrap_or(&surfaces[i]);
+                        let (x, y) = (r.range(0, on.width), r.range(0, on.height));
+                        let w = r.range(1, 40).min(on.width - x);
+                        let h = r.range(1, 40).min(on.height - y);
+                        client.paint(&mut state, on, (x, y, w, h), r.color());
+                    }
+                    "paint"
+                }
+                _ => "nothing",
+            };
+            let tiles = check.frame(&state, &format!("seed {seed}, step {step}, {what}"));
+            let all = check.size.0.div_ceil(TILE_SIZE) * check.size.1.div_ceil(TILE_SIZE);
+            partial_frames += usize::from(tiles > 0 && tiles < all as usize);
+        }
+        assert!(partial_frames > 40, "only {partial_frames} partial frames");
+    }
+}
+
+/// wl_surface.set_buffer_transform: the pixels of the buffer are drawn somewhere else.
+#[test]
+fn test_partial_render_of_transformed_buffers() {
+    for (scale, transform) in [1.0, 1.25]
+        .into_iter()
+        .flat_map(|scale| (1..8).map(move |transform| (scale, transform)))
+    {
+        let (mut client, mut state) = ShmClient::connect(scale);
+        let mut check = PartialRenderCheck::new((320, 256), true);
+        let window = client.map(&mut state, (200, 150), None);
+        state.wm.windows[0].loc = (0, 0).into();
+        let rotate = [request(window.surface, 7, &[transform])];
+        client.wire.send(&mut state, &rotate);
+        client.paint(&mut state, &window, (0, 0, 200, 150), [40, 80, 120, 160]);
+        check.frame(&state, "first");
+        for (x, y) in [(0, 7), (31, 100), (100, 32), (199, 149)] {
+            client.paint(&mut state, &window, (x, y, 1, 1), [255; 4]);
+            let step = format!("scale {scale}, transform {transform}, pixel {x},{y}");
+            check.frame(&state, &step);
+        }
+    }
+}
+
+/// The bilinear filter spreads the damage of a surface that is not drawn 1:1 beyond the rectangle
+/// declared by the client, in proportion to the magnification.
+#[test]
+fn test_partial_render_of_scaled_surfaces() {
+    // Source size and destination size of a crop at 20,10 (wp_viewport). When it is scaled, the
+    // filter also reads the pixels right outside.
+    let crops = [None, Some(([40, 30], [80, 60]))];
+    for (scale, crop) in [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0]
+        .into_iter()
+        .flat_map(|scale| crops.map(|crop| (scale, crop)))
+        .chain([1.0, 1.25].map(|scale| (scale, Some(([120, 100], [120, 100])))))
+    {
+        let (mut client, mut state) = ShmClient::connect(scale);
+        let mut check = PartialRenderCheck::new((320, 256), true);
+        let window = client.map(&mut state, (200, 150), None);
+        state.wm.windows[0].loc = (0, 0).into();
+        if let Some(([w, h], destination)) = crop {
+            let viewport = client.new_id();
+            let fixed = |v: u32| v * 256;
+            let requests = [
+                request(ShmClient::VIEWPORTER, 1, &[viewport, window.surface]),
+                request(viewport, 1, &[20, 10, w, h].map(fixed)),
+                request(viewport, 2, &destination),
+            ];
+            client.wire.send(&mut state, &requests);
+        }
+        client.paint(&mut state, &window, (0, 0, 200, 150), [40, 80, 120, 160]);
+        check.frame(&state, "first");
+        // Every offset from the tile borders, and both sides of the crop.
+        for (x, y) in (0..64).map(|i| (i, 5 + i)).chain([(59, 9), (60, 39)]) {
+            client.paint(&mut state, &window, (x, y, 1, 1), [255; 4]);
+            let step = format!("scale {scale}, crop {crop:?}, pixel {x},{y}");
+            let tiles = check.frame(&state, &step);
+            let precise = crop.is_none_or(|(source, shown)| scale == 1.0 && source == shown);
+            assert!(!precise || tiles <= 4, "{step}: {tiles} tiles");
+        }
+    }
+}
+
+/// The bounds decide what to redraw when the decorations change: no pixel may lie outside.
+#[test]
+fn test_decoration_bounds_contain_every_pixel() {
+    use smithay::utils::Point;
+    use termway::compositor::decoration::{decoration_bounds, DecorationRenderer};
+    use termway::compositor::window::ManagedWindow;
+
+    const SIZE: usize = 700;
+    let mut renderer = smithay::backend::renderer::pixman::PixmanRenderer::new().unwrap();
+    let size = (SIZE as i32, SIZE as i32).into();
+    let mut image: smithay::reexports::pixman::Image<'static, 'static> =
+        Offscreen::create_buffer(&mut renderer, Fourcc::Abgr8888, size).unwrap();
+    let screen = [DamageRect {
+        x: 0,
+        y: 0,
+        width: SIZE as u32,
+        height: SIZE as u32,
+    }];
+    for scale in [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 4.0] {
+        for i in 0..24 {
+            // The buttons keep their size: in a narrow window they stick out on the left.
+            let loc = (80 + i, 40 + i % 7).into();
+            let size = (1 + 5 * i, 1 + 3 * i).into();
+            let mut window = ManagedWindow::new_dummy(1, "W".repeat(60), loc, size);
+            window.is_maximized = i % 2 == 0;
+            let viewport = Point::from((i % 3, i % 5));
+            let pixels = unsafe {
+                std::slice::from_raw_parts_mut(image.data() as *mut [u8; 4], SIZE * SIZE)
+            };
+            pixels.fill([0; 4]);
+            let draw = DecorationRenderer::new();
+            draw.draw_decorations_in(&mut image, &screen, &window, scale, viewport);
+            let bounds = decoration_bounds(&window, scale, viewport);
+            for (at, _) in pixels.iter().enumerate().filter(|(_, px)| px[3] != 0) {
+                let at = Point::from(((at % SIZE) as i32, (at / SIZE) as i32));
+                assert!(
+                    bounds.contains(at),
+                    "{at:?} is not in {bounds:?} at {scale}"
+                );
+            }
+        }
+    }
+}
+
+/// `TERMWAY_RENDER=full` invalidates the renderer before every frame.
+#[test]
+fn test_full_redraw_valve() {
+    use termway::compositor::full_redraw_requested;
+
+    for value in ["full", "FULL", " full "] {
+        assert!(full_redraw_requested(Some(value)), "{value:?}");
+    }
+    for value in [None, Some(""), Some("0"), Some("partial")] {
+        assert!(!full_redraw_requested(value), "{value:?}");
+    }
+
+    let (mut client, mut state) = ShmClient::connect(1.0);
+    client.map(&mut state, (200, 150), None);
+    let mut check = PartialRenderCheck::new((320, 256), true);
+    let whole = (320 / TILE_SIZE * 256 / TILE_SIZE) as usize;
+    assert_eq!(check.frame(&state, "first"), whole);
+    assert_eq!(check.frame(&state, "nothing changed"), 0);
+    for _ in 0..2 {
+        check.partial.invalidate();
+        assert_eq!(check.frame(&state, "invalidated"), whole);
+    }
+    assert_eq!(check.frame(&state, "valve closed"), 0);
+}
+
+#[test]
+fn test_render_pacer_slows_down_idle_renders_only() {
+    use std::time::{Duration, Instant};
+    use termway::compositor::RenderPacer;
+
+    let frame = Duration::from_millis(33);
+    let start = Instant::now();
+    let at = |ms: u64| start + Duration::from_millis(ms);
+    let mut pacer = RenderPacer::default();
+    assert_eq!(pacer.time_left(start, frame), Duration::ZERO);
+
+    // A commit of metadata right before the real frame does not delay it.
+    pacer.idle_render(at(0));
+    assert_eq!(pacer.time_left(at(0), frame), Duration::ZERO);
+    // A client that commits at every frame callback without changing anything does not spin.
+    for ms in [0, 16, 32] {
+        pacer.idle_render(at(ms));
+        assert_eq!(pacer.time_left(at(ms), frame), RenderPacer::IDLE_INTERVAL);
+        assert_eq!(pacer.time_left(at(ms + 16), frame), Duration::ZERO);
+    }
+    // A frame that changes something takes a whole slot, less the tolerance of the timer.
+    pacer.frame_sent(at(40));
+    assert_eq!(pacer.time_left(at(50), frame), Duration::from_millis(23));
+    pacer.idle_render(at(50));
+    assert_eq!(pacer.time_left(at(50), frame), Duration::from_millis(23));
+    let almost = at(73) - Duration::from_micros(500);
+    assert_eq!(pacer.time_left(almost, frame), Duration::ZERO);
 }

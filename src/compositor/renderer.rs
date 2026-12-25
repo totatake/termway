@@ -5,16 +5,17 @@ use smithay::{
             element::{
                 surface::{render_elements_from_surface_tree, WaylandSurfaceRenderElement},
                 texture::{TextureBuffer, TextureRenderElement},
-                Kind,
+                Element, Id, Kind, RenderElement,
             },
             pixman::{PixmanRenderer, PixmanTexture},
-            utils::{draw_render_elements, with_renderer_surface_state},
+            utils::{with_renderer_surface_state, CommitCounter},
             Bind, Color32F, Frame, ImportMem, Offscreen, Renderer,
         },
     },
     reexports::wayland_server::{protocol::wl_surface::WlSurface, Resource},
     utils::{Buffer, Logical, Physical, Point, Rectangle, Size, Transform},
 };
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 smithay::render_elements! {
     pub TermwayRenderElement<=PixmanRenderer>;
@@ -22,9 +23,10 @@ smithay::render_elements! {
     Texture=TextureRenderElement<PixmanTexture>,
 }
 
-use super::decoration::DecorationRenderer;
+use super::decoration::{decoration_bounds, scaled, DecorationRenderer};
 use super::state::TermwayState;
 use super::window::WindowSurface;
+use crate::display::{DamageRect, TileSet};
 use crate::error::TermwayError;
 
 const OPAQUE_BACKGROUND: Color32F = Color32F::new(0.08, 0.08, 0.10, 1.0);
@@ -155,13 +157,223 @@ fn unpremultiply_table(pixels: &mut [u8]) {
     }
 }
 
+/// One drawing step of a frame. The steps of a frame go from the bottom to the top.
+enum DrawOp {
+    /// The visible surfaces of a tree, front to back, drawn only inside the clips.
+    Surfaces(Vec<TermwayRenderElement>, Clips),
+    /// Background color: the whole screen, or the opaque body of a window without a buffer.
+    Fill(Rectangle<i32, Physical>),
+    /// Server-side decorations of `state.wm.windows[window]`.
+    Decorations {
+        window: usize,
+        bounds: Rectangle<i32, Physical>,
+    },
+}
+
+enum Clips {
+    One(Rectangle<i32, Physical>),
+    Shape(Vec<Rectangle<i32, Physical>>),
+}
+
+impl Clips {
+    fn as_slice(&self) -> &[Rectangle<i32, Physical>] {
+        match self {
+            Self::One(clip) => std::slice::from_ref(clip),
+            Self::Shape(clips) => clips,
+        }
+    }
+}
+
+#[derive(PartialEq)]
+enum ItemKey {
+    Surface(Id),
+    /// Surface drawn from its dmabuf readback.
+    Readback(Id),
+    Placeholder(usize),
+    Decorations(usize),
+}
+
+/// What a frame draws, kept to find out what the next one changes.
+struct DrawItem {
+    key: ItemKey,
+    /// Contains every pixel it draws.
+    bounds: Rectangle<i32, Physical>,
+    /// Hash of everything else that changes its pixels, except the content of the buffer.
+    look: u64,
+    /// Version of the content of the buffer.
+    commit: CommitCounter,
+    /// Index of its `DrawOp`, and of its element in it. Only used when `commit` changes.
+    source: (usize, usize),
+}
+
+impl DrawItem {
+    /// Item that does not show a buffer.
+    fn without_buffer(key: ItemKey, bounds: Rectangle<i32, Physical>, look: u64) -> Self {
+        Self {
+            key,
+            bounds,
+            look,
+            commit: CommitCounter::default(),
+            source: (0, 0),
+        }
+    }
+}
+
+fn hash_of(value: impl Hash) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    value.hash(&mut hasher);
+    hasher.finish()
+}
+
+fn hash_element(element: &TermwayRenderElement, clips: &Clips) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    let src = element.src();
+    [src.loc.x, src.loc.y, src.size.w, src.size.h]
+        .map(f64::to_bits)
+        .hash(&mut hasher);
+    element.transform().hash(&mut hasher);
+    element.alpha().to_bits().hash(&mut hasher);
+    for clip in clips.as_slice() {
+        (clip.loc.x, clip.loc.y, clip.size.w, clip.size.h).hash(&mut hasher);
+    }
+    hasher.finish()
+}
+
+fn mark(area: &mut TileSet, rect: Rectangle<i32, Physical>) {
+    area.insert(rect.loc.x, rect.loc.y, rect.size.w, rect.size.h);
+}
+
+fn to_physical(rect: &DamageRect) -> Rectangle<i32, Physical> {
+    Rectangle::new(
+        (rect.x as i32, rect.y as i32).into(),
+        (rect.width as i32, rect.height as i32).into(),
+    )
+}
+
+/// Appends to `out` the parts of `rects` inside `clip`.
+fn clip_into(
+    out: &mut Vec<Rectangle<i32, Physical>>,
+    rects: &[DamageRect],
+    clip: Rectangle<i32, Physical>,
+) {
+    out.extend(
+        rects
+            .iter()
+            .filter_map(|r| to_physical(r).intersection(clip)),
+    );
+}
+
+/// Adds to `area` what the commits after `since` changed on the screen.
+fn mark_content_damage(
+    area: &mut TileSet,
+    element: &TermwayRenderElement,
+    since: CommitCounter,
+    scale: f64,
+) {
+    let geometry = element.geometry(scale.into());
+    let TermwayRenderElement::Surface(surface) = element else {
+        return mark(area, geometry); // a dmabuf readback has no damage of its own
+    };
+    if surface.transform() != Transform::Normal {
+        // Smithay reports the damage of a rotated buffer in another place than Pixman draws it.
+        return mark(area, geometry);
+    }
+    let src = surface.src().size;
+    let whole = Rectangle::from_size(surface.buffer_size().to_f64());
+    // The bilinear filter spreads a changed pixel by half the magnification on each side.
+    let spread = |src: f64, dst: i32| {
+        if src == dst as f64 {
+            0
+        } else {
+            (dst as f64 / src / 2.0).ceil() as i32 + 1
+        }
+    };
+    let (dx, dy) = (
+        spread(src.w, geometry.size.w),
+        spread(src.h, geometry.size.h),
+    );
+    if surface.view().src != whole && (dx, dy) != (0, 0) {
+        // It also reads the pixels next to the crop, which `damage_since` leaves out.
+        return mark(area, geometry);
+    }
+    for damage in surface.damage_since(scale.into(), Some(since)) {
+        let damage = Rectangle::new(
+            geometry.loc + damage.loc - Point::from((dx, dy)),
+            damage.size + Size::from((2 * dx, 2 * dy)),
+        );
+        mark(area, damage);
+    }
+}
+
+/// Adds to `area` everything that differs between the frames made of `before` and `now`.
+fn mark_changes(
+    area: &mut TileSet,
+    before: &[DrawItem],
+    now: &[DrawItem],
+    ops: &[DrawOp],
+    scale: f64,
+) {
+    // Items at the two ends keep their order, so a pixel covered by nothing in between is drawn
+    // by the same steps in both frames.
+    let same = |(a, b): &(&DrawItem, &DrawItem)| a.key == b.key;
+    let prefix = before.iter().zip(now).take_while(same).count();
+    let (before_head, before) = before.split_at(prefix);
+    let (now_head, now) = now.split_at(prefix);
+    let suffix = before
+        .iter()
+        .rev()
+        .zip(now.iter().rev())
+        .take_while(same)
+        .count();
+    let (before, before_tail) = before.split_at(before.len() - suffix);
+    let (now, now_tail) = now.split_at(now.len() - suffix);
+
+    for item in before.iter().chain(now) {
+        mark(area, item.bounds);
+    }
+    let head = before_head.iter().zip(now_head);
+    for (old, new) in head.chain(before_tail.iter().zip(now_tail)) {
+        if (old.bounds, old.look) != (new.bounds, new.look) {
+            mark(area, old.bounds);
+            mark(area, new.bounds);
+        } else if old.commit != new.commit {
+            if let DrawOp::Surfaces(elements, _) = &ops[new.source.0] {
+                mark_content_damage(area, &elements[new.source.1], old.commit, scale);
+            }
+        }
+    }
+}
+
+/// What changes the whole screen at once.
+#[derive(Clone, Copy, PartialEq)]
+struct View {
+    scale: f64,
+    viewport: (i32, i32, u32, u32),
+    desktop: (u32, u32),
+    transparent: bool,
+    /// The splash or the IME HUD, which report no damage.
+    overlay: bool,
+}
+
 pub struct TermwayRenderer {
     renderer: PixmanRenderer,
+    /// Keeps the last frame, already converted to straight alpha when `transparent`.
     buffer: pixman::Image<'static, 'static>,
     decoration_renderer: DecorationRenderer,
     width: u32,
     height: u32,
     transparent: bool,
+    /// `buffer` does not hold the last frame: the next one starts from scratch.
+    stale: bool,
+    /// View and items of the last frame.
+    view: Option<View>,
+    previous_items: Vec<DrawItem>,
+    items: Vec<DrawItem>,
+    area: TileSet,
+    /// `area` as rectangles.
+    rects: Vec<DamageRect>,
+    damage: Vec<Rectangle<i32, Physical>>,
+    opaque_regions: Vec<Rectangle<i32, Physical>>,
 }
 
 impl TermwayRenderer {
@@ -179,6 +391,14 @@ impl TermwayRenderer {
             width,
             height,
             transparent: false,
+            stale: true,
+            view: None,
+            previous_items: Vec::new(),
+            items: Vec::new(),
+            area: TileSet::new(width, height),
+            rects: Vec::new(),
+            damage: Vec::new(),
+            opaque_regions: Vec::new(),
         })
     }
 
@@ -195,7 +415,14 @@ impl TermwayRenderer {
         self.buffer = self.renderer.create_buffer(Fourcc::Abgr8888, buffer_size)?;
         self.width = width;
         self.height = height;
+        self.area = TileSet::new(width, height);
+        self.stale = true;
         Ok(())
+    }
+
+    /// Makes the next frame redraw the whole screen.
+    pub fn invalidate(&mut self) {
+        self.stale = true;
     }
 
     fn collect_surface_elements(
@@ -254,49 +481,104 @@ impl TermwayRenderer {
         )
     }
 
-    pub fn render(&mut self, state: &TermwayState) -> crate::error::Result<&[u8]> {
-        let phys_size: Size<i32, Physical> = Size::from((self.width as i32, self.height as i32));
-        let screen_damage: Rectangle<i32, Physical> = Rectangle::from_size(phys_size);
-
-        type SurfaceLayer = (Vec<TermwayRenderElement>, Vec<Rectangle<i32, Physical>>);
-        type PopupLayer = (Vec<TermwayRenderElement>, Rectangle<i32, Physical>);
-
-        struct ManagedWindowRenderLayer {
-            window_index: usize,
-            surface_layer: Option<SurfaceLayer>,
-            popup_layers: Vec<PopupLayer>,
+    /// Appends the step that draws a surface tree. Returns `false` if there is nothing to draw.
+    fn push_surfaces(
+        &mut self,
+        ops: &mut Vec<DrawOp>,
+        state: &TermwayState,
+        surface: &WlSurface,
+        phys_loc: Point<i32, Physical>,
+        clips: Clips,
+    ) -> bool {
+        let scale = state.scale;
+        let mut elements = self.collect_surface_elements(state, surface, phys_loc, scale);
+        // Leave out what lies behind an opaque surface of the same tree: when it shows up again
+        // it counts as new, and is redrawn whole.
+        self.opaque_regions.clear();
+        elements.retain(|element| {
+            let geometry = element.geometry(scale.into());
+            let visible = geometry.subtract_rects(self.opaque_regions.iter().copied());
+            if visible.is_empty() {
+                return false;
+            }
+            let opaque = element.opaque_regions(scale.into()).into_iter();
+            self.opaque_regions.extend(opaque.map(|mut region| {
+                region.loc += geometry.loc;
+                region
+            }));
+            true
+        });
+        if elements.is_empty() {
+            return false;
         }
+        for (index, element) in elements.iter().enumerate().rev() {
+            let (key, commit) = match element {
+                TermwayRenderElement::Surface(element) => (
+                    ItemKey::Surface(element.id().clone()),
+                    element.current_commit(),
+                ),
+                _ => (
+                    ItemKey::Readback(Id::from_wayland_resource(surface)),
+                    with_renderer_surface_state(surface, |s| s.current_commit())
+                        .unwrap_or_default(),
+                ),
+            };
+            self.items.push(DrawItem {
+                key,
+                bounds: element.geometry(scale.into()),
+                look: hash_element(element, &clips),
+                commit,
+                source: (ops.len(), index),
+            });
+        }
+        ops.push(DrawOp::Surfaces(elements, clips));
+        true
+    }
 
-        // 1. Collect render elements from surfaces with their clipping rectangles
+    /// Redraws the whole screen. Does not count as a frame for [`Self::render_changes`], which
+    /// starts from scratch afterwards.
+    pub fn render(&mut self, state: &TermwayState) -> crate::error::Result<&[u8]> {
+        self.stale = true;
+        self.update(state)?;
+        self.stale = true;
+        Ok(self.pixels())
+    }
+
+    /// Redraws only what changed since the previous call. Returns the whole frame and the area
+    /// outside of which it is identical to the previous one.
+    pub fn render_changes(
+        &mut self,
+        state: &TermwayState,
+    ) -> crate::error::Result<(&[u8], &TileSet)> {
+        self.update(state)?;
+        Ok((self.pixels(), &self.area))
+    }
+
+    fn pixels(&self) -> &[u8] {
+        let len = self.height as usize * self.buffer.stride();
+        unsafe { std::slice::from_raw_parts(self.buffer.data() as *const u8, len) }
+    }
+
+    /// Brings `buffer` up to date with `state` and leaves in `area` what it redrew.
+    fn update(&mut self, state: &TermwayState) -> crate::error::Result<()> {
+        let phys_size: Size<i32, Physical> = Size::from((self.width as i32, self.height as i32));
+        let screen: Rectangle<i32, Physical> = Rectangle::from_size(phys_size);
+
+        // 1. Collect the drawing steps, and the items they are made of.
         // Collect before creating `frame` to avoid multiple mutable borrows of `self.renderer`.
-        let mut managed_layers: Vec<ManagedWindowRenderLayer> =
-            Vec::with_capacity(state.wm.windows.len());
+        self.items.clear();
+        let mut ops: Vec<DrawOp> = Vec::with_capacity(state.wm.windows.len() * 2 + 1);
+        ops.push(DrawOp::Fill(screen));
         let mut any_surface_elems = false;
 
         let scale = state.scale;
         let vp_x = state.viewport_x;
         let vp_y = state.viewport_y;
-        let to_phys = |p: Point<i32, smithay::utils::Logical>| -> Point<i32, Physical> {
-            let sx = p.x - vp_x;
-            let sy = p.y - vp_y;
-            if (scale - 1.0).abs() < 1e-5 {
-                Point::from((sx, sy))
-            } else {
-                Point::from((
-                    (sx as f64 * scale).round() as i32,
-                    (sy as f64 * scale).round() as i32,
-                ))
-            }
+        let to_phys = |p: Point<i32, Logical>| -> Point<i32, Physical> {
+            Point::from((scaled(p.x - vp_x, scale), scaled(p.y - vp_y, scale)))
         };
-        let to_phys_size = |s: Size<i32, smithay::utils::Logical>| -> Size<i32, Physical> {
-            if (scale - 1.0).abs() < 1e-5 {
-                Size::from((s.w, s.h))
-            } else {
-                Size::from((
-                    (s.w as f64 * scale).round() as i32,
-                    (s.h as f64 * scale).round() as i32,
-                ))
-            }
+        let to_phys_size = |s: Size<i32, Logical>| -> Size<i32, Physical> {
+            Size::from((scaled(s.w, scale), scaled(s.h, scale)))
         };
 
         for (window_index, window) in state.wm.windows.iter().enumerate() {
@@ -304,46 +586,63 @@ impl TermwayRenderer {
                 continue;
             }
 
-            let mut surface_layer = None;
+            let win_clip: Rectangle<i32, Physical> =
+                Rectangle::new(to_phys(window.loc), to_phys_size(window.size));
+            let mut has_surface = false;
             if let Some(surface) = state.surface_for_managed_window(window) {
-                let win_clip: Rectangle<i32, Physical> =
-                    Rectangle::new(to_phys(window.loc), to_phys_size(window.size));
                 // Shaped X11 windows: only draw inside the X Shape bounding region.
                 // SSD windows: constrain client drawing inside the server-rendered window frame.
                 // CSD windows: allow full client surface tree rendering (including decorations and shadows) clipped to screen.
-                let clips: Vec<Rectangle<i32, Physical>> = match &window.x11_shape {
-                    Some(rects) => rects
-                        .iter()
-                        .filter_map(|r| {
-                            Rectangle::<i32, Physical>::new(
-                                to_phys(Point::from((
-                                    window.loc.x + r.loc.x,
-                                    window.loc.y + r.loc.y,
-                                ))),
-                                to_phys_size(r.size),
-                            )
-                            .intersection(win_clip)
-                        })
-                        .collect(),
-                    None => {
-                        if window.has_ssd {
-                            vec![win_clip]
-                        } else {
-                            vec![screen_damage]
-                        }
-                    }
+                let clips = match &window.x11_shape {
+                    Some(rects) => Clips::Shape(
+                        rects
+                            .iter()
+                            .filter_map(|r| {
+                                Rectangle::<i32, Physical>::new(
+                                    to_phys(Point::from((
+                                        window.loc.x + r.loc.x,
+                                        window.loc.y + r.loc.y,
+                                    ))),
+                                    to_phys_size(r.size),
+                                )
+                                .intersection(win_clip)
+                            })
+                            .collect(),
+                    ),
+                    None if window.has_ssd => Clips::One(win_clip),
+                    None => Clips::One(screen),
                 };
-                if !clips.is_empty() {
-                    let elems =
-                        self.collect_surface_elements(state, &surface, to_phys(window.loc), scale);
-                    if !elems.is_empty() {
-                        any_surface_elems = true;
-                        surface_layer = Some((elems, clips));
-                    }
+                if !clips.as_slice().is_empty() {
+                    let loc = to_phys(window.loc);
+                    has_surface = self.push_surfaces(&mut ops, state, &surface, loc, clips);
+                    any_surface_elems |= has_surface;
                 }
             }
+            // Opaque placeholder until the first buffer. In transparent mode a clear would
+            // punch an alpha-0 hole through the windows below, so the body is left as is.
+            if !has_surface && window.x11_shape.is_none() && !self.transparent {
+                let key = ItemKey::Placeholder(window.id);
+                self.items.push(DrawItem::without_buffer(key, win_clip, 0));
+                ops.push(DrawOp::Fill(win_clip));
+            }
 
-            let mut popup_layers = Vec::new();
+            if state.enable_wm && window.has_ssd() {
+                let bounds = decoration_bounds(window, scale, Point::from((vp_x, vp_y)));
+                let frame = window.frame_geometry();
+                let look = hash_of((
+                    (frame.loc.x, frame.loc.y, frame.size.w, frame.size.h),
+                    window.active,
+                    window.is_maximized,
+                    &window.title,
+                ));
+                let key = ItemKey::Decorations(window.id);
+                self.items.push(DrawItem::without_buffer(key, bounds, look));
+                ops.push(DrawOp::Decorations {
+                    window: window_index,
+                    bounds,
+                });
+            }
+
             if let WindowSurface::Wayland(ref toplevel) = window.surface {
                 for (popup, popup_offset) in
                     smithay::desktop::PopupManager::popups_for_surface(toplevel.wl_surface())
@@ -355,26 +654,18 @@ impl TermwayRenderer {
                     let popup_phys_loc = to_phys(Point::from((popup_x, popup_y)));
                     let popup_clip: Rectangle<i32, Physical> =
                         Rectangle::new(popup_phys_loc, to_phys_size(bbox.size));
-                    let elems = self.collect_surface_elements(
+                    self.push_surfaces(
+                        &mut ops,
                         state,
                         popup.wl_surface(),
                         popup_phys_loc,
-                        scale,
+                        Clips::One(popup_clip),
                     );
-                    if !elems.is_empty() {
-                        popup_layers.push((elems, popup_clip));
-                    }
                 }
             }
-
-            managed_layers.push(ManagedWindowRenderLayer {
-                window_index,
-                surface_layer,
-                popup_layers,
-            });
         }
 
-        let mut x11_layers: Vec<PopupLayer> = Vec::new();
+        // Unmanaged X11 popup/override-redirect surfaces, then fallback surfaces, go on top.
         for xwindow in &state.x11_windows {
             let is_managed = state
                 .wm
@@ -399,17 +690,13 @@ impl TermwayRenderer {
                     let x11_clip: Rectangle<i32, Physical> =
                         Rectangle::new(phys_loc, to_phys_size(Size::from((w, h))));
 
-                    let elems = self.collect_surface_elements(state, &surface, phys_loc, scale);
-                    if !elems.is_empty() {
-                        x11_layers.push((elems, x11_clip));
-                    }
+                    self.push_surfaces(&mut ops, state, &surface, phys_loc, Clips::One(x11_clip));
                 }
             }
         }
 
         let any_managed = !state.wm.windows.is_empty();
         let all_managed_minimized = any_managed && state.wm.windows.iter().all(|w| w.is_minimized);
-        let mut fallback_layers: Vec<PopupLayer> = Vec::new();
 
         if !any_surface_elems && !all_managed_minimized {
             let managed_surfaces: Vec<
@@ -425,20 +712,46 @@ impl TermwayRenderer {
                 if managed_surfaces.contains(surface) {
                     continue;
                 }
-                let elems = self.collect_surface_elements(
+                self.push_surfaces(
+                    &mut ops,
                     state,
                     surface,
                     to_phys(Point::from((0, 0))),
-                    scale,
+                    Clips::One(screen),
                 );
-                if !elems.is_empty() {
-                    fallback_layers.push((elems, screen_damage));
-                }
             }
         }
 
-        // 2. Render passes:
-        // Consolidate background clear, surface rendering, popups, and fallbacks into minimal passes.
+        // 2. Find the area to redraw.
+        let view = View {
+            scale,
+            viewport: (vp_x, vp_y, state.viewport_width, state.viewport_height),
+            desktop: (state.width, state.height),
+            transparent: self.transparent,
+            overlay: state.show_splash || state.ime_preedit.is_some(),
+        };
+        self.area.clear();
+        if self.stale || view.overlay || self.view != Some(view) {
+            self.area.fill();
+        } else {
+            mark_changes(
+                &mut self.area,
+                &self.previous_items,
+                &self.items,
+                &ops,
+                scale,
+            );
+        }
+        self.view = Some(view);
+        std::mem::swap(&mut self.items, &mut self.previous_items);
+        if self.area.is_empty() {
+            return Ok(());
+        }
+        self.area.rects_into(&mut self.rects);
+        // Until the end the buffer is half drawn: after an error the next frame starts over.
+        self.stale = true;
+
+        // 3. Draw inside the area, from the bottom to the top.
         // Re-binding is only done when SSD decorations require direct raw buffer access.
         let background = if self.transparent {
             Color32F::TRANSPARENT
@@ -449,58 +762,57 @@ impl TermwayRenderer {
         let mut frame = self
             .renderer
             .render(&mut target, phys_size, Transform::Normal)?;
-        frame.clear(background, &[screen_damage])?;
+        for op in &ops {
+            match op {
+                DrawOp::Fill(rect) => {
+                    self.damage.clear();
+                    clip_into(&mut self.damage, &self.rects, *rect);
+                    if !self.damage.is_empty() {
+                        frame.clear(background, &self.damage)?;
+                    }
+                }
+                DrawOp::Surfaces(elements, clips) => {
+                    for element in elements.iter().rev() {
+                        let geometry = element.geometry(scale.into());
+                        self.damage.clear();
+                        for clip in clips.as_slice() {
+                            if let Some(visible) = clip.intersection(geometry) {
+                                clip_into(&mut self.damage, &self.rects, visible);
+                            }
+                        }
+                        if !self.damage.is_empty() {
+                            for damage in &mut self.damage {
+                                damage.loc -= geometry.loc;
+                            }
+                            element
+                                .draw(&mut frame, element.src(), geometry, &self.damage, &[])
+                                .map_err(|e| TermwayError::Renderer(format!("{:?}", e)))?;
+                        }
+                    }
+                }
+                DrawOp::Decorations { window, bounds } => {
+                    let touches = |r: &&DamageRect| to_physical(r).overlaps(*bounds);
+                    let mut touched = self.rects.iter().filter(touches).peekable();
+                    if touched.peek().is_none() {
+                        continue;
+                    }
+                    let _ = frame.finish()?;
+                    drop(target);
 
-        // 3. Draw managed windows in strict bottom-to-top Z-order
-        for layer in &managed_layers {
-            let window = &state.wm.windows[layer.window_index];
+                    self.decoration_renderer.draw_decorations_in(
+                        &mut self.buffer,
+                        touched,
+                        &state.wm.windows[*window],
+                        scale,
+                        Point::from((vp_x, vp_y)),
+                    );
 
-            if let Some((ref elems, ref win_clips)) = layer.surface_layer {
-                draw_render_elements(&mut frame, scale, elems, win_clips)
-                    .map_err(|e| TermwayError::Renderer(format!("{:?}", e)))?;
-            } else if window.x11_shape.is_none() && !self.transparent {
-                // Opaque placeholder until the first buffer. In transparent mode a clear would
-                // punch an alpha-0 hole through the windows below, so the body is left as is.
-                let win_clip: Rectangle<i32, Physical> =
-                    Rectangle::new(to_phys(window.loc), to_phys_size(window.size));
-                if let Some(clipped) = win_clip.intersection(screen_damage) {
-                    frame.clear(background, &[clipped])?;
+                    target = self.renderer.bind(&mut self.buffer)?;
+                    frame = self
+                        .renderer
+                        .render(&mut target, phys_size, Transform::Normal)?;
                 }
             }
-
-            if state.enable_wm && window.has_ssd() {
-                let _ = frame.finish()?;
-                drop(target);
-
-                self.decoration_renderer.draw_decorations_at_viewport(
-                    &mut self.buffer,
-                    self.width,
-                    self.height,
-                    window,
-                    scale,
-                    Point::from((vp_x, vp_y)),
-                );
-
-                target = self.renderer.bind(&mut self.buffer)?;
-                frame = self
-                    .renderer
-                    .render(&mut target, phys_size, Transform::Normal)?;
-            }
-
-            for (elems, popup_clip) in &layer.popup_layers {
-                draw_render_elements(&mut frame, scale, elems, &[*popup_clip])
-                    .map_err(|e| TermwayError::Renderer(format!("{:?}", e)))?;
-            }
-        }
-
-        // 4. Draw unmanaged X11 popup/override-redirect surfaces and fallback surfaces on top
-        for (elems, x11_clip) in &x11_layers {
-            draw_render_elements(&mut frame, scale, elems, &[*x11_clip])
-                .map_err(|e| TermwayError::Renderer(format!("{:?}", e)))?;
-        }
-        for (elems, clip) in &fallback_layers {
-            draw_render_elements(&mut frame, scale, elems, &[*clip])
-                .map_err(|e| TermwayError::Renderer(format!("{:?}", e)))?;
         }
 
         let _ = frame.finish()?;
@@ -511,9 +823,11 @@ impl TermwayRenderer {
                 &mut self.buffer,
                 self.width,
                 self.height,
+                &self.rects,
                 state,
             );
         }
+        // The IME HUD and the splash are not clipped: they always come with a full redraw.
         if state.ime_preedit.is_some() {
             self.decoration_renderer.draw_ime_preedit_hud(
                 &mut self.buffer,
@@ -523,7 +837,7 @@ impl TermwayRenderer {
             );
         }
 
-        // 5. Draw startup splash screen if active
+        // Draw startup splash screen if active
         if state.show_splash {
             let elapsed = state.start_time.elapsed().as_millis();
             self.decoration_renderer.draw_splash(
@@ -536,21 +850,27 @@ impl TermwayRenderer {
             );
         }
 
-        // 3. Extract RGBA pixel slice
-        let stride = self.buffer.stride();
-        let data_ptr = unsafe { self.buffer.data() };
+        // 4. Convert the area to straight alpha
         if self.transparent {
-            // In place is safe: every frame clears the whole screen, so no pixel is converted twice.
-            let pixels = unsafe {
-                std::slice::from_raw_parts_mut(data_ptr as *mut u8, (self.height as usize) * stride)
-            };
-            unpremultiply_rgba_in_place(pixels);
+            let stride = self.buffer.stride();
+            let len = self.height as usize * stride;
+            // In place is safe: the area was cleared above and its rectangles do not overlap, so
+            // no pixel is converted twice.
+            let pixels =
+                unsafe { std::slice::from_raw_parts_mut(self.buffer.data() as *mut u8, len) };
+            for rect in &self.rects {
+                let (x0, x1) = (rect.x as usize * 4, (rect.x + rect.width) as usize * 4);
+                for row in pixels
+                    .chunks_exact_mut(stride)
+                    .skip(rect.y as usize)
+                    .take(rect.height as usize)
+                {
+                    unpremultiply_rgba_in_place(&mut row[x0..x1]);
+                }
+            }
         }
-        let slice = unsafe {
-            std::slice::from_raw_parts(data_ptr as *const u8, (self.height as usize) * stride)
-        };
-
-        Ok(slice)
+        self.stale = false;
+        Ok(())
     }
 
     pub fn width(&self) -> u32 {

@@ -1,8 +1,9 @@
 use super::bitmap_font::BitmapCanvas;
 use super::state::TermwayState;
 use super::window::{ManagedWindow, BORDER_WIDTH, BUTTON_SIZE, TITLEBAR_HEIGHT};
+use crate::display::DamageRect;
 use pixman::Image;
-use smithay::utils::{Logical, Point};
+use smithay::utils::{Logical, Physical, Point, Rectangle};
 
 pub struct WindowTheme {
     pub active_titlebar_bg: [u8; 4], // RGBA (Openbox/Fluxbox dark steel blue)
@@ -40,6 +41,64 @@ pub struct DecorationRenderer {
     theme: WindowTheme,
 }
 
+/// Scales a logical length to physical pixels.
+pub(super) fn scaled(val: i32, scale: f64) -> i32 {
+    if (scale - 1.0).abs() < 1e-5 {
+        val
+    } else {
+        (val as f64 * scale).round() as i32
+    }
+}
+
+/// Number of title characters that fit between the left edge and the buttons.
+fn title_max_chars(window: &ManagedWindow) -> usize {
+    ((window.titlebar_geometry().size.w - (BUTTON_SIZE + 4) * 3 - 20).max(0) / 8) as usize
+}
+
+/// Rectangle that contains every pixel drawn by [`DecorationRenderer::draw_decorations_in`].
+pub fn decoration_bounds(
+    window: &ManagedWindow,
+    scale: f64,
+    viewport: Point<i32, Logical>,
+) -> Rectangle<i32, Physical> {
+    // Buttons and grip round their position and size apart, so they can stick out by a pixel.
+    const ROUNDING: i32 = 2;
+    let x = |val: i32| scaled(val - viewport.x, scale);
+    let y = |val: i32| scaled(val - viewport.y, scale);
+    // Buttons and grip have a fixed size: they stick out of the frame of a narrow window.
+    let bounds = [
+        window.frame_geometry(),
+        window.close_button_geometry(),
+        window.maximize_button_geometry(),
+        window.minimize_button_geometry(),
+        window.resize_handle_geometry(),
+    ]
+    .map(|rect| {
+        Rectangle::new(
+            (x(rect.loc.x) - ROUNDING, y(rect.loc.y) - ROUNDING).into(),
+            (
+                scaled(rect.size.w, scale) + 2 * ROUNDING,
+                scaled(rect.size.h, scale) + 2 * ROUNDING,
+            )
+                .into(),
+        )
+    })
+    .into_iter()
+    .reduce(Rectangle::merge)
+    .unwrap_or_default();
+    // The title font does not scale: below 1.0 the text is wider than the title bar.
+    let titlebar = window.titlebar_geometry();
+    let chars = window.title.chars().count().min(title_max_chars(window));
+    bounds.merge(Rectangle::new(
+        (
+            x(titlebar.loc.x + 8),
+            y(titlebar.loc.y + (TITLEBAR_HEIGHT - 8) / 2),
+        )
+            .into(),
+        (chars as i32 * 8, 8).into(),
+    ))
+}
+
 impl Default for DecorationRenderer {
     fn default() -> Self {
         Self::new()
@@ -61,21 +120,21 @@ impl DecorationRenderer {
         window: &ManagedWindow,
         scale: f64,
     ) {
-        self.draw_decorations_at_viewport(
-            target_image,
-            target_w,
-            target_h,
-            window,
-            scale,
-            Point::from((0, 0)),
-        );
+        let screen = DamageRect {
+            x: 0,
+            y: 0,
+            width: target_w,
+            height: target_h,
+        };
+        self.draw_decorations_in(target_image, &[screen], window, scale, Point::from((0, 0)));
     }
 
-    pub fn draw_decorations_at_viewport(
+    /// Draws the decorations of `window` inside the rectangles of `area`, which must lie within
+    /// `target_image`.
+    pub fn draw_decorations_in<'r>(
         &self,
         target_image: &mut Image<'static, 'static>,
-        target_w: u32,
-        target_h: u32,
+        area: impl IntoIterator<Item = &'r DamageRect>,
         window: &ManagedWindow,
         scale: f64,
         viewport: Point<i32, Logical>,
@@ -83,23 +142,13 @@ impl DecorationRenderer {
         if !window.has_ssd() {
             return;
         }
+        for rect in area {
+            let mut canvas = DecorationCanvas::inside(target_image, rect, scale, viewport);
+            self.paint_decorations(&mut canvas, window);
+        }
+    }
 
-        let stride = target_image.stride();
-        let data = unsafe {
-            let ptr = target_image.data() as *mut u8;
-            std::slice::from_raw_parts_mut(ptr, (target_h as usize) * stride)
-        };
-
-        let mut canvas = DecorationCanvas::with_offset(
-            data,
-            stride,
-            target_w as i32,
-            target_h as i32,
-            scale,
-            viewport.x,
-            viewport.y,
-        );
-
+    fn paint_decorations(&self, canvas: &mut DecorationCanvas, window: &ManagedWindow) {
         let frame = window.frame_geometry();
         let titlebar = window.titlebar_geometry();
         let active = window.active;
@@ -222,35 +271,41 @@ impl DecorationRenderer {
         } else {
             self.theme.inactive_text_color
         };
-        let max_chars = ((titlebar.size.w - (BUTTON_SIZE + 4) * 3 - 20).max(0) / 8) as usize;
         canvas.inner.render_text(
             canvas.sx(titlebar.loc.x + 8),
             canvas.sy(titlebar.loc.y + (TITLEBAR_HEIGHT - 8) / 2),
             &window.title,
             text_color,
-            max_chars,
+            title_max_chars(window),
         );
     }
 
     /// Draws compact scrollbar edge indicators when virtual desktop panning (`--virtual-size`)
     /// is active so the user can see their viewport position within the virtual desktop.
+    /// Draws only inside the rectangles of `area`, which must lie within the screen.
     pub fn draw_viewport_indicators(
         &self,
         target_image: &mut Image<'static, 'static>,
         screen_w: u32,
         screen_h: u32,
+        area: &[DamageRect],
         state: &TermwayState,
     ) {
         if !state.is_virtual_panning() || screen_w < 24 || screen_h < 24 {
             return;
         }
-        let stride = target_image.stride();
-        let data_ptr = unsafe { target_image.data() };
-        let slice = unsafe {
-            std::slice::from_raw_parts_mut(data_ptr as *mut u8, (screen_h as usize) * stride)
-        };
-        let mut canvas =
-            DecorationCanvas::new(slice, stride, screen_w as i32, screen_h as i32, 1.0);
+        for rect in area {
+            let mut canvas = DecorationCanvas::inside(target_image, rect, 1.0, (0, 0).into());
+            Self::paint_viewport_indicators(&mut canvas, screen_w, screen_h, state);
+        }
+    }
+
+    fn paint_viewport_indicators(
+        canvas: &mut DecorationCanvas,
+        screen_w: u32,
+        screen_h: u32,
+        state: &TermwayState,
+    ) {
         let track_color = [40, 48, 64, 255];
         let thumb_color = [110, 175, 245, 255];
 
@@ -577,49 +632,59 @@ impl DecorationRenderer {
 struct DecorationCanvas<'a> {
     inner: BitmapCanvas<'a>,
     scale: f64,
-    offset_x: i32,
-    offset_y: i32,
+    /// Logical position of the top-left corner of the screen.
+    viewport: Point<i32, Logical>,
+    /// Physical position on the screen of the top-left corner of the canvas.
+    origin: (i32, i32),
 }
 
 impl<'a> DecorationCanvas<'a> {
     fn new(data: &'a mut [u8], stride: usize, width: i32, height: i32, scale: f64) -> Self {
-        Self::with_offset(data, stride, width, height, scale, 0, 0)
-    }
-
-    fn with_offset(
-        data: &'a mut [u8],
-        stride: usize,
-        width: i32,
-        height: i32,
-        scale: f64,
-        offset_x: i32,
-        offset_y: i32,
-    ) -> Self {
         Self {
             inner: BitmapCanvas::new(data, stride, width, height),
             scale: if scale <= 0.0 { 1.0 } else { scale },
-            offset_x,
-            offset_y,
+            viewport: (0, 0).into(),
+            origin: (0, 0),
+        }
+    }
+
+    /// Canvas over `rect` only: whatever falls outside is not drawn.
+    fn inside(
+        image: &'a mut Image<'static, 'static>,
+        rect: &DamageRect,
+        scale: f64,
+        viewport: Point<i32, Logical>,
+    ) -> Self {
+        let stride = image.stride();
+        let len = image.height() * stride;
+        let data = unsafe { std::slice::from_raw_parts_mut(image.data() as *mut u8, len) };
+        let start = rect.y as usize * stride + rect.x as usize * 4;
+        Self {
+            viewport,
+            origin: (rect.x as i32, rect.y as i32),
+            ..Self::new(
+                &mut data[start..],
+                stride,
+                rect.width as i32,
+                rect.height as i32,
+                scale,
+            )
         }
     }
 
     #[inline]
     fn s(&self, val: i32) -> i32 {
-        if (self.scale - 1.0).abs() < 1e-5 {
-            val
-        } else {
-            (val as f64 * self.scale).round() as i32
-        }
+        scaled(val, self.scale)
     }
 
     #[inline]
     fn sx(&self, val: i32) -> i32 {
-        self.s(val - self.offset_x)
+        self.s(val - self.viewport.x) - self.origin.0
     }
 
     #[inline]
     fn sy(&self, val: i32) -> i32 {
-        self.s(val - self.offset_y)
+        self.s(val - self.viewport.y) - self.origin.1
     }
 
     #[inline]
@@ -655,26 +720,14 @@ impl<'a> DecorationCanvas<'a> {
         let w = self.inner.width;
         let h = self.inner.height;
         // Top and bottom horizontal lines
-        for x in rx..(rx + rw) {
-            if x >= 0 && x < w {
-                if ry >= 0 && ry < h {
-                    self.set_pixel(x, ry, color);
-                }
-                if (ry + rh - 1) >= 0 && (ry + rh - 1) < h {
-                    self.set_pixel(x, ry + rh - 1, color);
-                }
-            }
+        for x in rx.max(0)..(rx + rw).min(w) {
+            self.set_pixel(x, ry, color);
+            self.set_pixel(x, ry + rh - 1, color);
         }
         // Left and right vertical lines
-        for y in ry..(ry + rh) {
-            if y >= 0 && y < h {
-                if rx >= 0 && rx < w {
-                    self.set_pixel(rx, y, color);
-                }
-                if (rx + rw - 1) >= 0 && (rx + rw - 1) < w {
-                    self.set_pixel(rx + rw - 1, y, color);
-                }
-            }
+        for y in ry.max(0)..(ry + rh).min(h) {
+            self.set_pixel(rx, y, color);
+            self.set_pixel(rx + rw - 1, y, color);
         }
     }
 
