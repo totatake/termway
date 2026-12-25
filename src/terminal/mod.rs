@@ -6,7 +6,8 @@ pub mod winsize;
 
 pub use cell_query::{size_after_winch, CellSizeQuery, SizeReplies, CELL_SIZE_QUERY};
 pub use query::{
-    query_graphics_protocol, query_kitty_jpeg_support, query_pixel_mouse_support, GraphicsProtocol,
+    apply_zellij_compat_defaults, in_zellij, query_graphics_protocol, query_kitty_jpeg_support,
+    query_pixel_mouse_support, GraphicsProtocol,
 };
 pub use raw::RawModeGuard;
 pub use sanitize::{

@@ -178,6 +178,11 @@ fn test_pixel_mouse_query_support() {
     let _lock = ENV_MUTEX.lock().unwrap();
     use termway::terminal::query_pixel_mouse_support;
 
+    let saved_zellij = std::env::var_os("ZELLIJ");
+    let saved_session = std::env::var_os("ZELLIJ_SESSION_NAME");
+    std::env::remove_var("ZELLIJ");
+    std::env::remove_var("ZELLIJ_SESSION_NAME");
+
     // Explicit override: 1 -> true, 0 -> false
     std::env::set_var("TERMWAY_PIXEL_MOUSE", "1");
     assert!(query_pixel_mouse_support());
@@ -215,6 +220,91 @@ fn test_pixel_mouse_query_support() {
     assert!(query_pixel_mouse_support());
     std::env::set_var("TERM", "dumb");
     assert!(!query_pixel_mouse_support());
+
+    // Zellij inherits the outer terminal's env, but its pane PTY does not
+    // implement DECSET 1016. Auto-detection must fall back to SGR 1006 cells.
+    std::env::set_var("TERM", "xterm-ghostty");
+    std::env::set_var("TERM_PROGRAM", "ghostty");
+    std::env::set_var("GHOSTTY_RESOURCES_DIR", "/usr/share/ghostty");
+    std::env::set_var("ZELLIJ", "0");
+    assert!(!query_pixel_mouse_support());
+    std::env::remove_var("ZELLIJ");
+
+    std::env::set_var("ZELLIJ_SESSION_NAME", "session");
+    assert!(!query_pixel_mouse_support());
+    std::env::remove_var("ZELLIJ_SESSION_NAME");
+
+    // An explicit TERMWAY_PIXEL_MOUSE=1 override still wins inside Zellij.
+    std::env::set_var("ZELLIJ", "0");
+    std::env::set_var("TERMWAY_PIXEL_MOUSE", "1");
+    assert!(query_pixel_mouse_support());
+    std::env::remove_var("TERMWAY_PIXEL_MOUSE");
+    std::env::remove_var("ZELLIJ");
+
+    std::env::remove_var("TERM_PROGRAM");
+    std::env::remove_var("GHOSTTY_RESOURCES_DIR");
+    std::env::set_var("TERM", "dumb");
+    if let Some(v) = saved_zellij {
+        std::env::set_var("ZELLIJ", v);
+    } else {
+        std::env::remove_var("ZELLIJ");
+    }
+    if let Some(v) = saved_session {
+        std::env::set_var("ZELLIJ_SESSION_NAME", v);
+    } else {
+        std::env::remove_var("ZELLIJ_SESSION_NAME");
+    }
+}
+
+#[test]
+fn test_zellij_disables_partial_overlays_by_default() {
+    let _lock = ENV_MUTEX.lock().unwrap();
+    use termway::terminal::query::apply_zellij_compat_defaults;
+
+    let saved_partial = std::env::var_os("TERMWAY_KITTY_PARTIAL");
+    let saved_zellij = std::env::var_os("ZELLIJ");
+    let saved_session = std::env::var_os("ZELLIJ_SESSION_NAME");
+    std::env::remove_var("TERMWAY_KITTY_PARTIAL");
+    std::env::remove_var("ZELLIJ");
+    std::env::remove_var("ZELLIJ_SESSION_NAME");
+
+    // Outside Zellij: leave unset so the encoder keeps its normal default.
+    apply_zellij_compat_defaults();
+    assert_eq!(std::env::var_os("TERMWAY_KITTY_PARTIAL"), None);
+
+    // Inside Zellij: opt out of the partial overlay path.
+    std::env::set_var("ZELLIJ", "0");
+    apply_zellij_compat_defaults();
+    assert_eq!(std::env::var("TERMWAY_KITTY_PARTIAL").as_deref(), Ok("0"));
+
+    // An explicit environment override wins over the Zellij default.
+    std::env::set_var("TERMWAY_KITTY_PARTIAL", "1");
+    apply_zellij_compat_defaults();
+    assert_eq!(std::env::var("TERMWAY_KITTY_PARTIAL").as_deref(), Ok("1"));
+    std::env::remove_var("TERMWAY_KITTY_PARTIAL");
+    std::env::remove_var("ZELLIJ");
+
+    // Either Zellij marker triggers the default.
+    std::env::set_var("ZELLIJ_SESSION_NAME", "session");
+    apply_zellij_compat_defaults();
+    assert_eq!(std::env::var("TERMWAY_KITTY_PARTIAL").as_deref(), Ok("0"));
+    std::env::remove_var("ZELLIJ_SESSION_NAME");
+
+    if let Some(v) = saved_partial {
+        std::env::set_var("TERMWAY_KITTY_PARTIAL", v);
+    } else {
+        std::env::remove_var("TERMWAY_KITTY_PARTIAL");
+    }
+    if let Some(v) = saved_zellij {
+        std::env::set_var("ZELLIJ", v);
+    } else {
+        std::env::remove_var("ZELLIJ");
+    }
+    if let Some(v) = saved_session {
+        std::env::set_var("ZELLIJ_SESSION_NAME", v);
+    } else {
+        std::env::remove_var("ZELLIJ_SESSION_NAME");
+    }
 }
 
 #[test]
