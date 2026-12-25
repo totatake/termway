@@ -40,6 +40,8 @@ impl CompositorHandler for TermwayState {
     fn destroyed(&mut self, surface: &WlSurface) {
         use smithay::reexports::wayland_server::Resource;
         self.remove_dmabuf_readback(&surface.id());
+        // A client can take a tooltip off the screen this way, without a commit on any surface.
+        self.dirty = true;
     }
 
     fn commit(&mut self, surface: &WlSurface) {
