@@ -222,8 +222,32 @@ pub fn query_graphics_protocol() -> GraphicsProtocol {
     query_graphics_protocol_via_da()
 }
 
+/// Returns whether termway is running inside a Zellij pane.
+///
+/// Zellij passes its own environment (including the outer terminal's
+/// `GHOSTTY_RESOURCES_DIR` / `TERM_PROGRAM`) to pane processes, but Zellij
+/// 0.46 only implements SGR 1006 cell mouse reporting, not DECSET 1016
+/// SGR-Pixels. Capability checks must not mistake the inherited variables
+/// for direct terminal support.
+pub fn in_zellij() -> bool {
+    env::var_os("ZELLIJ").is_some() || env::var_os("ZELLIJ_SESSION_NAME").is_some()
+}
+
+/// Applies Zellij compatibility defaults before the renderer starts.
+///
+/// Zellij remaps each transmitted Kitty image id to a new host image/placement
+/// on retransmit. Partial overlays retransmit several persistent image ids per
+/// frame, which Zellij turns into delete/recreate sequences that flicker while
+/// scrolling; full-canvas updates avoid that churn. An explicit
+/// `TERMWAY_KITTY_PARTIAL` setting still wins.
+pub fn apply_zellij_compat_defaults() {
+    if in_zellij() && env::var_os("TERMWAY_KITTY_PARTIAL").is_none() {
+        env::set_var("TERMWAY_KITTY_PARTIAL", "0");
+    }
+}
+
 /// Returns whether the host terminal emulator is known to support SGR-Pixels mouse mode (DECSET 1016).
-/// Supported by Kitty, WezTerm, Foot, Ghostty, and xterm (#359+).
+/// Supported by Kitty, WezTerm, Foot, Ghostty, and xterm (#359+), but not by Zellij panes.
 pub fn query_pixel_mouse_support() -> bool {
     // 1. Explicit environment variable override
     if let Ok(v) = env::var("TERMWAY_PIXEL_MOUSE") {
@@ -237,7 +261,12 @@ pub fn query_pixel_mouse_support() -> bool {
         // "auto" or other values fall through to detection
     }
 
-    // 2. Known terminal environment variables
+    // 2. Multiplexer with no DECSET 1016 support in its pane PTY.
+    if in_zellij() {
+        return false;
+    }
+
+    // 3. Known terminal environment variables
     if env::var("KITTY_WINDOW_ID").is_ok()
         || env::var("KITTY_PID").is_ok()
         || env::var("WEZTERM_PANE").is_ok()

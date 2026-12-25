@@ -481,6 +481,8 @@ stateDiagram-v2
 
 ターミナルから受信した SGR マウスイベント（標準 SGR 1006 セル単位、または DECSET 1016h SGR-Pixels ピクセル単位）は、`src/compositor/input.rs` の `dispatch_mouse_event` において以下の優先順位（Z-order の手前側優先）でルーティングされます。
 
+`src/terminal/query.rs` の `query_pixel_mouse_support()` は、Zellij 内（`ZELLIJ` / `ZELLIJ_SESSION_NAME` が存在）では外側端末の `GHOSTTY_RESOURCES_DIR` や `TERM_PROGRAM` が継承されていても 1016h 非対応と判定し、SGR 1006 セルモードへフォールバックします（`TERMWAY_PIXEL_MOUSE` の明示指定が優先）。Zellij 0.46 の pane 側は 1006 セル座標のみを送るため、セル番号をピクセル座標として解釈しないためのガードです。
+
 ```mermaid
 flowchart TD
     MouseEv["SGR 1006 / 1016h マウスイベント受信<br/>(col, row, button, action)"] --> CheckTaskbar{"1. 最下行<br/>タスクバーチップ上の左クリック？"}
@@ -552,6 +554,7 @@ stateDiagram-v2
 1. **Kitty Graphics Protocol (`src/protocol/kitty.rs`)**:
    - **RFC 1950 zlib 圧縮 (`o=z`) & ゼロアロケーション再利用 (`KittyStreamEncoder`)**: RGBA8888 ピクセルデータを `miniz_oxide` の `CompressorOxide` インスタンス再利用（`reset()`）によりヒープ確保なしで圧縮し、中間文字列を介さず直接 Base64 4096 バイトチャンクへストリーミング出力（`a=T,f=32,o=z,i=1,q=2,C=1,z=-2147483648`）。
    - **Kitty Graphics Protocol `f=101` JPEG 拡張 (`src/protocol/jpeg.rs`)**: Noctty 等の対応端末向けに、高速整数 AAN FDCT および YCbCr 4:2:0 サブサンプリングによる純粋 Rust 製ゼロアロケーション Baseline JPEG エンコーダを統合。動画フレームの PTY 転送帯域を従来の zlib 比でさらに 80〜85% 削減（1080p で約 300KB → 40〜60KB）。非対応端末向けには `a=q,f=101` クエリプローブまたは環境変数 `TERMWAY_KITTY_JPEG` / CLI オプションによる動的フォールバック（`f=32,o=z`）を保証。
+   - **Zellij 内での部分オーバーレイ自動無効化**: 起動時の `apply_zellij_compat_defaults()`（`src/terminal/query.rs`）は、Zellij 内かつ `TERMWAY_KITTY_PARTIAL` 未指定なら部分オーバーレイを無効化して全画面キャンバス更新（`i=1`）を使います。Zellij は同じ画像 ID の再送信を旧 placement 削除＋新 image/placement 作成へ変換するため、複数オーバーレイの再送がスクロール時のちらつきを生むためです。`TERMWAY_KITTY_PARTIAL=1` で上書き可能です。
    - **複数の互いに素なオーバーレイによる部分矩形プレースメント転送 (`encode_frame_into`, [ADR-0006](adr/0006-multiple-disjoint-partial-overlays.md))**: タイル差分（`DamageTracker`）の各ダメージ矩形を文字セル境界へ外接スナップし、重なる・辺を共有する既存オーバーレイを吸収して、最大 8 個の互いに素なオーバーレイ（`i=2..9, p=1, q=2`）として管理。そのフレームのダメージに触れたオーバーレイだけを 1 パス RGB565 量子化＋zlib 圧縮（または直接 JPEG 変換、JPEG 時はオーバーレイ 1 個）して `\x1b[{row};{col}H` へ部分配置転送し、離れた領域（カーソルと時計、2 つのウィンドウ）が変化しても画面全体を再送しない。オーバーレイが覆った領域はリベースまで覆われ続ける不変条件により移動オブジェクト（`xeyes`、カーソル、ウィンドウドラッグ）の残像（Ghosting）を完全根絶。全オーバーレイの合計面積が 75% を超えた場合や膨張時は適応的リベース（1 フレーム全画面更新＋1×1 透明ダミーピクセルによる全オーバーレイの非破壊中和）を実行。固定画像 ID によるインプレース上書きにより、YouTube 等の定点動画再生時も不要な全画面フォールバックなしに無期限・低遅延な部分ストリーミングを継続。
    - **最背面レイヤ配置 (`z=-2147483648`) と最下行保護 (`rows - 1`)**: 画像をテキストレイヤより背面に配置し、さらに描画行数を `term_rows - 1` に制限することで、最下行のタスクバーおよびステータスオーバーレイ文字列との重なりを防止。
    - **透過モード (`--transparent`, [ADR-0009](adr/0009-transparent-mode-straight-alpha.md))**: `TermwayRenderer` が背景をアルファ 0 でクリアし、フレーム末尾（装飾・インジケータ・スプラッシュ描画後）で Pixman の乗算済み RGBA を `unpremultiply_rgba_in_place`（x86_64 では AVX2 + FMA、aarch64 では ARM NEON、非対応 CPU と端数のピクセルでは参照テーブル）によりヒープ確保なしで非乗算 RGBA へインプレース変換してから `f=32` で送出。ウィンドウの透明部分に端末の背景が表示される。半透明のオーバーレイが古いベース画像と合成されるのを防ぐため、`TerminalBackend::set_kitty_transparent` により Encode スレッドが毎フレーム部分オーバーレイを無効化し、アルファを持たない JPEG (`f=101`) も無効化。PTY 転送（zlib `o=z` / `--no-compress`）でセルグリッドに整列したフレームは、16x4 セルのタイル画像（固定画像 ID `16+n`、ベース画像と同じ `z`）に分割し、ダメージに触れたタイルだけを再送する（`KittyStreamEncoder::set_tiled`, [ADR-0010](adr/0010-transparent-mode-cell-aligned-tiles.md)）。各タイルは自分自身を置き換えるだけで他の画像と重ならない。SHM 転送・整列しないフレーム・1024 タイル超は全画面フレーム（`i=1`）を再送。Sixel 時は無視。

@@ -54,8 +54,9 @@ termway --cell-size 10x22 -- gvim
 | `--sixel-palette <MODE>` | `TERMWAY_SIXEL_PALETTE` | Sixel パレット方式（`rgb332` または `adaptive`） | `rgb332` |
 | `--shm` / `--no-shm` | `TERMWAY_KITTY_SHM` | ローカル Kitty POSIX 共有メモリ転送（`t=s`）制御 | ローカル自動検出 / SSH 時は無効 |
 | `--no-compress` | `TERMWAY_NO_COMPRESS=1` | Kitty PTY で無圧縮生 RGBA（`f=32`）転送 | 無効 |
+| — | `TERMWAY_KITTY_PARTIAL=0\|1` | Kitty 部分オーバーレイ転送（`1` 有効 / `0` 無効）。Zellij 内では未指定時に `0`（全画面更新）へフォールバック | 通常 `1` / Zellij 内 `0` |
 | — | `TERMWAY_KITTY_PLACEMENT_ID=0\|1` | Kitty 配置 ID（`p=1`）の付与。WezTerm（XTVERSION、応答がなければ `WEZTERM_PANE` / `TERM_PROGRAM` で検出）では省略（[ADR-0002 §8.5](../adr/0002-fixed-image-id-partial-placement.md)） | 自動（WezTerm のみ省略） |
-| `--pixel-mouse` / `--no-pixel-mouse` | — | SGR-Pixels (`1016h`) 1px マウス追従制御 | 自動検出 |
+| `--pixel-mouse` / `--no-pixel-mouse` | `TERMWAY_PIXEL_MOUSE=0\|1` | SGR-Pixels (`1016h`) 1px マウス追従制御。Zellij 内は 1016h 非対応のため自動ではセルモード | 自動検出（Zellij 内はセルモード） |
 | `--no-host-keyring` | `TERMWAY_NO_HOST_KEYRING=1` | ホスト Secret Service キーリング中継およびホスト Ambient D-Bus / Snap ランチャーシムのルーティングを無効化 | 有効 |
 | `--no-osc52` | `TERMWAY_NO_OSC52=1` | OSC 52 クリップボード同期を無効化 | 有効 |
 | `--no-wm` | — | 内蔵 WM（装飾・タスクバー）を無効化し、ネストコンポジタ等向けに全画面表示 | 有効 |
@@ -178,6 +179,8 @@ sudo mount -o remount,rw /tmp/.X11-unix
 WSL2 起動時に自動適用するには `/etc/wsl.conf` に `[boot] command = "mount -o remount,rw /tmp/.X11-unix"` を追加します。
 
 ### Windows Terminal など SGR 1006 端末で小さいボタン（例: Chrome のタブ `[×]`）がクリックできない
+Zellij の pane は SGR 1006 のセル座標のみを実装し `DECSET 1016h` に対応しません。termway は Zellij を検出すると外側端末（Ghostty 等）の環境変数が継承されていても自動でセルモードへ切り替えます。Zellij 上で部分オーバーレイ転送は Zellij の画像 ID 再マップによりスクロール時にちらつくことがあるため、`TERMWAY_KITTY_PARTIAL` 未指定時は全画面更新へフォールバックします。両方とも環境変数や `--pixel-mouse` で明示上書きできます。
+
 SGR-Pixels (`DECSET 1016h`) に非対応の端末では、マウス座標が「クリックした文字セルの中央」へ量子化されます。端末のフォントセル高さ `cell_h` が UI ボタン高さ（`16px` 程度）より大きい場合（例: `cell_h = 20px`）、ボタンがセル境界を跨ぐ位置に配置されると上下どちらの行をクリックしても当たり判定を外れることがあります（特に `--no-wm` 時はタイトルバー分の `23px` オフセットが無くなるため発生しやすくなります）。
 
 以下のいずれかで回避できます：

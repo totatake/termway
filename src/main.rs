@@ -181,6 +181,7 @@ fn print_capability_report(resolved: &ResolvedConfig) -> Result<()> {
 
 fn main() -> Result<()> {
     TermwayCompositor::ensure_xdg_runtime_dir();
+    termway::terminal::query::apply_zellij_compat_defaults();
     termway::terminal::winsize::setup_sigwinch();
     let args: Vec<String> = env::args().collect();
     let mut cli = CliOverrides::default();

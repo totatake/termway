@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **Zellij Pane Compatibility (Mouse & Partial Kitty Overlays)**: Inside a Zellij pane (`ZELLIJ` or `ZELLIJ_SESSION_NAME` set), `query_pixel_mouse_support()` now falls back to SGR 1006 cell coordinates instead of treating inherited outer-terminal variables such as `GHOSTTY_RESOURCES_DIR` as direct DECSET 1016 support; Zellij 0.46's pane PTY does not implement pixel mouse, so clicks previously landed at cell numbers used as pixels. Startup also disables partial Kitty overlays in Zellij unless `TERMWAY_KITTY_PARTIAL` is explicitly set, because Zellij remaps retransmitted image IDs into delete/recreate placement sequences that flicker during scrolling. Explicit `--pixel-mouse` / `--no-pixel-mouse` and `TERMWAY_PIXEL_MOUSE` overrides remain unchanged. Covered by `tests/integration_pipeline.rs`.
+
 ### Added
 - **Terminal-profile performance matrix** ([`tests/perf_terminal_profiles.rs`](tests/perf_terminal_profiles.rs)): benchmarks 7 terminal profiles (Local Kitty SHM, SSH Kitty zlib, SSH WezTerm without `p=`, Kitty transparent tiles, SSH Kitty JPEG, Sixel rgb332/adaptive) against 4 workloads (IDE typing, browser scroll, video in window, fullscreen redraw) and runs the real `TerminalBackend` over an unlimited or bandwidth-limited pipe. Prints Damage/Encode mean/p95/p99, KB/frame and Mbps@30fps; asserts only deterministic properties; `TERMWAY_BENCH_RES`, `TERMWAY_BENCH_ITERS` and `TERMWAY_BENCH_JSON` control resolution, iterations and JSON output.
 - [`scripts/bench_terminals.sh`](scripts/bench_terminals.sh): launches each locally installed terminal (kitty, wezterm, ghostty, foot, xterm) or runs in `--here` mode for SSH/headless hosts, running `termway --profile` in the foreground TTY process group (falling back to `./termway-bench/<timestamp>` when run outside the repo) and aggregating the profile JSON into a comparison table.
