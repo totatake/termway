@@ -632,7 +632,7 @@ dependencies = [
 
 [[package]]
 name = "termway"
-version = "0.31.4"
+version = "0.32.0"
 dependencies = [
  "base64",
  "flate2",

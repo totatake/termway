@@ -1,5 +1,5 @@
 Name:           termway
-Version:        0.31.4
+Version:        0.32.0
 Release:        1%{?dist}
 Summary:        In-terminal Wayland and X11 GUI bridge powered by Smithay
 
@@ -47,6 +47,9 @@ install -Dm0644 README.ja.md %{buildroot}%{_docdir}/%{name}/README.ja.md
 %{_bindir}/termway
 
 %changelog
+* Fri Dec 25 2026 termway developers <noreply@github.com> - 0.32.0-1
+- Add partial changed-area redraw with TileSet/RenderPacer and TERMWAY_RENDER=full (ADR-0011), AVX2+FMA/NEON SIMD alpha conversion for --transparent, skip empty mouse redraws while redrawing destroyed popups/surfaces, add terminal-profile benchmark suite and bench_terminals.sh, and fix profile max_write_ms JSON key (v0.32.0)
+
 * Mon Dec 21 2026 termway developers <noreply@github.com> - 0.31.4-1
 - Align resize frame height and cell mouse Y coordinates with TerminalBackend::image_rows under --virtual-size, and re-query terminal cell size (\x1b[16t) via TerminalControlSender after debounced SIGWINCH for host font changes (v0.31.4)
 
