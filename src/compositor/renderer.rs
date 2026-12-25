@@ -279,6 +279,9 @@ fn mark_content_damage(
         return mark(area, geometry);
     }
     let src = surface.src().size;
+    if src.w <= 0.0 || src.h <= 0.0 {
+        return mark(area, geometry);
+    }
     let whole = Rectangle::from_size(surface.buffer_size().to_f64());
     // The bilinear filter spreads a changed pixel by half the magnification on each side.
     let spread = |src: f64, dst: i32| {
