@@ -175,7 +175,44 @@ fn test_graphics_protocol_fastpath_detection() {
 
 #[test]
 fn test_pixel_mouse_query_support() {
+    struct EnvGuard(Vec<(&'static str, Option<std::ffi::OsString>)>);
+    impl EnvGuard {
+        fn clear(keys: &[&'static str]) -> Self {
+            let saved = keys
+                .iter()
+                .map(|&k| {
+                    let prev = std::env::var_os(k);
+                    std::env::remove_var(k);
+                    (k, prev)
+                })
+                .collect();
+            Self(saved)
+        }
+    }
+    impl Drop for EnvGuard {
+        fn drop(&mut self) {
+            for (k, prev) in self.0.drain(..) {
+                match prev {
+                    Some(v) => std::env::set_var(k, v),
+                    None => std::env::remove_var(k),
+                }
+            }
+        }
+    }
+
     let _lock = ENV_MUTEX.lock().unwrap();
+    let _guard = EnvGuard::clear(&[
+        "TERMWAY_PIXEL_MOUSE",
+        "ZELLIJ",
+        "ZELLIJ_SESSION_NAME",
+        "KITTY_WINDOW_ID",
+        "KITTY_PID",
+        "WEZTERM_PANE",
+        "FOOT_SERVER_SOCKET",
+        "GHOSTTY_RESOURCES_DIR",
+        "TERM_PROGRAM",
+        "TERM",
+    ]);
     use termway::terminal::query_pixel_mouse_support;
 
     // Explicit override: 1 -> true, 0 -> false
@@ -215,6 +252,31 @@ fn test_pixel_mouse_query_support() {
     assert!(query_pixel_mouse_support());
     std::env::set_var("TERM", "dumb");
     assert!(!query_pixel_mouse_support());
+
+    // Zellij inherits the outer terminal's env, but its pane PTY does not
+    // implement DECSET 1016. Auto-detection must fall back to SGR 1006 cells.
+    std::env::set_var("TERM", "xterm-ghostty");
+    std::env::set_var("TERM_PROGRAM", "ghostty");
+    std::env::set_var("GHOSTTY_RESOURCES_DIR", "/usr/share/ghostty");
+    std::env::set_var("ZELLIJ", "0");
+    assert!(!query_pixel_mouse_support());
+    std::env::remove_var("ZELLIJ");
+
+    std::env::set_var("ZELLIJ_SESSION_NAME", "session");
+    assert!(!query_pixel_mouse_support());
+    std::env::remove_var("ZELLIJ_SESSION_NAME");
+
+    // Empty Zellij env vars must be treated as unset rather than disabling 1016h.
+    std::env::set_var("ZELLIJ", "");
+    std::env::set_var("ZELLIJ_SESSION_NAME", "");
+    assert!(query_pixel_mouse_support());
+    std::env::remove_var("ZELLIJ");
+    std::env::remove_var("ZELLIJ_SESSION_NAME");
+
+    // An explicit TERMWAY_PIXEL_MOUSE=1 override still wins inside Zellij.
+    std::env::set_var("ZELLIJ", "0");
+    std::env::set_var("TERMWAY_PIXEL_MOUSE", "1");
+    assert!(query_pixel_mouse_support());
 }
 
 #[test]

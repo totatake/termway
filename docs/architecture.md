@@ -482,6 +482,8 @@ stateDiagram-v2
 
 ターミナルから受信した SGR マウスイベント（標準 SGR 1006 セル単位、または DECSET 1016h SGR-Pixels ピクセル単位）は、`src/compositor/input.rs` の `dispatch_mouse_event` において以下の優先順位（Z-order の手前側優先）でルーティングされます。
 
+`src/terminal/query.rs` の `query_pixel_mouse_support()` は、Zellij 内（非空の `ZELLIJ` / `ZELLIJ_SESSION_NAME` が存在）では外側端末の `GHOSTTY_RESOURCES_DIR` や `TERM_PROGRAM` が継承されていても 1016h 非対応と判定し、SGR 1006 セルモードへフォールバックします（`TERMWAY_PIXEL_MOUSE`・`config.toml`・`--pixel-mouse` の明示指定が優先）。Zellij 0.46 の pane 側は 1006 セル座標のみを送るため、セル番号をピクセル座標として解釈しないためのガードです。
+
 ```mermaid
 flowchart TD
     MouseEv["SGR 1006 / 1016h マウスイベント受信<br/>(col, row, button, action)"] --> CheckTaskbar{"1. 最下行<br/>タスクバーチップ上の左クリック？"}

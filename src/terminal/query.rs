@@ -222,8 +222,20 @@ pub fn query_graphics_protocol() -> GraphicsProtocol {
     query_graphics_protocol_via_da()
 }
 
+/// Returns whether termway is running inside a Zellij pane.
+///
+/// Zellij passes its own environment (including the outer terminal's
+/// `GHOSTTY_RESOURCES_DIR` / `TERM_PROGRAM`) to pane processes, but Zellij
+/// 0.46 only implements SGR 1006 cell mouse reporting, not DECSET 1016
+/// SGR-Pixels. Capability checks must not mistake the inherited variables
+/// for direct terminal support. Empty values are treated as unset.
+pub fn in_zellij() -> bool {
+    env::var_os("ZELLIJ").is_some_and(|v| !v.is_empty())
+        || env::var_os("ZELLIJ_SESSION_NAME").is_some_and(|v| !v.is_empty())
+}
+
 /// Returns whether the host terminal emulator is known to support SGR-Pixels mouse mode (DECSET 1016).
-/// Supported by Kitty, WezTerm, Foot, Ghostty, and xterm (#359+).
+/// Supported by Kitty, WezTerm, Foot, Ghostty, and xterm (#359+), but not by Zellij panes.
 pub fn query_pixel_mouse_support() -> bool {
     // 1. Explicit environment variable override
     if let Ok(v) = env::var("TERMWAY_PIXEL_MOUSE") {
@@ -237,7 +249,12 @@ pub fn query_pixel_mouse_support() -> bool {
         // "auto" or other values fall through to detection
     }
 
-    // 2. Known terminal environment variables
+    // 2. Multiplexer with no DECSET 1016 support in its pane PTY.
+    if in_zellij() {
+        return false;
+    }
+
+    // 3. Known terminal environment variables
     if env::var("KITTY_WINDOW_ID").is_ok()
         || env::var("KITTY_PID").is_ok()
         || env::var("WEZTERM_PANE").is_ok()
