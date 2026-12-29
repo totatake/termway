@@ -1,5 +1,5 @@
 Name:           termway
-Version:        0.32.0
+Version:        0.32.1
 Release:        1%{?dist}
 Summary:        In-terminal Wayland and X11 GUI bridge powered by Smithay
 
@@ -47,6 +47,9 @@ install -Dm0644 README.ja.md %{buildroot}%{_docdir}/%{name}/README.ja.md
 %{_bindir}/termway
 
 %changelog
+* Tue Dec 29 2026 termway developers <noreply@github.com> - 0.32.1-1
+- Fall back to SGR 1006 cell mouse coordinates inside Zellij panes (non-empty ZELLIJ / ZELLIJ_SESSION_NAME) instead of misinterpreting inherited outer-terminal DECSET 1016 env vars, keeping explicit overrides effective (v0.32.1)
+
 * Fri Dec 25 2026 termway developers <noreply@github.com> - 0.32.0-1
 - Add partial changed-area redraw with TileSet/RenderPacer and TERMWAY_RENDER=full (ADR-0011), AVX2+FMA/NEON SIMD alpha conversion for --transparent, skip empty mouse redraws while redrawing destroyed popups/surfaces, add terminal-profile benchmark suite and bench_terminals.sh, and fix profile max_write_ms JSON key (v0.32.0)
 

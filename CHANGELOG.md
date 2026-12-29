@@ -5,10 +5,13 @@ All notable changes to **termway** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.32.1] - 2026-12-29
 
 ### Fixed
 - **Zellij Pane Mouse Coordinate Fallback**: Inside a Zellij pane (non-empty `ZELLIJ` or `ZELLIJ_SESSION_NAME`), `query_pixel_mouse_support()` in [`src/terminal/query.rs`](src/terminal/query.rs) now falls back to SGR 1006 cell coordinates instead of treating inherited outer-terminal variables such as `GHOSTTY_RESOURCES_DIR` or `TERM_PROGRAM` as direct DECSET 1016 support; Zellij 0.46's pane PTY only reports SGR 1006 cell coordinates, so clicks previously landed at cell numbers interpreted as pixels. Explicit `--pixel-mouse` / `--no-pixel-mouse`, `config.toml`, and `TERMWAY_PIXEL_MOUSE` overrides still take precedence. Covered by [`tests/integration_pipeline.rs`](tests/integration_pipeline.rs).
+
+### Changed
+- Bumped version to `0.32.1` and verified all 283 active tests (+ 1 ignored benchmark) across 21 Rust test suites.
 
 ## [0.32.0] - 2026-12-25
 
