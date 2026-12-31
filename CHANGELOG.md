@@ -5,10 +5,13 @@ All notable changes to **termway** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.32.2] - 2026-12-31
 
 ### Fixed
 - **Modified Arrows, Delete And Page Up/Down Lost With Num Lock Or Caps Lock; Keypad Keys**: With the Kitty keyboard protocol the terminal adds the lock state (Caps Lock 64, Num Lock 128) to the modifiers of the keys that do not produce text, but [`src/protocol/keyboard.rs`](src/protocol/keyboard.rs) compared the parameters as exact strings: with Num Lock on, Shift/Ctrl+arrows, Home and End lost the modifier (`\x1b[1;130B` was a plain Down) and Delete, Page Up and Page Down did nothing (`\x1b[6;129~`). The lock bits are now dropped before the comparison. The keypad Enter, arrows, Home, End, Page Up, Page Down and Delete (`\x1b[57414u`, `\x1b[57417u`-`\x1b[57426u`) were typed into the application as private-use Unicode characters and now behave like the main keys with the same modifiers; keypad Insert is ignored like the main Insert. Covered by [`tests/unit_keyboard.rs`](tests/unit_keyboard.rs).
+
+### Changed
+- Bumped version to `0.32.2` and verified all 288 active tests (+ 1 ignored benchmark) across 21 Rust test suites.
 
 ## [0.32.1] - 2026-12-29
 
