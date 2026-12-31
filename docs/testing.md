@@ -63,6 +63,7 @@ flowchart LR
         FR49["FR-49: マウス操作の空再描画の抑止とサーフェス破棄時の再描画"]
         FR50["FR-50: 透過モードの非乗算アルファ変換の SIMD 高速化 (--transparent)"]
         FR51["FR-51: 変化した領域だけの再描画（部分再描画）"]
+        FR52["FR-52: ロックキー有効時の修飾キーとテンキーの解析"]
     end
 
     subgraph Verification["テスト検証 (Verification)"]
@@ -73,7 +74,7 @@ flowchart LR
         T_KittyOverlays["unit_kitty_partial_overlays<br/>(単体テスト: 27件)"]
         T_Term["unit_terminal<br/>(単体テスト: 19件)"]
         T_Damage["unit_damage_tracker<br/>(単体テスト: 12件)"]
-        T_Key["unit_keyboard<br/>(単体テスト: 9件)"]
+        T_Key["unit_keyboard<br/>(単体テスト: 14件)"]
         T_Comp["unit_compositor<br/>(単体テスト: 72件)"]
         T_Sess["unit_session<br/>(単体テスト: 9件)"]
         T_Secret["unit_secret_bridge<br/>(単体テスト: 8件)"]
@@ -144,6 +145,7 @@ flowchart LR
     FR50 --> T_Comp
     FR51 --> T_Comp
     FR51 --> T_Damage
+    FR52 --> T_Key
 ```
 
 ---
@@ -162,7 +164,7 @@ flowchart LR
 | `tests/unit_damage_tracker.rs` | 12 | 32x32 タイル FNV-1a ハッシュ比較、AVX2 / ARM NEON SIMD 端数タイル一致検証、RGB565 量子化マスクノイズ除去検証、リセット・リサイズ検証、2D 隣接タイル結合 & 50% 閾値、SIMD タイルハッシュ拡散強化検証、`Framebuffer` 非整列/オーバーフロー/短縮バッファ耐性・`compute_tile_hash_at` 境界検証、`TileSet` の矩形が重ならずに領域を覆うこと、`track_damage_in` が領域内のタイルだけを走査し画面サイズの異なる集合では全タイルを走査すること（FR-51） |
 | `tests/unit_sgr_mouse.rs` | 7 | SGR 1006 クリック・ドラッグ・リリース・垂直/水平ホイール（Up/Down/Left/Right）・修飾キー・高値座標パース・不正シーケンス耐性検証 |
 | `tests/integration_pipeline.rs` | 13 | Framebuffer → DamageTracker → Kitty エンコード結合検証、マウス座標変換、プロトコル自動検出、Kitty-JPEG 自動プローブおよびフォールバック検証、SGR-Pixels (1016h) 端末サポート検出と Zellij 内での SGR 1006 自動フォールバック（空値ガード含む）、`--version` / `-V` 検証、CLI 引数バリデーション検証、`--query` 診断レポート ＆ `--config` 有効設定・参照元ダンプ出力検証、`--transparent` の Sixel・JPEG 併用時の標準エラー警告検証 |
-| `tests/unit_keyboard.rs` | 9 | UTF-8 文字、矢印キー、Ctrl 制御文字、Shift/Ctrl 修飾キー付きカーソル・選択キー、Alt/Super 修飾キー（CSI u・CSI 1;N・CSI N;M ~・レガシー Alt・不完全 CSI ガード）、日本語 UTF-8 複数バイト解析、不正 UTF-8/中断 CSI リカバリ＆誤 DA シーケンス無視、Kitty Keyboard Protocol (CSI u) 解析検証 |
+| `tests/unit_keyboard.rs` | 14 | UTF-8 文字、矢印キー、Ctrl 制御文字、Shift/Ctrl 修飾キー付きカーソル・選択キー、Alt/Super 修飾キー（CSI u・CSI 1;N・CSI N;M ~・レガシー Alt・不完全 CSI ガード）、日本語 UTF-8 複数バイト解析、不正 UTF-8/中断 CSI リカバリ＆誤 DA シーケンス無視、Kitty Keyboard Protocol (CSI u) 解析検証、Caps Lock / Num Lock ビット付きの矢印・Home・End・`~` 系キーがロックなしと一致すること（Shift / Alt / Ctrl / Super の全組み合わせ）、Alt / Super 付きキーの evdev コード、テンキーのコードと通常キーの一致、数値比較への変更で影響を受けてはならないシーケンス（F11 / F12、BackTab、端末応答、modifyOtherKeys、パラメータが 3 つ以上のシーケンス）の検証 |
 | `tests/unit_secret_bridge.rs` | 10 | D-Bus Secret Service (`org.freedesktop.secrets`) メッセージエンディアン解析・境界安全性・メソッド/シグナル Allow-list ポリシー・超過メッセージ（>4 MiB）ドレイン継続・TTL 回収・双方向リレー・接続/呼出タイムアウト検証 |
 | `tests/unit_terminal.rs` | 19 | 端末サイズフォールバック、セル→ピクセル変換、厳格 `16t`/`14t` サイズ応答パーサ検証、TerminalBackend モード名検証、`RawModeGuard` RAII 安全性検証、シグナル終了フラグ & 生端末復元検証、`SIGWINCH` 後のセルサイズ再問い合わせ状態機械 `CellSizeQuery`（FR-48：起動時の待ち受けと両応答の受理、再問い合わせはセル応答のみで最初の応答で閉じる、タイムアウト、固定セルサイズでは送らず応答も無視、`SIGWINCH` が 150 ms 途絶えてから再送しウィンドウのドラッグでは 1 件だけ、応答待ちの間の `SIGWINCH` は応答またはタイムアウトで再送、起動時の待ち受け中の `SIGWINCH`、5 秒を超えて遅れた応答が次の問い合わせの応答として扱われる既知の制限）と `size_after_winch`（既知のセルサイズを保持し Zellij のホスト寸法を使わない）の検証 |
 | `tests/unit_trace.rs` | 10 | 32B 固定長構造体検証 (TRC-001)、リングバッファ overflow & drop-oldest 順序検証 (TRC-001)、1-based Perfetto `tid` マッピング・Chrome Trace Event JSON および `.gz` 圧縮出力（`--no-default-features` 用 pure-Rust RFC 1952 GZIP フレーミング・`0o600`/symlink 拒否含む）(TRC-001)、`frame_id` 跨スレッド非同期フロー & `BackendDrop` 原因追跡 (TRC-002)、高頻度マウスインプレース共結成 & `--trace-no-input` ゲート (TRC-003)、連番スナップショットローテーション & CLI パース (TRC-004)、WM 状態遷移カウンタトラック (`win_{id}_state`: 1→2→0→1) およびライフサイクルイベント (TRC-005) |

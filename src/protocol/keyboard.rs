@@ -85,6 +85,29 @@ pub struct KeyEvent {
     pub is_press: bool,
 }
 
+/// kitty reports Caps Lock (64) and Num Lock (128) as modifiers of the keys that do not produce
+/// text. A lock never selects another key, so its bit is dropped before the comparison.
+const LOCK_BITS: u32 = 64 | 128;
+
+/// Translates a keypad key that does not produce text (kitty reports it as `CSI <codepoint> u`) to
+/// the `CSI <number> <terminator>` of the equivalent main key. Other keys are returned unchanged.
+fn keypad_main_key(key: (u32, u8)) -> (u32, u8) {
+    match key {
+        (57414, b'u') => (13, b'u'), // Enter
+        (57417, b'u') => (1, b'D'),  // Left
+        (57418, b'u') => (1, b'C'),  // Right
+        (57419, b'u') => (1, b'A'),  // Up
+        (57420, b'u') => (1, b'B'),  // Down
+        (57421, b'u') => (5, b'~'),  // Page Up
+        (57422, b'u') => (6, b'~'),  // Page Down
+        (57423, b'u') => (1, b'H'),  // Home
+        (57424, b'u') => (1, b'F'),  // End
+        (57425, b'u') => (2, b'~'),  // Insert
+        (57426, b'u') => (3, b'~'),  // Delete
+        _ => key,
+    }
+}
+
 pub struct KeyboardParser;
 
 impl KeyboardParser {
@@ -135,90 +158,103 @@ impl KeyboardParser {
                 }
 
                 if let Some(term_idx) = term_idx {
-                    let term_char = bytes[term_idx];
                     let params = std::str::from_utf8(&bytes[2..term_idx]).unwrap_or("");
                     let total_len = term_idx + 1;
 
+                    // Key sequences: CSI <number> [; <modifiers> [: <event_type>]] <terminator>
+                    let mut fields = params.split(';');
+                    let number: u32 = fields.next().and_then(|s| s.parse().ok()).unwrap_or(0);
+                    let (number, term_char) = keypad_main_key((number, bytes[term_idx]));
+                    let mut mod_parts = fields.next().unwrap_or("1").split(':');
+                    // Only `CSI u` has a third field (the text of the key): any other sequence
+                    // with more than two fields is not a key
+                    if bytes[term_idx] != b'u' && fields.next().is_some() {
+                        return Some((
+                            KeyEvent {
+                                code: KeyCode::Ignore,
+                                is_press: true,
+                            },
+                            total_len,
+                        ));
+                    }
+                    let mods: u32 = mod_parts.next().and_then(|s| s.parse().ok()).unwrap_or(1);
+                    let event_type: u32 =
+                        mod_parts.next().and_then(|s| s.parse().ok()).unwrap_or(1);
+                    let is_press = event_type != 3;
+                    let bits = mods.saturating_sub(1) & !LOCK_BITS;
+                    let shift = bits & 1 != 0;
+                    let alt = bits & 2 != 0;
+                    let ctrl = bits & 4 != 0;
+                    let logo = bits & 8 != 0;
+                    let mod_key = |ev| KeyCode::ModKey {
+                        ev,
+                        shift,
+                        ctrl,
+                        alt,
+                        logo,
+                    };
+
                     // Navigation keys with Alt/Super: CSI 1;<modifiers>[:<event_type>] A/B/C/D/H/F/P/Q/R/S
-                    if let Some(mod_str) = params.strip_prefix("1;") {
-                        let mut mod_parts = mod_str.split(':');
-                        if let Some(mods) = mod_parts.next().and_then(|s| s.parse::<u32>().ok()) {
-                            let event_type: u32 =
-                                mod_parts.next().and_then(|s| s.parse().ok()).unwrap_or(1);
-                            let is_press = event_type != 3;
-                            let bits = mods.saturating_sub(1);
-                            let ev = match term_char {
-                                b'A' => Some(103),
-                                b'B' => Some(108),
-                                b'C' => Some(106),
-                                b'D' => Some(105),
-                                b'H' => Some(102),
-                                b'F' => Some(107),
-                                b'P' => Some(59),
-                                b'Q' => Some(60),
-                                b'R' => Some(61),
-                                b'S' => Some(62),
-                                _ => None,
-                            };
-                            if let (Some(ev), true) = (ev, bits & (2 | 8) != 0) {
-                                return Some((
-                                    KeyEvent {
-                                        code: KeyCode::ModKey {
-                                            ev,
-                                            shift: bits & 1 != 0,
-                                            ctrl: bits & 4 != 0,
-                                            alt: bits & 2 != 0,
-                                            logo: bits & 8 != 0,
-                                        },
-                                        is_press,
-                                    },
-                                    total_len,
-                                ));
-                            }
+                    if number == 1 && (alt || logo) {
+                        let ev = match term_char {
+                            b'A' => Some(103),
+                            b'B' => Some(108),
+                            b'C' => Some(106),
+                            b'D' => Some(105),
+                            b'H' => Some(102),
+                            b'F' => Some(107),
+                            b'P' => Some(59),
+                            b'Q' => Some(60),
+                            b'R' => Some(61),
+                            b'S' => Some(62),
+                            _ => None,
+                        };
+                        if let Some(ev) = ev {
+                            return Some((
+                                KeyEvent {
+                                    code: mod_key(ev),
+                                    is_press,
+                                },
+                                total_len,
+                            ));
                         }
                     }
 
                     let code = match term_char {
-                        b'A' => match params {
-                            "" => KeyCode::Up,
-                            "1;2" => KeyCode::ShiftUp,
-                            "1;5" => KeyCode::CtrlUp,
-                            "1;6" => KeyCode::CtrlShiftUp,
+                        b'A' => match bits {
+                            1 => KeyCode::ShiftUp,
+                            4 => KeyCode::CtrlUp,
+                            5 => KeyCode::CtrlShiftUp,
                             _ => KeyCode::Up,
                         },
-                        b'B' => match params {
-                            "" => KeyCode::Down,
-                            "1;2" => KeyCode::ShiftDown,
-                            "1;5" => KeyCode::CtrlDown,
-                            "1;6" => KeyCode::CtrlShiftDown,
+                        b'B' => match bits {
+                            1 => KeyCode::ShiftDown,
+                            4 => KeyCode::CtrlDown,
+                            5 => KeyCode::CtrlShiftDown,
                             _ => KeyCode::Down,
                         },
-                        b'C' => match params {
-                            "" => KeyCode::Right,
-                            "1;2" => KeyCode::ShiftRight,
-                            "1;5" => KeyCode::CtrlRight,
-                            "1;6" => KeyCode::CtrlShiftRight,
+                        b'C' => match bits {
+                            1 => KeyCode::ShiftRight,
+                            4 => KeyCode::CtrlRight,
+                            5 => KeyCode::CtrlShiftRight,
                             _ => KeyCode::Right,
                         },
-                        b'D' => match params {
-                            "" => KeyCode::Left,
-                            "1;2" => KeyCode::ShiftLeft,
-                            "1;5" => KeyCode::CtrlLeft,
-                            "1;6" => KeyCode::CtrlShiftLeft,
+                        b'D' => match bits {
+                            1 => KeyCode::ShiftLeft,
+                            4 => KeyCode::CtrlLeft,
+                            5 => KeyCode::CtrlShiftLeft,
                             _ => KeyCode::Left,
                         },
-                        b'H' => match params {
-                            "" => KeyCode::Home,
-                            "1;2" => KeyCode::ShiftHome,
-                            "1;5" => KeyCode::CtrlHome,
-                            "1;6" => KeyCode::CtrlShiftHome,
+                        b'H' => match bits {
+                            1 => KeyCode::ShiftHome,
+                            4 => KeyCode::CtrlHome,
+                            5 => KeyCode::CtrlShiftHome,
                             _ => KeyCode::Home,
                         },
-                        b'F' => match params {
-                            "" => KeyCode::End,
-                            "1;2" => KeyCode::ShiftEnd,
-                            "1;5" => KeyCode::CtrlEnd,
-                            "1;6" => KeyCode::CtrlShiftEnd,
+                        b'F' => match bits {
+                            1 => KeyCode::ShiftEnd,
+                            4 => KeyCode::CtrlEnd,
+                            5 => KeyCode::CtrlShiftEnd,
                             _ => KeyCode::End,
                         },
                         b'Z' => KeyCode::ShiftTab,
@@ -228,127 +264,72 @@ impl KeyboardParser {
                         b'c' if params.is_empty() => KeyCode::ShiftRight,
                         b'd' if params.is_empty() => KeyCode::ShiftLeft,
                         b'~' => {
-                            let parts: Vec<&str> = params.split(';').collect();
-                            // Function/editing keys with Alt/Super: CSI <number>;<modifiers> ~
-                            let mod_bits = parts
-                                .get(1)
-                                .and_then(|s| s.split(':').next())
-                                .and_then(|s| s.parse::<u32>().ok())
-                                .map(|m| m.saturating_sub(1))
-                                .unwrap_or(0);
-                            let tilde_ev = match parts.first().copied() {
-                                Some("1") | Some("7") => Some(102),
-                                Some("2") => Some(110),
-                                Some("3") => Some(111),
-                                Some("4") | Some("8") => Some(107),
-                                Some("5") => Some(104),
-                                Some("6") => Some(109),
-                                Some("15") => Some(63),
-                                Some("17") => Some(64),
-                                Some("18") => Some(65),
-                                Some("19") => Some(66),
-                                Some("20") => Some(67),
-                                Some("21") => Some(68),
-                                Some("23") => Some(87),
-                                Some("24") => Some(88),
+                            let tilde_ev = match number {
+                                1 | 7 => Some(102),
+                                2 => Some(110),
+                                3 => Some(111),
+                                4 | 8 => Some(107),
+                                5 => Some(104),
+                                6 => Some(109),
+                                15 => Some(63),
+                                17 => Some(64),
+                                18 => Some(65),
+                                19 => Some(66),
+                                20 => Some(67),
+                                21 => Some(68),
+                                23 => Some(87),
+                                24 => Some(88),
                                 _ => None,
                             };
-                            if let (Some(ev), true) = (tilde_ev, mod_bits & (2 | 8) != 0) {
-                                KeyCode::ModKey {
-                                    ev,
-                                    shift: mod_bits & 1 != 0,
-                                    ctrl: mod_bits & 4 != 0,
-                                    alt: mod_bits & 2 != 0,
-                                    logo: mod_bits & 8 != 0,
-                                }
+                            // Function/editing keys with Alt/Super: CSI <number>;<modifiers> ~
+                            if let (Some(ev), true) = (tilde_ev, alt || logo) {
+                                mod_key(ev)
                             } else {
-                                match parts.as_slice() {
-                                    ["1"] => KeyCode::Home,
-                                    ["3"] => KeyCode::Delete,
-                                    ["4"] => KeyCode::End,
-                                    ["5"] => KeyCode::PageUp,
-                                    ["6"] => KeyCode::PageDown,
-                                    ["1", "2"] => KeyCode::ShiftHome,
-                                    ["3", "2"] => KeyCode::ShiftDelete,
-                                    ["4", "2"] => KeyCode::ShiftEnd,
-                                    ["5", "2"] => KeyCode::ShiftPageUp,
-                                    ["6", "2"] => KeyCode::ShiftPageDown,
-                                    ["1", "5"] => KeyCode::CtrlHome,
-                                    ["4", "5"] => KeyCode::CtrlEnd,
-                                    ["5", "5"] => KeyCode::PageUp,
-                                    ["6", "5"] => KeyCode::PageDown,
-                                    ["1", "6"] => KeyCode::CtrlShiftHome,
-                                    ["4", "6"] => KeyCode::CtrlShiftEnd,
-                                    ["23"] | ["23", _] => KeyCode::F11,
-                                    ["24"] | ["24", _] => KeyCode::F12,
+                                match (number, bits) {
+                                    (1, 0) => KeyCode::Home,
+                                    (3, 0) => KeyCode::Delete,
+                                    (4, 0) => KeyCode::End,
+                                    (5, 0) => KeyCode::PageUp,
+                                    (6, 0) => KeyCode::PageDown,
+                                    (1, 1) => KeyCode::ShiftHome,
+                                    (3, 1) => KeyCode::ShiftDelete,
+                                    (4, 1) => KeyCode::ShiftEnd,
+                                    (5, 1) => KeyCode::ShiftPageUp,
+                                    (6, 1) => KeyCode::ShiftPageDown,
+                                    (1, 4) => KeyCode::CtrlHome,
+                                    (4, 4) => KeyCode::CtrlEnd,
+                                    (5, 4) => KeyCode::PageUp,
+                                    (6, 4) => KeyCode::PageDown,
+                                    (1, 5) => KeyCode::CtrlShiftHome,
+                                    (4, 5) => KeyCode::CtrlShiftEnd,
+                                    (23, _) => KeyCode::F11,
+                                    (24, _) => KeyCode::F12,
                                     _ => KeyCode::Ignore,
                                 }
                             }
                         }
-                        b'u' => {
-                            // Kitty Keyboard Protocol: CSI <codepoint> [; <modifiers> [: <event_type>]] u
-                            let mut parts = params.split(';');
-                            let codepoint: u32 =
-                                parts.next().and_then(|s| s.parse().ok()).unwrap_or(0);
-                            let mod_str = parts.next().unwrap_or("1");
-                            let mut mod_parts = mod_str.split(':');
-                            let mod_val: u32 =
-                                mod_parts.next().and_then(|s| s.parse().ok()).unwrap_or(1);
-                            let event_type: u32 =
-                                mod_parts.next().and_then(|s| s.parse().ok()).unwrap_or(1);
-
-                            let is_press = event_type != 3;
-                            let shift = if mod_val > 1 {
-                                ((mod_val - 1) & 1) != 0
-                            } else {
-                                false
-                            };
-                            let ctrl = if mod_val > 1 {
-                                ((mod_val - 1) & 4) != 0
-                            } else {
-                                false
-                            };
-                            let alt = if mod_val > 1 {
-                                ((mod_val - 1) & 2) != 0
-                            } else {
-                                false
-                            };
-                            let logo = if mod_val > 1 {
-                                ((mod_val - 1) & 8) != 0
-                            } else {
-                                false
-                            };
-
-                            if alt || logo {
-                                let key = |ev| KeyCode::ModKey {
-                                    ev,
+                        // Kitty Keyboard Protocol keys with Alt/Super
+                        b'u' if alt || logo => match number {
+                            9 => mod_key(15),
+                            13 => mod_key(28),
+                            27 => mod_key(1),
+                            127 => mod_key(14),
+                            57386 => mod_key(87),
+                            57387 => mod_key(88),
+                            _ => match char::from_u32(number) {
+                                Some(ch) => KeyCode::ModChar {
+                                    ch,
                                     shift,
                                     ctrl,
                                     alt,
                                     logo,
-                                };
-                                let code = match codepoint {
-                                    9 => key(15),
-                                    13 => key(28),
-                                    27 => key(1),
-                                    127 => key(14),
-                                    57386 => key(87),
-                                    57387 => key(88),
-                                    _ => match char::from_u32(codepoint) {
-                                        Some(ch) => KeyCode::ModChar {
-                                            ch,
-                                            shift,
-                                            ctrl,
-                                            alt,
-                                            logo,
-                                        },
-                                        None => KeyCode::Ignore,
-                                    },
-                                };
-                                return Some((KeyEvent { code, is_press }, total_len));
-                            }
-
-                            let code = match codepoint {
+                                },
+                                None => KeyCode::Ignore,
+                            },
+                        },
+                        b'u' => {
+                            // Kitty Keyboard Protocol: CSI <codepoint> [; <modifiers> [: <event_type>]] u
+                            match number {
                                 9 => {
                                     if ctrl && shift {
                                         KeyCode::CtrlShiftTab
@@ -384,7 +365,7 @@ impl KeyboardParser {
                                 57386 => KeyCode::F11,
                                 57387 => KeyCode::F12,
                                 _ => {
-                                    if let Some(ch) = char::from_u32(codepoint) {
+                                    if let Some(ch) = char::from_u32(number) {
                                         if ctrl && shift {
                                             KeyCode::CtrlShift(ch.to_ascii_lowercase())
                                         } else if ctrl {
@@ -398,20 +379,12 @@ impl KeyboardParser {
                                         KeyCode::Ignore
                                     }
                                 }
-                            };
-
-                            return Some((KeyEvent { code, is_press }, total_len));
+                            }
                         }
                         _ => KeyCode::Ignore,
                     };
 
-                    return Some((
-                        KeyEvent {
-                            code,
-                            is_press: true,
-                        },
-                        total_len,
-                    ));
+                    return Some((KeyEvent { code, is_press }, total_len));
                 } else {
                     // Sequence is incomplete if buffer is short
                     if bytes.len() < 16 {

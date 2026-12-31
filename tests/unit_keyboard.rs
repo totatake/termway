@@ -479,3 +479,199 @@ fn test_malformed_csi_recovers_and_preserves_following_escape() {
         assert_eq!(ev.code, KeyCode::Ignore);
     }
 }
+
+/// Key sequence as kitty writes it: without modifiers the parameter is omitted, and so is the
+/// number 1 of the letter forms.
+fn csi(number: u32, final_byte: char, bits: u32) -> String {
+    match (number, bits) {
+        (1, 0) if final_byte.is_ascii_uppercase() => format!("\x1b[{final_byte}"),
+        (_, 0) => format!("\x1b[{number}{final_byte}"),
+        _ => format!("\x1b[{number};{}{final_byte}", bits + 1),
+    }
+}
+
+fn parse_whole(seq: &str) -> (KeyCode, bool) {
+    let (ev, len) = KeyboardParser::parse(seq.as_bytes()).expect("parse sequence");
+    assert_eq!(len, seq.len(), "bytes consumed for {seq:?}");
+    (ev.code, ev.is_press)
+}
+
+/// Caps Lock (64), Num Lock (128) and both do not change the key, with every combination of
+/// Shift, Alt, Ctrl and Super.
+fn assert_locks_ignored(number: u32, final_byte: char) {
+    for bits in 0..16 {
+        let unlocked = parse_whole(&csi(number, final_byte, bits));
+        for lock in [64, 128, 64 | 128] {
+            let seq = csi(number, final_byte, bits | lock);
+            assert_eq!(parse_whole(&seq), unlocked, "{seq:?}");
+        }
+    }
+}
+
+/// With Alt and/or Super the key is its evdev code with every active modifier.
+fn assert_alt_super_key(number: u32, final_byte: char, ev: u32) {
+    for bits in (0..16).filter(|bits| bits & (2 | 8) != 0) {
+        let code = KeyCode::ModKey {
+            ev,
+            shift: bits & 1 != 0,
+            ctrl: bits & 4 != 0,
+            alt: bits & 2 != 0,
+            logo: bits & 8 != 0,
+        };
+        let seq = csi(number, final_byte, bits);
+        assert_eq!(parse_whole(&seq), (code, true), "{seq:?}");
+    }
+}
+
+#[test]
+fn test_alt_super_keys_keep_their_evdev_code() {
+    for (final_byte, ev) in [
+        ('A', 103),
+        ('B', 108),
+        ('C', 106),
+        ('D', 105),
+        ('H', 102),
+        ('F', 107),
+        ('P', 59),
+        ('Q', 60),
+        ('R', 61),
+        ('S', 62),
+    ] {
+        assert_alt_super_key(1, final_byte, ev);
+    }
+    for (number, ev) in [
+        (1, 102),
+        (2, 110),
+        (3, 111),
+        (4, 107),
+        (5, 104),
+        (6, 109),
+        (7, 102),
+        (8, 107),
+        (15, 63),
+        (17, 64),
+        (18, 65),
+        (19, 66),
+        (20, 67),
+        (21, 68),
+        (23, 87),
+        (24, 88),
+    ] {
+        assert_alt_super_key(number, '~', ev);
+    }
+}
+
+#[test]
+fn test_lock_bits_do_not_change_arrows_home_and_end() {
+    use KeyCode::*;
+
+    // Expected codes: alone, Shift (1), Ctrl (4), Ctrl+Shift (5)
+    for (final_byte, expected) in [
+        ('A', [Up, ShiftUp, CtrlUp, CtrlShiftUp]),
+        ('B', [Down, ShiftDown, CtrlDown, CtrlShiftDown]),
+        ('C', [Right, ShiftRight, CtrlRight, CtrlShiftRight]),
+        ('D', [Left, ShiftLeft, CtrlLeft, CtrlShiftLeft]),
+        ('H', [Home, ShiftHome, CtrlHome, CtrlShiftHome]),
+        ('F', [End, ShiftEnd, CtrlEnd, CtrlShiftEnd]),
+    ] {
+        for (bits, code) in [0, 1, 4, 5].into_iter().zip(expected) {
+            assert_eq!(parse_whole(&csi(1, final_byte, bits)), (code, true));
+        }
+        assert_locks_ignored(1, final_byte);
+    }
+}
+
+#[test]
+fn test_lock_bits_do_not_change_tilde_keys() {
+    use KeyCode::*;
+
+    // Expected codes: alone, Shift (1), Ctrl (4), Ctrl+Shift (5)
+    for (number, expected) in [
+        (1, [Home, ShiftHome, CtrlHome, CtrlShiftHome]),
+        (2, [Ignore, Ignore, Ignore, Ignore]),
+        (3, [Delete, ShiftDelete, Ignore, Ignore]),
+        (4, [End, ShiftEnd, CtrlEnd, CtrlShiftEnd]),
+        (5, [PageUp, ShiftPageUp, PageUp, Ignore]),
+        (6, [PageDown, ShiftPageDown, PageDown, Ignore]),
+        (23, [F11, F11, F11, F11]),
+        (24, [F12, F12, F12, F12]),
+    ] {
+        for (bits, code) in [0, 1, 4, 5].into_iter().zip(expected) {
+            let seq = csi(number, '~', bits);
+            assert_eq!(parse_whole(&seq), (code, true), "{seq:?}");
+        }
+    }
+    for number in 1..=24 {
+        assert_locks_ignored(number, '~');
+    }
+}
+
+#[test]
+fn test_keypad_keys_match_the_main_keys() {
+    for (keypad, number, final_byte) in [
+        (57414, 13, 'u'), // Enter
+        (57417, 1, 'D'),  // Left
+        (57418, 1, 'C'),  // Right
+        (57419, 1, 'A'),  // Up
+        (57420, 1, 'B'),  // Down
+        (57421, 5, '~'),  // Page Up
+        (57422, 6, '~'),  // Page Down
+        (57423, 1, 'H'),  // Home
+        (57424, 1, 'F'),  // End
+        (57425, 2, '~'),  // Insert
+        (57426, 3, '~'),  // Delete
+    ] {
+        for bits in 0..16 {
+            let main = parse_whole(&csi(number, final_byte, bits));
+            let seq = csi(keypad, 'u', bits);
+            assert_eq!(parse_whole(&seq), main, "{seq:?}");
+        }
+        assert_locks_ignored(keypad, 'u');
+    }
+
+    assert_eq!(parse_whole("\x1b[57414u"), (KeyCode::Enter, true));
+    assert_eq!(parse_whole("\x1b[57420u"), (KeyCode::Down, true));
+    assert_eq!(parse_whole("\x1b[57420;130u"), (KeyCode::ShiftDown, true));
+    assert_eq!(parse_whole("\x1b[57426;129u"), (KeyCode::Delete, true));
+    // Insert has no KeyCode: ignored like the main key, never typed as text
+    assert_eq!(parse_whole("\x1b[57425u"), (KeyCode::Ignore, true));
+    // A release stays a release
+    assert_eq!(parse_whole("\x1b[57420;1:3u"), (KeyCode::Down, false));
+}
+
+#[test]
+fn test_numeric_modifiers_keep_the_other_sequences() {
+    // F11 and F12 accept any modifier except Alt and Super
+    assert_eq!(parse_whole("\x1b[24;5~").0, KeyCode::F12);
+    assert_eq!(parse_whole("\x1b[23;6~").0, KeyCode::F11);
+    // Ctrl+Space and Ctrl+Q with Num Lock
+    assert_eq!(parse_whole("\x1b[32;133u").0, KeyCode::Ctrl(' '));
+    assert_eq!(parse_whole("\x1b[113;133u").0, KeyCode::Ctrl('q'));
+    // BackTab ignores its parameters
+    assert_eq!(parse_whole("\x1b[1;5Z").0, KeyCode::ShiftTab);
+    // An explicit "no modifiers" parameter
+    assert_eq!(parse_whole("\x1b[6;1~").0, KeyCode::PageDown);
+    // Keypad 5 without Num Lock, F1, cell size reply, xterm modifyOtherKeys, stray paste end
+    for seq in [
+        "\x1b[E",
+        "\x1b[1;129E",
+        "\x1b[1;129P",
+        "\x1b[6;20;10t",
+        "\x1b[27;5;13~",
+        "\x1b[201~",
+    ] {
+        assert_eq!(parse_whole(seq).0, KeyCode::Ignore, "{seq:?}");
+    }
+    // Only `CSI u` has a third field, the text of the key: anything else is not a key
+    for seq in [
+        "\x1b[24;5;7~",
+        "\x1b[3;1;9~",
+        "\x1b[3;3;9~",
+        "\x1b[1;3;5R",
+        "\x1b[1;2;5A",
+    ] {
+        assert_eq!(parse_whole(seq).0, KeyCode::Ignore, "{seq:?}");
+    }
+    assert_eq!(parse_whole("\x1b[97;5;97u").0, KeyCode::Ctrl('a'));
+    assert_eq!(parse_whole("\x1b[57426;1;97u").0, KeyCode::Delete);
+}
